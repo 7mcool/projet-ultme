@@ -34,10 +34,12 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 20
     request_timeout_s: int = 60
     voice_tts_enabled: bool = True
-    # Voix FÉMININE française (décision utilisateur 2026-07-19) ; DeniseNeural = voix
-    # adulte naturelle edge-tts. Surchargable via VOICE_TTS_VOICE dans le .env.
-    voice_tts_voice: str = "fr-FR-DeniseNeural"
+    # Voix FÉMININE française de dernière génération (qualité supérieure demandée 2026-07-19) :
+    # VivienneMultilingualNeural > DeniseNeural en naturel. Surchargable via VOICE_TTS_VOICE.
+    voice_tts_voice: str = "fr-FR-VivienneMultilingualNeural"
     voice_tts_rate: str = "+0%"
+    # Pont MT5 monté en LECTURE SEULE dans le conteneur (docker-compose) : calendrier éco + compte.
+    mt5_files_dir: str = "/mt5data/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files"
     # Brief vocal rédigé par l'IA (texte raconté, jamais de chiffres — garde stricte +
     # repli template si l'IA est indisponible ou laisse passer un chiffre).
     voice_ai_narrative: bool = True

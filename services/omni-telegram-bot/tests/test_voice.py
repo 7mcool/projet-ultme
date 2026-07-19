@@ -67,6 +67,7 @@ def test_shadow_report_safe_fallback():
     assert "Aucune action de trading" in text
 
 
-def test_voice_default_is_female_french():
+def test_voice_default_is_female_french_high_quality():
     assert settings.voice_tts_voice.startswith("fr-FR-")
-    assert "Denise" in settings.voice_tts_voice  # voix féminine (décision 2026-07-19)
+    # Voix féminine dernière génération (qualité supérieure demandée le 2026-07-19).
+    assert "Vivienne" in settings.voice_tts_voice

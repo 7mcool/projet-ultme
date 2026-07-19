@@ -16,7 +16,7 @@ import tempfile
 
 from aiogram.types import FSInputFile, Message
 
-from . import deepseek, trading
+from . import deepseek, market_context, trading
 from .config import settings
 
 log = logging.getLogger("omni.voice")
@@ -68,11 +68,12 @@ def has_digits(text: str) -> bool:
 # Brief narratif (repli déterministe, sans IA) — AUCUN chiffre
 # ---------------------------------------------------------------------------
 
-def build_narrative(snapshot: dict | None) -> str:
+def build_narrative(snapshot: dict | None, ctx: dict | None = None) -> str:
     """Texte parlé, informatif et fluide, garanti sans chiffres.
 
     Sert de repli quand l'IA est indisponible — et de filet : si l'IA laisse passer
-    un chiffre, c'est CE texte qui part.
+    un chiffre, c'est CE texte qui part. `ctx` = contexte marché (agenda éco + compte),
+    chargé du pont MT5 si non fourni.
     """
     if not snapshot:
         return (
@@ -122,6 +123,17 @@ def build_narrative(snapshot: dict | None) -> str:
             "n'ont jamais été remplis — le prix n'est pas venu les chercher, et ils ont été "
             "proprement annulés plutôt que forcés."
         )
+    if ctx is None:
+        ctx = market_context.load_context(settings.mt5_files_dir)
+    account_line = market_context.account_story_fr(ctx.get("acct") or {})
+    if account_line:
+        parts.append(f"Côté compte : {account_line}.")
+    news_lines = market_context.summarize_events_fr(ctx.get("events") or [])
+    if news_lines:
+        parts.append(
+            "Sur l'agenda économique à venir : " + " ; ".join(news_lines) + ". "
+            "Le kill-switch news surveille ces fenêtres pour réduire la voilure au bon moment."
+        )
     parts.append(
         "Rappel d'ancrage, comme toujours : rien ici n'est une promesse de gain. On mesure, "
         "on apprend, et c'est la mesure qui décide de la suite. Bonne journée, et à ta "
@@ -134,10 +146,15 @@ def build_narrative(snapshot: dict | None) -> str:
 # Brief narratif par l'IA (texte plus riche), avec garde anti-chiffres
 # ---------------------------------------------------------------------------
 
-async def ai_narrative(snapshot: dict | None) -> str | None:
-    """Demande à DeepSeek un brief parlé SANS chiffres. None si indisponible ou non conforme."""
+async def ai_narrative(snapshot: dict | None, ctx: dict | None = None) -> str | None:
+    """Demande à DeepSeek un brief parlé riche SANS chiffres (système + compte + agenda éco +
+    actualité + pédagogie). None si indisponible ou non conforme — le template prend le relais."""
     if not settings.voice_ai_narrative or not settings.deepseek_api_key or not snapshot:
         return None
+    if ctx is None:
+        ctx = market_context.load_context(settings.mt5_files_dir)
+    headlines = await trading.recent_headlines(6)
+
     facts = (
         f"nouveaux scénarios 24h={snapshot.get('new_24h', 0)}, "
         f"ordres en attente de prix={snapshot.get('waiting_entry', 0)}, "
@@ -148,19 +165,35 @@ async def ai_narrative(snapshot: dict | None) -> str | None:
         f"ambigus exclus={snapshot.get('ambiguous', 0)}, "
         f"week-end={'oui' if dt.datetime.now(dt.timezone.utc).weekday() >= 5 else 'non'}"
     )
+    acct_line = market_context.account_story_fr(ctx.get("acct") or {})
+    events = ctx.get("events") or []
+    agenda = " ; ".join(
+        f"{e['day_fr']} {e['impact']} {e['currency_fr']}" for e in events[:8]
+    ) or "aucun événement économique majeur dans les deux prochains jours"
+    titles = " | ".join(
+        f"[{h.get('category') or 'news'}] {h.get('headline')}" for h in headlines
+    ) or "aucun titre récent capturé"
+
     prompt = (
         "Écris le brief VOCAL du jour d'OMNI, le copilote de trading de l'utilisateur. "
-        "C'est un texte destiné à être ÉCOUTÉ : fluide, chaleureux, informatif, à la première "
-        "personne (OMNI parle), entre cent quarante et deux cents mots, en français.\n"
+        "C'est un texte destiné à être ÉCOUTÉ : fluide, chaleureux, vivant, à la première "
+        "personne (OMNI parle), entre deux cents et trois cents mots, en français.\n"
         "RÈGLE ABSOLUE : AUCUN chiffre, AUCUN nombre en caractères numériques, AUCUN pourcentage, "
-        "AUCUN montant, AUCUNE date. Convertis toute quantité en mots qualitatifs "
-        "(aucun, un seul, quelques, plusieurs, de nombreux). Pas de liste, pas de titre : un "
-        "texte parlé d'un seul tenant.\n"
-        "Contenu attendu : où en est le système (démo, armé, garde-fous actifs, méthode des "
-        "zones), ce que font les ordres et les trades en ce moment, le contexte du marché "
-        "(week-end ou semaine), un enseignement ou un rappel pédagogique de la méthode, et la "
-        "conclusion d'ancrage honnête : on ne promet rien, c'est la mesure qui décide.\n"
-        f"Données factuelles à raconter SANS les chiffrer : {facts}"
+        "AUCUN montant, AUCUNE date chiffrée (les jours en toutes lettres comme « mardi » sont "
+        "permis). Convertis toute quantité en mots qualitatifs (aucun, un seul, quelques, "
+        "plusieurs, de nombreux). Pas de liste, pas de titre : un texte parlé d'un seul tenant.\n"
+        "OBJECTIF : que l'utilisateur APPRENNE des choses importantes qu'il ne savait pas — pas "
+        "un inventaire. Pour chaque information, dis POURQUOI c'est important et CE QUE ÇA CHANGE "
+        "pour lui. Structure conseillée du récit : l'état du système et du compte ; ce que font "
+        "les ordres et trades en ce moment ; l'agenda économique à venir (quelles devises, quels "
+        "jours, et en quoi le kill-switch news protège) ; UN fait d'actualité marquant des titres "
+        "fournis, traduit en français et relié au trading ; UNE leçon pédagogique de la méthode "
+        "des zones (varie chaque jour) ; conclusion d'ancrage honnête : on ne promet rien, la "
+        "mesure décide.\n"
+        f"Données système à raconter SANS les chiffrer : {facts}\n"
+        f"Compte (déjà qualitatif, réutilisable tel quel) : {acct_line or 'non disponible'}\n"
+        f"Agenda économique (jour impact devise) : {agenda}\n"
+        f"Titres d'actualité récents (souvent en anglais, à traduire) : {titles}"
     )
     try:
         text = await deepseek.ask(
@@ -168,8 +201,8 @@ async def ai_narrative(snapshot: dict | None) -> str | None:
                 {"role": "system", "content": deepseek.OMNI_IDENTITY},
                 {"role": "user", "content": prompt},
             ],
-            timeout=45,
-            max_tokens=600,
+            timeout=60,
+            max_tokens=900,
             temperature=0.7,
         )
     except Exception as exc:  # IA indisponible : le repli template prend le relais
@@ -232,7 +265,8 @@ def build_shadow_report(snapshot: dict | None) -> str:
 
 async def send_summary(message: Message) -> None:
     snapshot = await trading.shadow_snapshot()
-    narrative = await ai_narrative(snapshot) or build_narrative(snapshot)
+    ctx = market_context.load_context(settings.mt5_files_dir)
+    narrative = await ai_narrative(snapshot, ctx) or build_narrative(snapshot, ctx)
     if not settings.voice_tts_enabled:
         await message.answer(narrative)
         return

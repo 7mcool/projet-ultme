@@ -368,6 +368,20 @@ def cached_snapshot() -> str | None:
     return _snapshot_cache[1] if _snapshot_cache else None
 
 
+async def recent_headlines(limit: int = 6) -> list[dict]:
+    """Derniers titres d'actualité (flux Finnhub observé, table fh_news) pour le brief.
+
+    Titres souvent en anglais : c'est l'IA du brief qui traduit/résume en français."""
+    try:
+        return await _rows(
+            "SELECT dt, category, headline, source FROM fh_news "
+            "WHERE dt >= now()-interval '24 hours' ORDER BY dt DESC LIMIT :lim",
+            {"lim": limit},
+        )
+    except Exception:
+        return []
+
+
 async def source_health(limit: int = 8) -> list[dict]:
     """Dernier état des sources capturé avec chaque setup Shadow."""
     try:
