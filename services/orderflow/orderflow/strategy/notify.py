@@ -295,13 +295,20 @@ async def send(text: str) -> None:
     chats = settings.strategy_telegram_chat_ids
     if not token or not chats:
         return
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
     async with httpx.AsyncClient(timeout=15) as c:
         for chat in chats.replace(";", ",").split(","):
             chat = chat.strip()
             if not chat:
                 continue
             try:
-                await c.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                             data={"chat_id": chat, "text": text, "parse_mode": "HTML"})
+                r = await c.post(url, data={"chat_id": chat, "text": text, "parse_mode": "HTML"})
+                if r.status_code != 200:
+                    # httpx ne lève PAS sur 4xx : un HTML malformé (ex. '<' ou '&' dans un commentaire IA
+                    # non échappé) fait un 400 Telegram et le message était SILENCIEUSEMENT perdu. On loggue
+                    # l'erreur ET on renvoie en TEXTE BRUT (sans parse_mode) → message livré (mise en forme
+                    # dégradée) plutôt que perdu.
+                    log.warning("Telegram %s: %s — repli texte brut", r.status_code, (r.text or "")[:200])
+                    await c.post(url, data={"chat_id": chat, "text": text})
             except httpx.HTTPError as e:
                 log.warning("Telegram envoi echoue: %s", type(e).__name__)
