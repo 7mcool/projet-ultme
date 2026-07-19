@@ -138,3 +138,66 @@ async def system() -> dict | None:
     )
     last = await _rows("SELECT max(ingest_at) AS last_ingest FROM forward_trades")
     return {"last_ingest": last[0]["last_ingest"] if last else None, "counts": counts}
+
+
+async def voice_snapshot() -> dict | None:
+    """Résumé factuel du Shadow pour une restitution vocale courte."""
+    if not available():
+        return None
+    try:
+        rows = await _rows(
+            """
+            SELECT
+              count(*) AS total,
+              count(*) FILTER (WHERE created_at >= now()-interval '24 hours') AS new_24h,
+              count(*) FILTER (WHERE status IN ('TP_HIT','SL_HIT','EXPIRED')) AS final,
+              count(*) FILTER (WHERE status='PENDING_FILL') AS waiting_entry,
+              count(*) FILTER (WHERE status='PENDING_MORE_BARS') AS observing,
+              count(*) FILTER (WHERE ai_completed_at IS NOT NULL) AS ai_reviewed,
+              max(created_at) AS latest
+            FROM omni_setups
+            """
+        )
+        legacy = await _rows(
+            """
+            SELECT
+              count(*) FILTER (
+                WHERE status IN ('TP_HIT','SL_HIT','EXPIRED') AND result_r IS NOT NULL
+              ) AS resolved,
+              round(
+                (sum(result_r) FILTER (
+                  WHERE status IN ('TP_HIT','SL_HIT','EXPIRED') AND result_r>0
+                ))
+                / nullif(-sum(result_r) FILTER (
+                  WHERE status IN ('TP_HIT','SL_HIT','EXPIRED') AND result_r<0
+                ),0),
+                2
+              ) AS profit_factor
+            FROM shadow_outcomes
+            """
+        )
+    except Exception:
+        return None
+    current = rows[0] if rows else {}
+    historical = legacy[0] if legacy else {}
+    return {**current, **historical}
+
+
+async def source_health(limit: int = 8) -> list[dict]:
+    """Dernier état des sources capturé avec chaque setup Shadow."""
+    try:
+        return await _rows(
+            """
+            SELECT DISTINCT ON (symbol)
+              symbol,
+              created_at,
+              shadow #> '{synergy,source_status}' AS sources
+            FROM omni_setups
+            WHERE shadow #> '{synergy,source_status}' IS NOT NULL
+            ORDER BY symbol, created_at DESC
+            LIMIT :lim
+            """,
+            {"lim": limit},
+        )
+    except Exception:
+        return []

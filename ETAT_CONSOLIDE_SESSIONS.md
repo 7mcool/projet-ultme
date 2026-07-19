@@ -465,8 +465,27 @@ chantier n°1. (Peut-être en cours côté Codex — conteneurs redémarrés à 
 - Mémoire projet corrigée ce soir : la note « projet pas un repo git » était **fausse** (repo git réel,
   branche `omni-refutation-fixes`, 4 worktrees).
 
-## 10.4 Audit adversarial multi-agents (en cours au moment de cette écriture)
-Un audit 6 dimensions (diff non commité, fidélité méthode/cours, EA MQL5, infra VPS, couverture des
-formations, hygiène git/worktrees) avec vérification adversariale des findings tourne en parallèle.
-Ses conclusions vérifiées seront ajoutées ici en **§10.5** dès disponibilité.
+## 10.4 Audit adversarial multi-agents (rendu le 19/07 ~04h30)
+6 dimensions (diff non commité, fidélité méthode/cours, EA MQL5, infra VPS, couverture des
+formations, hygiène git/worktrees), 88 agents, ~3.2M tokens ; la vague de vérification adversariale
+a été coupée par la limite de dépense mensuelle → les findings clés non contre-vérifiés ont été
+re-vérifiés à la main avant action. **Conclusions et corrections : voir l'entrée PATCH_PLAN du
+19/07 ~04h45 (source de vérité).**
+
+## 10.5 Synthèse du verdict d'audit
+- **Corrigé + déployé la nuit même** : (1) mesure non déterministe du résolveur (EXPIRED au prix de
+  l'heure du cron pour un trade rempli — vérifié 3/3, reproduit) ; (2) gel du lundi (fraîcheur des
+  barres aveugle aux week-ends → 14 instruments STALE tout lundi + clôture en masse des signaux —
+  reproduit par test) ; (3) branche locale jamais poussée (CRITIQUE 3/3) → origin créée ;
+  (4) charte/commentaires : mit≤1, −0.70 ATR, « OF = confirmation », « sweep mesuré porteur »,
+  « combo mesuré PF≥1.25 » — tous requalifiés honnêtement (choix mesurés ou hypothèses, pas des
+  enseignements de cours ni des mesures) ; notification TP1 neutre.
+- **Travail Codex vérifié RÉEL** (rien de fictif) : fidélité méthode, résolveur v2 + cron réactivé,
+  audit des .set, EA recompilé après source, parité feeds EA↔Python ligne à ligne.
+- **Formations** : tous les cours de TRADING transcrits + extraits (SMC 64/64, ICT 10/10, indices
+  38/38, risque, stratégie, DTP/ALTI/COOL) ; seuls 3 cours hors-trading non extraits, dont
+  « Analyses de patrimoine » (151 vidéos) totalement absent du pipeline (décision à consigner).
+- **Reste ouvert** : digest Gmail erreurs SQL→zéros, AMBIGUOUS invisibles, cron mt5-omni-reports non
+  déployé, consolidation des 4 branches latérales (ordre de merge établi, aucun commit perdu),
+  décisions utilisateur : cluster 4/4R vs charte 2/2R, validité 48 h vs 96/336 h, veto OF crypto.
    **FVG near=Y & mit≤1** et **MEANREV** en profondeur — de la R&D offline qui ne touche pas le live.

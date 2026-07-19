@@ -1,5 +1,56 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-19 (~04h45) : AUDIT ADVERSARIAL COMPLET + 3 bugs graves CORRIGÉS ET DÉPLOYÉS — la reprise de la « pause sûre » Codex (ci-dessous) est exécutée.**
+>
+> **Méthode** : 6 enquêteurs parallèles (diff, fidélité aux cours, EA MQL5, infra VPS, formations,
+> hygiène git) + vérification adversariale de chaque finding (88 agents, ~3.2M tokens, vague de
+> vérification coupée par la limite de dépense → les findings non contre-vérifiés ont été re-vérifiés
+> À LA MAIN avant toute action).
+>
+> **✅ CORRIGÉ + TESTÉ + DÉPLOYÉ (commits `340667f` + `8dba97f`, poussés sur origin) :**
+> 1. **Mesure non déterministe** (vérifié 3/3, reproduit) : un trade rempli sans touche TP/SL était
+>    finalisé EXPIRED au prix de L'HEURE DU CRON (+0.2R aujourd'hui, +1R ou −1R demain, figé à jamais).
+>    → Il court désormais jusqu'à SL/TP/horizon. Résolveur corrigé déployé, run validé (13 setups OK).
+> 2. **Gel du lundi** (reproduit par test) : la D1 de vendredi avait 48-72 h d'« âge » lundi (limite
+>    24 h 15) → les 14 instruments non-crypto STALE TOUT le lundi + **clôture en masse des signaux
+>    vivants** 30 min après l'ouverture. → Âge en TEMPS-MARCHÉ (fermeture ven 21:00→dim 22:00 UTC
+>    soustraite, crypto inchangé) + barres absentes n'invalident plus les suivis.
+> 3. **Branche jamais poussée** (CRITIQUE 3/3) : réfutation + refonte n'existaient QUE sur ce disque.
+>    → `origin/omni-refutation-fixes` créée, 3 commits poussés. Plus rien à perdre.
+> 4. **Honnêteté charte** : CLAUDE.md dit maintenant que mit≤1 et −0.70 ATR sont des choix MESURÉS
+>    (cours : mit=0, OTE/proximal) et que l'order flow crypto est un VETO en observation (pas une
+>    « confirmation » ; veto OFF par défaut, règle d'or). Commentaires fictifs « sweep (mesuré
+>    porteur) » / « combo mesuré PF≥1.25 » requalifiés (sweep JAMAIS loggé ; 1.25 = seuil d'adoption,
+>    pas un résultat). Notification TP1 neutre (plus de conseil partiel/BE, mesurés perdants).
+>
+> **✅ REPRISE POST-PAUSE CODEX EXÉCUTÉE** : `/opt/orderflow` déployé (3 fichiers) + image reconstruite,
+> les DEUX conteneurs recréés 03:23 **healthy** (code vérifié dans le conteneur), `/opt/mt5-monitor`
+> résolveur corrigé déployé, cron shadow horaire ACTIF (runs 03:07 + manuel OK), `ZONE_LIVE=0` intact,
+> 13 setups = 6 PENDING_FILL + 7 PENDING_MORE_BARS (rien de final — week-end, aucun verdict à rendre).
+> Tests : **200/200 orderflow + 11/11 résolveur**. Le travail Codex est vérifié RÉEL (rien de fictif) ;
+> son bot Telegram (voix) reste à committer.
+>
+> **⏳ RESTE À FAIRE :** digest Gmail `digest_shadow.sh` rend toute erreur SQL comme un « 0 »
+> (indistinguable d'une période vide — MAJOR 2/3) ; setups AMBIGUOUS invisibles du rapport ; cron
+> `mt5-omni-reports` écrit mais PAS déployé ; double nom TC_TARGET_CONTAINER/MT5_CONTAINER ; garde-fou
+> fuseau (Exness=UTC+0 constaté une fois, jamais re-vérifié en machine) ; purge des archives horaires
+> (disque 79 %). **Consolidation git** (rien de perdu, tout sur origin) : merger bot-ai-context (zéro
+> conflit vérifié) → 7outils-cool (branche ORPHELINE, 655 lignes, PR #2) → fix-notify-resilience
+> (garder le repli ≠200 + ses tests) → ultracode (réconcilier gate/latches/test_ultracode_fixes.py) ;
+> puis atterrir sur main (coquille vide au commit initial) ; ne JAMAIS merger le `.ex5` (recompiler).
+>
+> **🔴 DÉCISIONS À TOI (rien déployé sans toi, la mesure gouverne) :**
+> - **Cluster cap** : code = 4 pos/4R, charte = ~2 pos/2R — aucune décision documentée pour 4.
+> - **Validité des ordres** : feed EA = 48 h, annonces + mesure = 96 h (H4)/336 h (D1) → l'EA peut
+>   annuler un ordre que la mesure continue de compter (exécution ≠ mesure). À trancher.
+> - **Veto order-flow crypto** : ON seulement si la mesure (contrefactuel `of_counterfactual` en place)
+>   prouve son apport.
+> - **« Analyses de patrimoine »** (151 vidéos, le plus gros dossier) : seul cours JAMAIS transcrit —
+>   hors périmètre trading à confirmer, ou lancer la transcription.
+> - Sinon, côté formations : TOUS les cours de trading sont transcrits + extraits (SMC 64/64, ICT 10/10,
+>   risque 3/3, stratégie 3/3, indices 38/38, DTP + ALTI + supports COOL). Tu es réellement « presque » —
+>   il ne manque que l'hors-trading.
+
 > **>>> PAUSE SÛRE — 2026-07-19, limite hebdomadaire signalée par l'utilisateur.**
 > Aucun déploiement ni redémarrage VPS n'a été lancé pendant cette reprise : `ZONE_LIVE=0`
 > reste la condition observée et les 13 setups existants restent intacts dans PostgreSQL.
@@ -4913,3 +4964,124 @@ Bot Telegram:
 4. `/trading` n'est qu'un point de menu securise; aucune commande distante MT5 n'est implementee.
 5. Les 915 anciens resultats melangent plusieurs versions. Les decisions futures doivent s'appuyer
    sur des cohortes versionnees du nouveau Shadow, pas sur le seul total historique.
+
+## ADDENDUM EXECUTION REELLE EN DEMO - 19/07/2026
+
+La mention precedente "OMNI reste en Shadow" etait trop large. Etat verifie directement dans les
+journaux MT5 du conteneur `metatrader-5-umed-mt5-1`:
+
+| Element | Etat verifie |
+|---|---|
+| Compte | Exness Trial, mode **DEMO** |
+| Execution native `EA_OMNI` | **Active**: `DiagnosticOnly=N`, `ORDRES AUTORISES` |
+| Mesure Shadow | Active en parallele |
+| Execution Orderflow/Zone | Bloquee: `ZONE_LIVE.txt=0` |
+| Positions du compte | 16 |
+| Positions Zone | 0 |
+| Ordres Zone en attente | 0 |
+| Balance / equity | 10005.00 / 10000.19 au controle |
+
+Onze instances `EA_OMNI` sont visibles: sept paires Forex, XAUUSD, XAGUSD, BTCUSD et ETHUSD selon
+les journaux disponibles. Les graphiques sont H1/H4, mais les instances initialisees indiquent
+`TF=PERIOD_D1`; OMNI calcule donc actuellement ses signaux natifs sur D1. Ce point doit rester
+explicite lors de toute comparaison de frequence ou de performance.
+
+### Separation correcte des deux chemins
+
+1. **Chemin natif OMNI**: CHOCH/multi-strategies, gestion de position et ordres autorises sur le
+   compte demo.
+2. **Chemin scientifique Shadow**: enregistre et evalue les scenarios sans ordre.
+3. **Chemin Orderflow/Zone**: calcule ses scenarios mais ne peut pas envoyer d'ordre tant que son
+   verrou reste a `0`.
+
+Ainsi, Shadow ne remplace pas l'execution demo native. Les deux fonctionnent en parallele.
+
+### Anomalies importantes constatees
+
+1. La table PostgreSQL `omni_trades` contient actuellement **0 ligne**, alors que MT5 a des
+   positions et que les journaux prouvent des operations. Le carnet scientifique ne capture donc
+   pas encore les executions natives de `EA_OMNI`. Tant que ce pont manque, `/positions`,
+   l'attribution du P&L et la comparaison "decision Shadow contre trade execute" sont incompletes.
+2. Le 18/07, le journal terminal montre des ordres limites BTCUSD et ETHUSD plusieurs fois annules
+   puis recrees. Ils ne sont plus presents au controle (`zpending=0`, `ZONE_LIVE=0`), mais cette
+   boucle doit etre corrigee avant toute reactivation du moteur Zone.
+3. Le 17/07, OMNI a envoye de nombreuses demandes identiques de modification d'une position
+   GBPUSD, retour serveur `no changes`. Ce n'est pas une nouvelle decision de trading, mais cela
+   surcharge le serveur et les journaux. La prochaine version compilee doit comparer le SL au pas
+   de cotation avant tout `PositionModify`.
+4. Le compteur de 16 positions est global au compte. Le prochain export scientifique doit inclure
+   ticket, symbole, magic number, commentaire, strategie, heure d'ouverture, risque initial et
+   version de l'EA pour attribuer chaque trade sans ambiguite.
+
+### Chantier differe
+
+La liaison exhaustive des transactions natives a PostgreSQL reste documentee mais est differee sur
+instruction utilisateur. Aucun changement de l'EA ou des positions en cours n'a ete effectue pendant
+ce controle.
+
+## CONTROLE SOURCES, ALERTES ET RAPPORTS - 19/07/2026
+
+### Etat operationnel
+
+| Composant | Resultat |
+|---|---|
+| `orderflow` | running / healthy |
+| `omni-strategy` | running / healthy |
+| Bot Telegram | running, aucune erreur recente |
+| PostgreSQL | running |
+| Adminer | running |
+| MT5 UMEd | running |
+| Scripts critiques | 6/6 syntaxiquement valides |
+| Dernier resume cron consulte | 262 executions, 262 succes, 0 echec |
+
+Les scripts verifies par `bash -n` sont `monitor.sh`, `tv_ratings.sh`, `ai_pairs.sh`,
+`ai_news_window.sh`, `macro_live.sh` et `digest_shadow.sh`. L'erreur de syntaxe ancienne encore
+visible dans `/var/log/mt5-monitor.log` ne correspond plus au fichier actif: la version actuelle
+est valide.
+
+### TradingView
+
+- Collecteur `tv_ratings.sh`: actif chaque heure a `:58`, syntaxe valide.
+- Couverture observee: **11 fichiers** `AI_TV_*.txt`, soit tous les symboles actuellement attaches
+  a OMNI.
+- Age au controle: environ **17 minutes** pour les 11 fichiers.
+- Exemples lus: BTCUSD `0.4455`, ETHUSD `0.6030`, EURUSD `0.2242`.
+- Ces notes restent des donnees de confluence. Leur presence ne contourne ni le plafond de risque,
+  ni les gardes du compte, ni les controles de fraicheur.
+
+### Fraicheur des autres sources
+
+| Source | Etat au controle |
+|---|---|
+| Trading Central | 32 fichiers score/detail; ages d'environ 2 h 28 a 17 h 12 |
+| IA par paire | 10 fichiers; BTC/ETH rafraichis le week-end, Forex volontairement plus ancien |
+| News | frais, environ 5 minutes |
+| Macro | ancien, environ 31 heures, collecte Forex suspendue marche ferme |
+
+TC reste partiellement ancien: chaque symbole doit continuer a etre juge individuellement selon
+l'heure de publication. Une paire sans signal frais reste neutre et ne doit pas etre amplifiee.
+Le cron TC du VPS reste desactive; la collecte Playwright locale demeure la source fiable.
+
+### Telegram, Gmail et cles externes
+
+La presence de la configuration a ete verifiee sans afficher les secrets:
+
+- Telegram token et destinataires: configures;
+- SMTP, compte et destinataire Gmail: configures;
+- DeepSeek: configure;
+- FRED: configure.
+
+Les rapports HTML quotidiens, hebdomadaires, mensuels et annuels sont programmes. Les resumes
+Telegram des crons restent limites au matin et au soir, avec alertes immediates en cas d'echec.
+
+### Correction appliquee au rapport Gmail
+
+Fichier: `infra/vps/mt5-monitor/digest_shadow.sh`.
+
+1. Suppression du faux controle `AI_RISK.txt`, obsolete depuis le passage aux fichiers
+   `AI_RISK_<PAIRE>.txt`.
+2. Ajout de tous les fichiers `AI_TV_<PAIRE>.txt` dans le tableau de sante.
+3. Un fichier TradingView de plus de deux heures est maintenant marque `ANCIEN`.
+4. Script deploye sur le VPS et valide par `bash -n`.
+5. Sauvegarde VPS:
+   `/opt/mt5-monitor/backups/digest_shadow.sh.20260719Ttvhealth`.

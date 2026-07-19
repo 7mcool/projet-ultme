@@ -27,10 +27,18 @@ log = logging.getLogger("omni.bot")
 async def set_commands(bot: Bot) -> None:
     await bot.set_my_commands(
         [
+            BotCommand(command="start", description="Démarrer le bot"),
             BotCommand(command="menu", description="Menu principal"),
+            BotCommand(command="status", description="État OMNI sur 24 h"),
+            BotCommand(command="shadow", description="Bilan des mesures Shadow"),
+            BotCommand(command="sources", description="Santé TC, IA, news et macro"),
+            BotCommand(command="signaux", description="Derniers signaux"),
+            BotCommand(command="positions", description="Dernières entrées journalisées"),
+            BotCommand(command="historique", description="Derniers trades fermés"),
+            BotCommand(command="trading", description="Contrôle des trades (admin)"),
+            BotCommand(command="vocal", description="Résumé vocal OMNI"),
             BotCommand(command="chat", description="Discuter avec l'IA"),
             BotCommand(command="reset", description="Nouvelle conversation"),
-            BotCommand(command="history", description="Mes conversations"),
             BotCommand(command="settings", description="Mes préférences"),
             BotCommand(command="help", description="Aide"),
         ]

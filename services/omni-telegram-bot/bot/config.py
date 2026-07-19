@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     max_context_messages: int = 12
     rate_limit_per_minute: int = 20
     request_timeout_s: int = 60
+    voice_tts_enabled: bool = True
+    voice_tts_voice: str = "fr-FR-HenriNeural"
+    voice_tts_rate: str = "+0%"
 
     @property
     def admin_ids(self) -> set[int]:

@@ -16,6 +16,7 @@ def test_main_menu_admin_button_visibility():
     # le coeur du produit est present
     assert "menu:chat" in _all_callbacks(user)
     assert "view:dashboard" in _all_callbacks(user)
+    assert "view:voice" in _all_callbacks(user)
 
 
 def test_chat_menu_has_back():

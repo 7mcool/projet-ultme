@@ -348,8 +348,8 @@ EOF
 HEALTH_ROWS=$(docker exec "$MT5_CONTAINER" bash -lc "
 CF='$COMMON'
 now=\$(date +%s)
-base_files='ZONE_LIVE.txt STRATEGY_HEALTH.txt TC_FETCH_STATUS.txt AI_RISK.txt AI_NEWS.txt AI_MACRO.txt'
-dynamic_files=\$(find \"\$CF\" -maxdepth 1 -type f \( -name 'AI_RISK_*.txt' -o -name 'AIWHY_*.txt' -o -name 'AI_TC_*.txt' -o -name 'AI_TC_DETAIL_*.txt' \) -exec basename {} \; 2>/dev/null | sort | head -80)
+base_files='ZONE_LIVE.txt STRATEGY_HEALTH.txt TC_FETCH_STATUS.txt AI_NEWS.txt AI_MACRO.txt'
+dynamic_files=\$(find \"\$CF\" -maxdepth 1 -type f \( -name 'AI_RISK_*.txt' -o -name 'AIWHY_*.txt' -o -name 'AI_TC_*.txt' -o -name 'AI_TC_DETAIL_*.txt' -o -name 'AI_TV_*.txt' \) -exec basename {} \; 2>/dev/null | sort | head -80)
 for f in \$base_files \$dynamic_files; do
   p=\"\$CF/\$f\"
   if [ -f \"\$p\" ]; then
@@ -361,6 +361,7 @@ for f in \$base_files \$dynamic_files; do
     case \"\$f\" in
       ZONE_LIVE.txt) maxage=0 ;;
       AI_NEWS.txt) maxage=1800 ;;
+      AI_TV_*.txt) maxage=7200 ;;
       AI_TC_*.txt|AI_TC_DETAIL_*.txt) maxage=43200 ;;
     esac
     [ \"\$maxage\" -gt 0 ] && [ \"\$age\" -gt \"\$maxage\" ] && status=ANCIEN
