@@ -704,7 +704,12 @@ void ZX_SyncOrdersForSym(string sym)
       // Type d'ordre AUTO selon la position de l'entrée vs le marché : LIMIT (repli) ou STOP (cassure).
       double mkt=(z.dir==1)?SymbolInfoDouble(sym,SYMBOL_ASK):SymbolInfoDouble(sym,SYMBOL_BID);
       if(mkt<=0.0) continue;
-      datetime brokerExpiry=(datetime)(z.expiry_ms/1000);
+      // z.expiry_ms est de l'UTC (validé contre ZX_NowUtcMs()=TimeGMT()*1000). Or MT5 interprète l'expiration
+      // d'un pending en heure SERVEUR, et TimeCurrent() est l'heure serveur → il FAUT convertir UTC→serveur.
+      // Sans ça l'ordre expire décalé du GMT-offset du broker (Exness ≈ GMT+2/+3 → ~2-3 h TROP TÔT) et le
+      // garde « expiry trop proche » ci-dessous se déclenche à tort.
+      long srvOffset=(long)TimeCurrent()-(long)TimeGMT();
+      datetime brokerExpiry=(datetime)((long)(z.expiry_ms/1000)+srvOffset);
       if(brokerExpiry<=TimeCurrent()+60)
       {
          if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,1); ZX_EventSym(sym,"BLOCK_EXPIRY_TOO_SOON",z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
