@@ -115,6 +115,51 @@ def _save_int(path: str, n: int) -> None:
     except OSError:
         pass
 
+
+def _select_feed_setups(candidates: list[Setup], state: dict, now_ts: float) -> list[Setup]:
+    """Expose au plus une zone active par sens sans supprimer les mesures Shadow.
+
+    Une zone deja annoncee garde la priorite jusqu'a sa fermeture. Cela evite
+    qu'un nouveau POI du meme sens ajoute un deuxieme ordre pendant que le
+    premier est encore valide. Tous les candidats restent persistes et leur
+    statut de selection est inscrit dans ``meta``.
+    """
+    unique: list[Setup] = []
+    seen: set[str] = set()
+    for setup in candidates:
+        if setup.zone_id not in seen:
+            unique.append(setup)
+            seen.add(setup.zone_id)
+
+    selected: list[tuple[int, Setup]] = []
+    for direction in ("long", "short"):
+        group = [(index, setup) for index, setup in enumerate(unique)
+                 if setup.direction == direction]
+        if not group:
+            continue
+
+        def priority(item: tuple[int, Setup]) -> tuple[float, int]:
+            index, setup = item
+            raw = (state.get(setup.zone_id) or {}).get("announced_ts", now_ts)
+            try:
+                announced = float(raw)
+            except (TypeError, ValueError):
+                announced = now_ts
+            return announced, index
+
+        winner_index, winner = min(group, key=priority)
+        for _, setup in group:
+            setup.meta["feed_selected"] = setup.zone_id == winner.zone_id
+            setup.meta["active_same_direction"] = len(group)
+            setup.meta["feed_selection"] = (
+                "only_candidate" if len(group) == 1
+                else ("oldest_active" if setup.zone_id == winner.zone_id else "shadow_overlap")
+            )
+        selected.append((winner_index, winner))
+
+    return [setup for _, setup in sorted(selected, key=lambda item: item[0])]
+
+
 DAILY_LOSS_STOP = 2.0      # −2 %/jour (Alti)
 DAILY_TARGET_HALT = 1.0    # +1 %/jour → halt (Alti). Miroir de l'EA StopWinDailyPct : complète la double-garde
                            # côté Python (la donnée zday_profit est déjà écrite par l'EA dans ACCT.txt).
@@ -136,6 +181,16 @@ def _read_kv(bridge_dir: str, name: str) -> dict:
             k, v = part.split("=", 1)
             out[k.strip()] = v.strip()
     return out
+
+
+def _zone_live_enabled(bridge_dir: str) -> bool:
+    """True uniquement si l'interrupteur externe demande explicitement l'exécution démo."""
+    try:
+        with open(os.path.join(bridge_dir, "ZONE_LIVE.txt"), "r", encoding="utf-8-sig",
+                  errors="ignore") as f:
+            return f.read().strip().split("|", 1)[0] == "1"
+    except OSError:
+        return False
 
 
 def _read_zone_events(bridge_dir: str, from_line: int) -> tuple[int, list[dict]]:
@@ -178,30 +233,30 @@ def _count_lines(bridge_dir: str, name: str) -> int:
 def _block_reason(bridge_dir: str) -> str:
     """Double-garde côté Python (le feed porte block=<raison>, l'EA annule/skip les pending).
     Source UNIQUE des portes compte (zone) = risk_guards.evaluate_zone : loss/target/streak + cluster/exposition."""
-    # NEWS KILL-SWITCH (mesuré +13-15R) : AI_NEWS<=seuil = news HIGH ±90min → rester DEHORS (pas sizer).
-    if settings.strategy_news_kill_below > 0:
+    # Le feed exigé reste fail-closed même si le seuil est désactivé.
+    require_feed = settings.strategy_news_require_feed
+    if settings.strategy_news_kill_below > 0 or require_feed:
         path = os.path.join(bridge_dir, "AI_NEWS.txt")
-        # AI_NEWS est une valeur simple ("0.6") ; on relit brut.
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                nv = float(f.read().strip().split("|")[0] or 1.0)
-            if nv <= settings.strategy_news_kill_below:
+                raw = f.read().strip()
+            if not raw:
+                raise ValueError("AI_NEWS vide")
+            nv = float(raw.split("|")[0])
+            if settings.strategy_news_kill_below > 0 and nv <= settings.strategy_news_kill_below:
                 return "BLOCK_NEWS"
-        except (OSError, ValueError):
-            # FAIL-SAFE : si on EXIGE le feed news (live) et qu'il est absent/illisible → BLOQUER plutôt
-            # que trader à l'aveugle. Le kill-switch ne doit JAMAIS s'effacer en silence.
-            if settings.strategy_news_require_feed:
-                return "BLOCK_NEWS_STALE"
-        else:
-            # feed lu correctement : en mode "feed exigé", vérifier aussi sa FRAÎCHEUR (feed figé = protection illusoire).
-            if settings.strategy_news_require_feed:
+            if require_feed:
                 try:
                     if (time.time() - os.path.getmtime(path)) / 60.0 > settings.strategy_news_max_age_min:
                         return "BLOCK_NEWS_STALE"
                 except OSError:
                     return "BLOCK_NEWS_STALE"
+        except (OSError, ValueError):
+            if require_feed:
+                return "BLOCK_NEWS_STALE"
 
-    # Portes compte sur les métriques ZONE-ONLY écrites par l'EA dans ACCT.txt (indépendantes du legacy).
+    # Les limites de performance restent ZONE-ONLY. L'exposition, elle, couvre tout le compte :
+    # une ancienne position sans SL ou un risque total excessif ne doit jamais être invisible.
     acct = _read_kv(bridge_dir, "ACCT.txt")
 
     def _num(key: str):
@@ -213,12 +268,17 @@ def _block_reason(bridge_dir: str) -> str:
         except ValueError:
             return None
 
+    if (_num("acct_unbounded") or 0) > 0:
+        return "BLOCK_ACCOUNT_EXPOSURE"
     zstreak = _num("zstreak")
+    aggregate_r = _num("acct_risk")
+    if aggregate_r is None:
+        aggregate_r = _num("zrisk") or 0.0
     blocked, reason = risk_guards_mod.evaluate_zone(
         _num("zday_loss"), _num("zday_profit"),
         int(zstreak) if zstreak is not None else None,
         open_positions=int((_num("zpos") or 0) + (_num("zpending") or 0)),
-        aggregate_r=(_num("zrisk") or 0.0),
+        aggregate_r=aggregate_r,
         daily_stop_pct=DAILY_LOSS_STOP, daily_target_pct=DAILY_TARGET_HALT, loss_streak_max=LOSS_STREAK_MAX,
         cluster_max_positions=settings.strategy_cluster_max_positions,
         max_aggregate_r=settings.strategy_max_aggregate_r)
@@ -235,18 +295,35 @@ async def _of_state_for(storage: Storage, symbol: str) -> dict | None:
     key = of_key_for(symbol)
     if not key:
         return None
-    return await storage.load_of_state(f"{key}USDT")
+    state = await storage.load_of_state(f"{key}USDT")
+    if not state:
+        return {"_status": "MISSING", "_age_s": None}
+    try:
+        ts_ms = int(state.get("ts") or 0)
+        age_s = max(0.0, time.time() - ts_ms / 1000.0)
+    except (TypeError, ValueError):
+        age_s = float("inf")
+    state["_age_s"] = round(age_s, 1) if age_s != float("inf") else None
+    state["_status"] = "OK" if age_s <= settings.strategy_of_max_age_seconds else "STALE"
+    return state
 
 
-async def _ai_followup(s) -> None:
-    """Commentaire IA en fond → message Telegram SÉPARÉ (n'impacte pas la latence des signaux).
-    ⭐⭐⭐⭐⭐ → DeepSeek PRO (reasoner) ; sinon FLASH (chat)."""
+async def _ai_followup(storage: Storage, s, row_id: int | None) -> None:
+    """Analyse IA structurée, persistée puis notifiée, sans effet d'exécution."""
     try:
         deep = int((s.meta or {}).get("stars", 0)) >= settings.strategy_ai_pro_stars
-        comment = await ai_mod.comment(s, deep=deep)
-        if comment:
-            tag = "🤖🧠 Analyse IA PRO" if deep else "🤖 Analyse IA"
-            await notify_mod.send(f"{tag} · <b>{s.symbol}</b>\n{comment}")
+        model = ai_mod.model_for(deep)
+        if row_id is not None:
+            await storage.mark_ai_requested(row_id, model)
+        result = await ai_mod.analyze(s, deep=deep)
+        if row_id is not None:
+            await storage.save_ai_shadow(row_id, result, model)
+        if result.get("status") == "OK":
+            await notify_mod.send(ai_mod.format_analysis(s, result))
+        elif result.get("status") == "ERROR":
+            await notify_mod.send(
+                f"⚠️ <b>IA SHADOW INDISPONIBLE — {s.symbol}</b>\n"
+                "Le signal reste enregistré. Aucun poids IA n'a été appliqué.")
     except Exception as e:  # noqa: BLE001
         log.warning("ai followup %s: %s", s.symbol, type(e).__name__)
 
@@ -254,6 +331,23 @@ async def _ai_followup(s) -> None:
 async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: float) -> None:
     ins = get(symbol)
     if ins is None:
+        return
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    if not is_open(symbol, now_utc.weekday(), now_utc.hour):
+        # Aucun prix nouveau = aucune nouvelle décision. Les suivis existants ne doivent pas
+        # être clôturés artificiellement pendant le week-end.
+        for st in state.values():
+            if st.get("symbol") == symbol:
+                st["last_seen_ts"] = now_ts
+        return
+    bar_health = {
+        tf: bars_mod.file_status(
+            settings.crypto_bridge_dir, symbol, tf, settings.strategy_bars_max_age_seconds)
+        for tf in ("D1", "H4", "M15")
+    }
+    if bar_health["D1"]["status"] != "OK" or bar_health["H4"]["status"] != "OK":
+        log.warning("barres coeur indisponibles %s D1=%s H4=%s", symbol,
+                    bar_health["D1"]["status"], bar_health["H4"]["status"])
         return
     d1 = bars_mod.read_bars(settings.crypto_bridge_dir, symbol, "D1")
     h4 = bars_mod.read_bars(settings.crypto_bridge_dir, symbol, "H4")
@@ -272,11 +366,12 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                                      choch_perime=settings.strategy_choch_perime,
                                      pd_dealing_range=settings.strategy_pd_dealing_range,
                                      equal_tol_atr=settings.strategy_equal_tol_atr,
-                                     synergy_veto=settings.strategy_synergy_veto_enabled)
+                                     synergy_veto=settings.strategy_synergy_veto_enabled,
+                                     of_veto_enabled=settings.strategy_of_veto_enabled,
+                                     of_arm_min=settings.strategy_of_arm_min)
     expiry_ts = int(time.time() * 1000) + settings.strategy_zone_expiry_hours * 3600 * 1000
 
     # NEWS avancée PAR DEVISE (calendrier NEWS_CAL.csv) : annotation + kill-switch fenêtré défensif pour CE symbole.
-    now_utc = dt.datetime.now(dt.timezone.utc)
     cal_status = news_mod.calendar_status(settings.crypto_bridge_dir, settings.strategy_calendar_max_age_hours)
     cal = news_mod.load_calendar(settings.crypto_bridge_dir,
                                  max_age_hours=settings.strategy_calendar_max_age_hours)
@@ -291,29 +386,51 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     # marché fermé (forex/indices le week-end) : NE PAS tenter d'ordre (l'exécuteur maître spammerait des BuyLimit ratés).
     if not block_reason and not is_open(symbol, now_utc.weekday(), now_utc.hour):
         block_reason = "BLOCK_MARKET_CLOSED"
+    if (not block_reason and ins.confirm_mode == "order_flow"
+            and settings.strategy_of_require_fresh_for_execution
+            and (of_state or {}).get("_status") != "OK"):
+        block_reason = f"BLOCK_OF_{(of_state or {}).get('_status', 'MISSING')}"
+    if (not block_reason and ins.confirm_mode == "price_action"
+            and bar_health["M15"]["status"] != "OK"):
+        block_reason = f"BLOCK_LTF_{bar_health['M15']['status']}"
     if not block_reason and news_ctx.get("block"):            # kill-switch news PAR DEVISE prioritaire si event HIGH proche
         block_reason = f"BLOCK_NEWS_{news_ctx.get('ccy') or 'HIGH'}"
+    zone_live = _zone_live_enabled(settings.crypto_bridge_dir)
     for s in setups:
         s.guard_reason = block_reason
+        s.meta["guard_reason"] = block_reason
+        s.meta["bar_health"] = bar_health
+        s.meta["zone_live"] = zone_live
+        s.meta["execution_mode"] = (
+            "blocked" if block_reason else ("demo_requested" if zone_live else "shadow_only")
+        )
     # STABILITÉ DES ORDRES (anti-churn) : on met en cache chaque setup armé, et on écrit le POI depuis l'UNION
     # = setups du tour + setups cachés encore ACTIFS dans le cycle de vie (dans `state`) mais absents ce tour
     # (confirmation order-flow qui clignote). Ainsi l'ordre reste posé tant que le signal vit → plus de re-pose.
     cache = _setup_cache.setdefault(symbol, {})
     for s in setups:
+        validity_h = min(float((s.meta or {}).get("validity_h", 96) or 96),
+                         float(settings.strategy_zone_expiry_hours))
+        prior_expiry = (state.get(s.zone_id) or {}).get("expiry_ts")
+        s.meta["expiry_ms"] = int(
+            (float(prior_expiry) if prior_expiry else now_ts + validity_h * 3600.0) * 1000)
         cache[s.zone_id] = s
     momentary_ids = {s.zone_id for s in setups}
     poi_setups = list(setups) + [cache[zid] for zid in list(cache)
                                  if zid in state and zid not in momentary_ids]
-    feeds_mod.write_feeds(settings.crypto_bridge_dir, symbol, bias, poi_setups, expiry_ts, block_reason=block_reason)
+    feed_setups = _select_feed_setups(poi_setups, state, now_ts)
+    feeds_mod.write_feeds(settings.crypto_bridge_dir, symbol, bias, feed_setups, expiry_ts,
+                          block_reason=block_reason)
 
     # TRANSPARENCE : si un setup armé est RETENU par le kill-switch news, on AVERTIT dans Telegram (1× par fenêtre)
     # au lieu de laisser l'utilisateur face à un silence. Reprise notifiée quand la fenêtre passe.
     # On teste poi_setups (UNION) et non les setups momentanés : un ordre STABLE (gardé via le cache) qui se fait
     # bloquer par une news doit AUSSI déclencher l'avertissement — sinon le kill-switch cacherait l'info.
     news_blocking = block_reason.startswith("BLOCK_NEWS")
-    if news_blocking and poi_setups and symbol not in _news_held:
+    if news_blocking and feed_setups and symbol not in _news_held:
         _news_held.add(symbol)
-        await notify_mod.send(notify_mod.format_news_hold(symbol, poi_setups[0].direction, news_ctx.get("label", "")))
+        await notify_mod.send(
+            notify_mod.format_news_hold(symbol, feed_setups[0].direction, news_ctx.get("label", "")))
     elif not news_blocking and symbol in _news_held:
         _news_held.discard(symbol)
         await notify_mod.send(notify_mod.format_news_resume(symbol))
@@ -353,7 +470,8 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                 continue
             await notify_mod.send(notify_mod.format_signal(s))       # 📡 SIGNAL (immédiat, jamais ralenti)
             if int((s.meta or {}).get("stars", 0)) >= settings.strategy_ai_min_stars:
-                _t = asyncio.create_task(_ai_followup(s))            # commentaire IA en fond (message séparé)
+                _t = asyncio.create_task(
+                    _ai_followup(storage, s, inserted))              # analyse IA persistée en fond
                 _ai_tasks.add(_t); _t.add_done_callback(_ai_tasks.discard)  # réf. forte → pas de GC prématuré
             lifecycle_mod.note_new(state, s, now_ts, cur_px)
             log.info("signal NOUVEAU %s %s entry=%s stars=%s", s.symbol, s.direction, s.entry,
@@ -512,6 +630,21 @@ async def main() -> None:
         # CLÔTURE adaptée à la durée réelle : TP atteint (terminé) / stop cassé ou disparu (invalidé) /
         # validité écoulée (expiré). On notifie 1× avec la BONNE raison puis on oublie le setup.
         for c in lifecycle_mod.evaluate_closures(state, now, _price_cache.get, close_grace_s):
+            lifecycle_recorded = True
+            if storage.pool:
+                try:
+                    lifecycle_recorded = await storage.mark_setup_lifecycle_closed(
+                        c["zone_id"], c.get("reason") or "invalidated", now)
+                except Exception as e:  # noqa: BLE001
+                    lifecycle_recorded = False
+                    log.error("fermeture DB non enregistree %s: %s", c.get("zone_id"), type(e).__name__)
+            if not lifecycle_recorded:
+                # Ne jamais perdre silencieusement le cutoff scientifique : on remet le signal dans
+                # l'état persistant et la boucle retentera avant toute notification de fermeture.
+                state[c["zone_id"]] = {
+                    k: v for k, v in c.items() if k not in ("zone_id", "reason")
+                }
+                continue
             _setup_cache.get(c["symbol"], {}).pop(c["zone_id"], None)   # anti-churn : le POI ne le reverra plus → l'EA annule
             _placed_notified.discard(c["zone_id"])                      # un même zone_id réapparu pourra re-notifier « ORDRE PLACÉ »
             _lot_warned.discard(c["zone_id"])                          # idem pour l'alerte « ordre non dimensionné »

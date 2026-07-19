@@ -85,9 +85,11 @@ def run(ins, d1: list, h4: list, warmup: int = 60, horizon: int = 24, cost_r: fl
     d1_ts = [b.ts for b in d1]
     win_h4 = 300          # fenêtre glissante H4 (structure/zones récentes) → coût borné par itération
     for i in range(warmup, len(h4) - 1):
-        cutoff = h4[i].ts
+        # La décision n'existe qu'à la clôture de la bougie H4.
+        cutoff = h4[i].ts + 4 * 3600 * 1000
         h4s = h4[max(0, i - win_h4): i + 1]
-        j = bisect.bisect_right(d1_ts, cutoff)
+        # La D1 portant le timestamp du jour est encore ouverte jusqu'au jour suivant.
+        j = max(0, bisect.bisect_right(d1_ts, cutoff) - 1)
         d1s = d1[max(0, j - 200): j]
         if len(d1s) < 6:
             continue
@@ -96,7 +98,11 @@ def run(ins, d1: list, h4: list, warmup: int = 60, horizon: int = 24, cost_r: fl
                                   multi_ob=settings.strategy_multi_ob,
                                   choch_perime=settings.strategy_choch_perime,
                                   pd_dealing_range=settings.strategy_pd_dealing_range,
-                                  equal_tol_atr=settings.strategy_equal_tol_atr)
+                                  equal_tol_atr=settings.strategy_equal_tol_atr,
+                                  pilot_fvg_needs_sweep=settings.strategy_fvg_needs_sweep,
+                                  abnormal_atr_k=settings.strategy_abnormal_atr_k,
+                                  veto_abnormal=settings.strategy_veto_abnormal,
+                                  synergy_veto=False, of_veto_enabled=False)
         for s in setups:
             if s.zone_id in seen:
                 continue

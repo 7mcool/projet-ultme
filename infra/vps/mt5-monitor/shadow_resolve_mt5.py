@@ -69,8 +69,14 @@ def parse_float(value):
 
 
 def parse_dt(value):
-    # EA format: 2026.06.28 22:00. Treat as MT5 server/UTC time, matching DB ingest.
-    return dt.datetime.strptime(value, "%Y.%m.%d %H:%M").replace(tzinfo=dt.timezone.utc)
+    # EA/DB formats. Preserve seconds when the database export provides them:
+    # truncating 14:26:59 to 14:26 could otherwise admit a pre-signal M1 bar.
+    for fmt in ("%Y.%m.%d %H:%M:%S", "%Y.%m.%d %H:%M"):
+        try:
+            return dt.datetime.strptime(value, fmt).replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            pass
+    raise ValueError(f"unsupported datetime: {value!r}")
 
 
 def fmt_dt(ts):
@@ -139,10 +145,11 @@ def scan_window(direction, entry, sl, tp, risk, window):
 
 
 def resolve_pending_plan(bars, entry, sl, tp, direction, max_fill_bars, window_complete, order_kind="limit"):
-    """Simule un ordre limite (plans B/C) OU stop (plan D, v2.14) sur des bougies deja filtrees.
+    """Simule un ordre limite, stop ou marché sur des bougies déjà filtrées.
 
-    order_kind : "limit" (fill quand le prix REVIENT sur entry : BUY low<=entry) ou
-                 "stop"  (fill quand le prix FRANCHIT entry : BUY high>=entry).
+    order_kind : "limit" (fill quand le prix REVIENT sur entry : BUY low<=entry),
+                 "stop"  (fill quand le prix FRANCHIT entry : BUY high>=entry), ou
+                 "market" (position ouverte au prix snapshot avant la première bougie).
                  NOTE (pre-enregistre, honnete) : le fill stop est simule AU prix entry —
                  legerement optimiste en cas de gap (le reel glisserait au-dela), symetrique
                  de l'optimisme du limit qui obtient toujours exactement entry.
@@ -175,6 +182,8 @@ def resolve_pending_plan(bars, entry, sl, tp, direction, max_fill_bars, window_c
         "result_r": None,
         "mfe_r": None,
         "mae_r": None,
+        "mark_r": None,
+        "observed_bars": len(bars),
     }
     if not bars:
         # Aucune bougie observee apres le signal : on attend le prochain cycle.
@@ -185,18 +194,19 @@ def resolve_pending_plan(bars, entry, sl, tp, direction, max_fill_bars, window_c
         return out
 
     # --- Phase FILL : premiere bougie qui atteint le niveau limite ---
-    fill_idx = None
-    fill_scan = bars if len(bars) <= max_fill_bars else bars[:max_fill_bars]
-    for idx, r in enumerate(fill_scan):
-        low = float(r["low"])
-        high = float(r["high"])
-        if order_kind == "stop":
-            filled = (high >= entry) if direction == "BUY" else (low <= entry)
-        else:
-            filled = (low <= entry) if direction == "BUY" else (high >= entry)
-        if filled:
-            fill_idx = idx
-            break
+    fill_idx = 0 if order_kind == "market" else None
+    if order_kind != "market":
+        fill_scan = bars if len(bars) <= max_fill_bars else bars[:max_fill_bars]
+        for idx, r in enumerate(fill_scan):
+            low = float(r["low"])
+            high = float(r["high"])
+            if order_kind == "stop":
+                filled = (high >= entry) if direction == "BUY" else (low <= entry)
+            else:
+                filled = (low <= entry) if direction == "BUY" else (high >= entry)
+            if filled:
+                fill_idx = idx
+                break
 
     if fill_idx is None:
         if len(bars) >= max_fill_bars or window_complete:
@@ -221,6 +231,7 @@ def resolve_pending_plan(bars, entry, sl, tp, direction, max_fill_bars, window_c
         out["mfe_r"] = max((entry - float(r["low"])) / risk for r in post)
         out["mae_r"] = max((float(r["high"]) - entry) / risk for r in post)
         close_r = (entry - float(post[-1]["close"])) / risk
+    out["mark_r"] = close_r
 
     # --- Bougie de fill : SL et/ou TP touches dans la MEME bougie ---
     fh = float(fill_bar["high"])
@@ -238,6 +249,12 @@ def resolve_pending_plan(bars, entry, sl, tp, direction, max_fill_bars, window_c
         # Conservateur : SL touche sur la bougie de fill = perte.
         out["status"] = "SL_HIT"
         out["result_r"] = -1.0
+        return out
+    if order_kind == "market" and fill_bar_tp:
+        # Le prix marché est capturé avant cette première bougie. Contrairement
+        # à un ordre conditionnel, le TP seul est donc nécessairement post-fill.
+        out["status"] = "TP_HIT"
+        out["result_r"] = target_r
         return out
     # TP seul sur la bougie de fill : ordre fill/TP inconnu -> on ne credite PAS le TP
     # (conservateur), la simulation continue sur les bougies suivantes.

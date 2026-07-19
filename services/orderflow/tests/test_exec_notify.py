@@ -1,6 +1,54 @@
 """Tests du flux EXÉCUTÉ : notifs ordre placé / non-dimensionné / trade clôturé / digest + result_r + persist placed."""
+import asyncio
+
+import httpx
+
+from orderflow.config import settings
 from orderflow.strategy import notify
 from orderflow.strategy import runner
+
+
+class _Response:
+    def __init__(self, status_code):
+        self.status_code = status_code
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            request = httpx.Request("POST", "https://api.telegram.org")
+            response = httpx.Response(self.status_code, request=request)
+            raise httpx.HTTPStatusError("telegram", request=request, response=response)
+
+
+class _Client:
+    calls = []
+    statuses = []
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def post(self, url, data=None):
+        self.calls.append(dict(data or {}))
+        return _Response(self.statuses[len(self.calls) - 1])
+
+
+def test_telegram_retries_plain_text_when_html_is_rejected(monkeypatch):
+    monkeypatch.setattr(settings, "strategy_telegram_bot_token", "test")
+    monkeypatch.setattr(settings, "strategy_telegram_chat_ids", "123")
+    _Client.calls, _Client.statuses = [], [400, 200]
+    monkeypatch.setattr(notify.httpx, "AsyncClient", _Client)
+
+    asyncio.run(notify.send("<b>texte & invalide</b>"))
+
+    assert len(_Client.calls) == 2
+    assert _Client.calls[0]["parse_mode"] == "HTML"
+    assert "parse_mode" not in _Client.calls[1]
+from orderflow.strategy.types import Setup
 
 
 def test_order_unsized_transparency():
@@ -29,6 +77,24 @@ def test_trade_closed_win_loss():
     assert "+1.00R" in notify.format_trade_closed("BTCUSDm", "long", 1.0, 12.5)
     assert "PERDU" in notify.format_trade_closed("BTCUSDm", "short", -1.0, -8.0)
     assert "clôturé" in notify.format_trade_closed("BTCUSDm", "long", None)  # résultat inconnu
+    assert "436506275" not in notify.format_trade_closed("BTCUSDm", "long", 1.0)
+    assert "(réel)" not in notify.format_trade_closed("BTCUSDm", "long", 1.0)
+
+
+def test_shadow_signal_never_claims_an_order_was_placed():
+    s = Setup(
+        symbol="EURUSDm", instrument_class="forex", tf="H4", kind="OB", side="demand",
+        direction="long", zone_id="Z1", entry=1.1, sl=1.09, tp=1.11, rr=1.0,
+        atr=0.01, risk_pct=1.0, bias_d1="long", bias_h4="long", pd_side="discount",
+        fib_pos=0.3, swept=True, confirm_mode="price_action", confirm_score=0.8,
+        guard_reason="BLOCK_MARKET_CLOSED",
+        meta={"execution_mode": "blocked", "order_kind": "stop", "source_status": {}},
+    )
+    message = notify.format_signal(s)
+    assert "marché fermé" in message
+    assert "scénario reste enregistré et mesuré en Shadow" in message
+    assert "ordre stop" in message
+    assert "posé automatiquement" not in message
 
 
 def test_digest_empty_and_filled():

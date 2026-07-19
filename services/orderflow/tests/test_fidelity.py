@@ -127,3 +127,13 @@ def test_block_reason_news_failsafe(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "strategy_news_require_feed", False, raising=False)
     # feed non exigé → pas de blocage news si absent (comportement historique préservé)
     assert runner._block_reason(str(tmp_path)) == ""
+
+
+def test_block_reason_news_empty_is_stale_even_with_threshold_off(tmp_path, monkeypatch):
+    from orderflow.strategy import runner
+    from orderflow.config import settings
+
+    monkeypatch.setattr(settings, "strategy_news_require_feed", True, raising=False)
+    monkeypatch.setattr(settings, "strategy_news_kill_below", 0.0, raising=False)
+    (tmp_path / "AI_NEWS.txt").write_text(" \n", encoding="utf-8")
+    assert runner._block_reason(str(tmp_path)) == "BLOCK_NEWS_STALE"

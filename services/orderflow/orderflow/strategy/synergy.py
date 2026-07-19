@@ -1,17 +1,17 @@
 """Synergie des outils de contexte OMNI existants sur les setups zone-based.
 
 Lit les feeds déjà produits par le VPS dans Common/Files et les combine EN SYNERGIE :
-- Trading Central (AI_TC_<KEY>.txt : biais [-1,+1]) — MESURÉ : ALIGNED = meilleur edge OMNI (PF 1.27),
-  CONTRA = veto (PF 0.705). → veto si TC fortement opposé au sens de la zone ; boost si aligné.
+- Trading Central (AI_TC_<KEY>.txt : biais [-1,+1]) — l'alignement et la
+  contradiction sont enregistrés comme variables Shadow à mesurer.
 - TradingView (AI_TV_<KEY>.txt : note [-1,+1]) — 2e porte OR/veto (bande 0.5 = strong buy/sell officielle).
 - Macro (AI_MACRO.txt), News (AI_NEWS.txt), Risk IA (AI_RISK.txt) — contexte / sizing / kill-switch.
 
-Ancrage honnête : TC/TV = VETO/CONFIRM défensif + contexte (pas un prédicteur magique). Le filtrage
-d'ENTRÉE par IA/ML reste mesuré NUL et exclu. Tout ce qui est incertain va au flux ÉTUDE (humain), pas
-en durcissement aveugle de l'exécution.
+Ancrage honnête : TC/TV restent du contexte tant que l'échantillon Shadow n'établit
+pas leur valeur hors échantillon. Aucun chiffre historique n'est codé comme vérité.
 """
 from __future__ import annotations
 
+import datetime as dt
 import os
 import time
 
@@ -59,10 +59,25 @@ def _read_tc_detail(bridge_dir: str, key: str, max_age_h: float) -> dict:
             fields[k] = v
     if age_h > max_age_h:
         return {"status": "DETAIL_STALE", "age_h": round(age_h, 2), "fields": fields}
-    try:
-        published_age_h = float(fields.get("published_age_h", ""))
-    except ValueError:
-        published_age_h = None
+    published_age_h = None
+    published = fields.get("published", "").strip()
+    if published:
+        try:
+            parsed = dt.datetime.fromisoformat(published.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=dt.timezone.utc)
+            published_age_h = max(
+                0.0,
+                (dt.datetime.now(dt.timezone.utc) - parsed.astimezone(dt.timezone.utc)).total_seconds()
+                / 3600.0,
+            )
+        except ValueError:
+            published_age_h = None
+    if published_age_h is None:
+        try:
+            published_age_h = float(fields.get("published_age_h", ""))
+        except ValueError:
+            published_age_h = None
     if published_age_h is None:
         return {"status": "PUBLISHED_AGE_UNKNOWN", "age_h": round(age_h, 2), "fields": fields}
     if published_age_h > max_age_h or fields.get("freshness", "").lower() not in ("fresh", ""):
@@ -75,7 +90,7 @@ def _read_tc_detail(bridge_dir: str, key: str, max_age_h: float) -> dict:
     return {
         "status": "OK",
         "age_h": round(age_h, 2),
-        "published_age_h": published_age_h,
+        "published_age_h": round(published_age_h, 2),
         "fields": fields,
     }
 
@@ -131,7 +146,10 @@ def read_synergy(bridge_dir: str, symbol: str) -> dict:
 
 def synergy_verdict(direction: int, syn: dict, contra_min: float = 0.30) -> dict:
     """Combine TC/TV en synergie. direction 1 long / -1 short.
-    Retourne {veto, confidence, context} : veto si TC OU TV FORTEMENT opposé (mesuré perdant)."""
+
+    Le verdict est observé en Shadow. La porte dure n'est appliquée que si la
+    configuration explicite du runner l'autorise.
+    """
     tc = syn.get("tc")
     tv = syn.get("tv")
     veto = False
@@ -139,10 +157,10 @@ def synergy_verdict(direction: int, syn: dict, contra_min: float = 0.30) -> dict
     conf = 0.0
 
     if tc is not None:
-        if tc * direction <= -contra_min:            # TC contre le sens, fort → veto (PF 0.705 mesuré)
+        if tc * direction <= -contra_min:
             veto = True
             reasons.append(f"TC contra {tc:+.2f}")
-        elif tc * direction >= contra_min:            # TC aligné fort → boost (PF 1.27 mesuré)
+        elif tc * direction >= contra_min:
             conf += 0.4
             reasons.append(f"TC aligné {tc:+.2f}")
     if tv is not None:
@@ -153,8 +171,8 @@ def synergy_verdict(direction: int, syn: dict, contra_min: float = 0.30) -> dict
             conf += 0.3
             reasons.append(f"TV aligné {tv:+.2f}")
 
-    # Macro DXY : CONFLUENCE SOUPLE seulement (macro mesuré faible AUC≈0.5) → petit boost si aligné,
-    # simple ANNOTATION si contra, JAMAIS de veto (ancrage honnête : le dollar ne pilote pas l'entrée).
+    # Macro DXY : confluence souple seulement. Elle est annotée et mesurée,
+    # jamais transformée ici en porte dure.
     macro = syn.get("macro")
     if macro is not None:
         if macro * direction >= 0.30:

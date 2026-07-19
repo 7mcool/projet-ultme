@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Seeds shadow_outcomes from existing OBS_SIGNAL rows.
 # This does not invent TP/SL results; it creates measurable records waiting for OHLC resolution.
-set +e
+set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$DIR/monitor.env" 2>/dev/null || . /opt/mt5-monitor/monitor.env

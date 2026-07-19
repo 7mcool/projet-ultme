@@ -46,11 +46,15 @@ class Settings(BaseSettings):
 
     # --- Cerveau stratégie zone-based (service omni-strategy) ---
     strategy_enabled: bool = False
-    strategy_symbols: str = ""                 # vide = les 11 instruments du registre
+    strategy_symbols: str = ""                 # vide = tous les instruments du registre
     strategy_loop_seconds: int = 5             # ré-arme rapide (crypto order flow)
     strategy_refresh_seconds: int = 300        # recartographie zones/biais (clôture H4/D1)
     strategy_zone_expiry_hours: int = 48
     strategy_of_arm_min: int = 25
+    strategy_of_max_age_seconds: int = 30       # état Binance plus ancien = périmé
+    strategy_of_require_fresh_for_execution: bool = True  # Shadow collecté, exécution bloquée
+    strategy_of_veto_enabled: bool = False      # contradiction OF annotée avant toute porte dure
+    strategy_bars_max_age_seconds: int = 900    # EA détaché / export figé = aucune nouvelle décision
     strategy_fvg_needs_sweep: bool = False     # False = FVG peut armer via confirmation (on MESURE le sweep) ;
                                                # True = FVG jamais seule (exige sweep). Défaut souple = plus de setups à mesurer.
     strategy_telegram_bot_token: str = ""      # token du bot OMNI (réutilisé)
@@ -61,7 +65,7 @@ class Settings(BaseSettings):
     deepseek_model: str = "deepseek-chat"          # FLASH : rapide/éco, commentaire courant des signaux
     deepseek_model_pro: str = "deepseek-reasoner"  # PRO : raisonnement profond, hi-qualité ⭐⭐⭐⭐⭐ + sizing 1×/j
     deepseek_base_url: str = "https://api.deepseek.com"
-    strategy_ai_min_stars: int = 4             # IA réservée aux vrais bons signaux (⭐⭐⭐⭐+) → quand elle parle, c'est UTILE
+    strategy_ai_min_stars: int = 0             # Shadow : analyse chaque setup unique ; marché fermé hors crypto = aucun appel
     strategy_ai_pro_stars: int = 4             # dès 4⭐ → DeepSeek PRO (reasoner) = analyse PROFONDE À FOND (pas un commentaire creux)
     strategy_dedup_daily: bool = False         # OBSOLÈTE (remplacé par le cycle de vie ci-dessous) ; laissé pour compat
     # --- CYCLE DE VIE des signaux d'étude : 1 setup = 1 opportunité (NOUVEAU→MAJ→CLÔTURÉ), jamais répétée ---

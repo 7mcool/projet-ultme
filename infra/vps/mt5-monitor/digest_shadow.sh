@@ -26,6 +26,17 @@ PG() {
   docker exec -i "$PG_CONTAINER" psql -U trading -d trading -tAF'|' -c "$1" 2>/dev/null
 }
 
+for required in SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASS SMTP_TO; do
+  if [ -z "${!required:-}" ]; then
+    echo "[digest_shadow] configuration SMTP incomplete: $required absent" >&2
+    exit 2
+  fi
+done
+if [ "$(PG "SELECT CASE WHEN to_regclass('public.omni_setups') IS NOT NULL THEN 'OK' ELSE 'MISSING' END;")" != "OK" ]; then
+  echo "[digest_shadow] PostgreSQL indisponible ou table omni_setups absente; rapport suspendu" >&2
+  exit 3
+fi
+
 esc() {
   python3 -c 'import html,sys; print(html.escape(sys.stdin.read()), end="")' 2>/dev/null || cat
 }
@@ -56,6 +67,8 @@ role_of() {
     ai_pairs.sh) echo "risque IA par paire" ;;
     macro_live.sh) echo "contexte macro/FRED" ;;
     shadow_audit_refresh.sh) echo "mesure les signaux shadow avec les bougies MT5" ;;
+    omni_setups_resolve.sh) echo "calcule ce qu'aurait donne chaque scenario du moteur Zone" ;;
+    cron_summary.sh) echo "resume matin/soir de la sante des automatismes" ;;
     *) echo "script technique" ;;
   esac
 }
@@ -80,6 +93,101 @@ IFS='|' read -r TOTAL OBS DIAG NOSIG BLOCKS OBSERR ERRORS AINOTE NEWSN <<EOF
 $TOTALS
 EOF
 TOTAL=${TOTAL:-0}; OBS=${OBS:-0}; DIAG=${DIAG:-0}; NOSIG=${NOSIG:-0}; BLOCKS=${BLOCKS:-0}; OBSERR=${OBSERR:-0}; ERRORS=${ERRORS:-0}; AINOTE=${AINOTE:-0}; NEWSN=${NEWSN:-0}
+
+# Moteur Zone actuel : source de vérité de la nouvelle architecture OMNI.
+ZONE_TOTALS=$(PG "
+SELECT count(*),
+       count(*) FILTER (WHERE status IN ('PENDING_FILL','PENDING_MORE_BARS')),
+       count(*) FILTER (WHERE status='CANCELLED'),
+       count(*) FILTER (WHERE result_r IS NOT NULL),
+       count(*) FILTER (WHERE result_r>0),
+       count(*) FILTER (WHERE status='TP_HIT'),
+       count(*) FILTER (WHERE status='SL_HIT'),
+       count(*) FILTER (WHERE status='AMBIGUOUS_FILL_BAR'),
+       count(*) FILTER (WHERE lifecycle_closed_at IS NOT NULL),
+       coalesce(round(avg(result_r)::numeric,3),0),
+       coalesce(round(sum(result_r)::numeric,3),0),
+       coalesce(round((sum(result_r) FILTER (WHERE result_r>0) /
+         nullif(-sum(result_r) FILTER (WHERE result_r<0),0))::numeric,3)::text,'n/a')
+FROM omni_setups
+WHERE coalesce(signal_dt,created_at) >= now() - interval '$INT';
+")
+IFS='|' read -r ZTOTAL ZPENDING ZCANCEL ZRESOLVED ZWINS ZTP ZSL ZAMBIG ZCLOSED ZAVG ZSUM ZPF <<EOF
+$ZONE_TOTALS
+EOF
+ZTOTAL=${ZTOTAL:-0}; ZPENDING=${ZPENDING:-0}; ZCANCEL=${ZCANCEL:-0}; ZRESOLVED=${ZRESOLVED:-0}
+ZWINS=${ZWINS:-0}; ZTP=${ZTP:-0}; ZSL=${ZSL:-0}; ZAMBIG=${ZAMBIG:-0}; ZCLOSED=${ZCLOSED:-0}
+ZAVG=${ZAVG:-0}; ZSUM=${ZSUM:-0}; ZPF=${ZPF:-n/a}
+
+ZONE_PAIR_ROWS=""
+while IFS='|' read -r sym tag total resolved wins cancelled pending avg_r sum_r pf; do
+  [ -z "$sym" ] && continue
+  ZONE_PAIR_ROWS="${ZONE_PAIR_ROWS}<tr><td>$(printf '%s' "$sym" | esc)</td><td>$(printf '%s' "$tag" | esc)</td><td class='num'>$total</td><td class='num'>$resolved</td><td class='num'>$wins</td><td class='num'>$cancelled</td><td class='num'>$pending</td><td class='num'>$avg_r</td><td class='num'>$sum_r</td><td class='num'>$pf</td></tr>"
+done <<EOF
+$(PG "SELECT symbol,coalesce(tag,'?'),count(*),count(*) FILTER(WHERE result_r IS NOT NULL),
+ count(*) FILTER(WHERE result_r>0),count(*) FILTER(WHERE status='CANCELLED'),
+ count(*) FILTER(WHERE status IN ('PENDING_FILL','PENDING_MORE_BARS')),
+ coalesce(round(avg(result_r)::numeric,3),0),coalesce(round(sum(result_r)::numeric,3),0),
+ coalesce(round((sum(result_r) FILTER(WHERE result_r>0)/nullif(-sum(result_r) FILTER(WHERE result_r<0),0))::numeric,3)::text,'n/a')
+ FROM omni_setups WHERE coalesce(signal_dt,created_at)>=now()-interval '$INT'
+ GROUP BY symbol,tag ORDER BY sum(result_r) DESC NULLS LAST,count(*) DESC;")
+EOF
+[ -z "$ZONE_PAIR_ROWS" ] && ZONE_PAIR_ROWS="<tr><td colspan='10'>Aucun scenario Zone sur cette periode.</td></tr>"
+
+ZONE_SOURCE_ROWS=""
+while IFS='|' read -r source status total resolved avg_r; do
+  [ -z "$source" ] && continue
+  ZONE_SOURCE_ROWS="${ZONE_SOURCE_ROWS}<tr><td>$(printf '%s' "$source" | esc)</td><td>$(printf '%s' "$status" | esc)</td><td class='num'>$total</td><td class='num'>$resolved</td><td class='num'>$avg_r</td></tr>"
+done <<EOF
+$(PG "WITH b AS (
+ SELECT shadow,result_r FROM omni_setups
+ WHERE coalesce(signal_dt,created_at)>=now()-interval '$INT'
+), x AS (
+ SELECT v.source,coalesce(v.status,'INCONNU') status,b.result_r
+ FROM b CROSS JOIN LATERAL (VALUES
+  ('Trading Central',b.shadow->'source_status'->'tc'->>'status'),
+  ('TradingView',b.shadow->'source_status'->'tv'->>'status'),
+  ('Macro',b.shadow->'source_status'->'macro_risk'->>'status'),
+  ('IA risque',b.shadow->'source_status'->'ai_risk'->>'status'),
+  ('News',b.shadow->'source_status'->'news'->>'status')
+ ) v(source,status)
+) SELECT source,status,count(*),count(*) FILTER(WHERE result_r IS NOT NULL),
+ coalesce(round(avg(result_r)::numeric,3),0)
+ FROM x GROUP BY source,status ORDER BY source,count(*) DESC;")
+EOF
+[ -z "$ZONE_SOURCE_ROWS" ] && ZONE_SOURCE_ROWS="<tr><td colspan='5'>Aucun contexte externe Zone enregistre.</td></tr>"
+
+ZONE_VARIANT_ROWS=""
+while IFS='|' read -r variant origin observed finals wins avg_r sum_r pf open_r; do
+  [ -z "$variant" ] && continue
+  ZONE_VARIANT_ROWS="${ZONE_VARIANT_ROWS}<tr><td>$(printf '%s' "$variant" | esc)</td><td>$(printf '%s' "$origin" | esc)</td><td class='num'>$observed</td><td class='num'>$finals</td><td class='num'>$wins</td><td class='num'>$avg_r</td><td class='num'>$sum_r</td><td class='num'>$pf</td><td class='num'>$open_r</td></tr>"
+done <<EOF
+$(PG "SELECT variant_name,coalesce(origin,'?'),count(*),
+ count(*) FILTER(WHERE final),count(*) FILTER(WHERE final AND result_r>0),
+ coalesce(round((avg(result_r) FILTER(WHERE final))::numeric,3),0),
+ coalesce(round((sum(result_r) FILTER(WHERE final))::numeric,3),0),
+ coalesce(round((sum(result_r) FILTER(WHERE final AND result_r>0)/
+   nullif(abs(sum(result_r) FILTER(WHERE final AND result_r<0)),0))::numeric,3)::text,'n/a'),
+ coalesce(round((avg(mark_r) FILTER(WHERE NOT final AND mark_r IS NOT NULL))::numeric,3),0)
+ FROM v_omni_variant_results WHERE signal_dt>=now()-interval '$INT'
+ GROUP BY variant_name,origin ORDER BY variant_name,origin;")
+EOF
+[ -z "$ZONE_VARIANT_ROWS" ] && ZONE_VARIANT_ROWS="<tr><td colspan='9'>Aucune variante resolue sur cette periode.</td></tr>"
+
+ZONE_AI_ROWS=""
+while IFS='|' read -r verdict quality setups note weight eligible; do
+  [ -z "$verdict" ] && continue
+  ZONE_AI_ROWS="${ZONE_AI_ROWS}<tr><td>$(printf '%s' "$verdict" | esc)</td><td>$(printf '%s' "$quality" | esc)</td><td class='num'>$setups</td><td class='num'>$note</td><td class='num'>$weight</td><td class='num'>$eligible</td></tr>"
+done <<EOF
+$(PG "SELECT coalesce(ai_shadow->>'verdict','NON_ANALYSE'),
+ coalesce(ai_shadow->>'data_quality','INCONNUE'),count(*),
+ coalesce(round(avg(nullif(ai_shadow->>'score_10','')::numeric),2),0),
+ coalesce(round(avg(nullif(ai_shadow->>'proposed_risk_multiplier','')::numeric),3),1),
+ count(*) FILTER(WHERE coalesce((ai_shadow->>'amplification_eligible')::boolean,false))
+ FROM omni_setups WHERE coalesce(signal_dt,created_at)>=now()-interval '$INT'
+ GROUP BY 1,2 ORDER BY count(*) DESC;")
+EOF
+[ -z "$ZONE_AI_ROWS" ] && ZONE_AI_ROWS="<tr><td colspan='6'>Aucun avis IA structure sur cette periode.</td></tr>"
 
 REASON_ROWS=""
 while IFS='|' read -r reason n; do
@@ -237,22 +345,33 @@ $(PG "SELECT to_char(ingest_at,'YYYY-MM-DD HH24:MI'), ea, symbol, dir, reason, c
 EOF
 [ -z "$LATEST_ROWS" ] && LATEST_ROWS="<tr><td colspan='8'>Aucun evenement recent</td></tr>"
 
-HEALTH_ROWS=$(docker exec "$MT5_CONTAINER" sh -lc "
+HEALTH_ROWS=$(docker exec "$MT5_CONTAINER" bash -lc "
 CF='$COMMON'
 now=\$(date +%s)
-base_files='AI_RISK.txt AI_NEWS.txt AI_MACRO.txt'
+base_files='ZONE_LIVE.txt STRATEGY_HEALTH.txt TC_FETCH_STATUS.txt AI_RISK.txt AI_NEWS.txt AI_MACRO.txt'
 dynamic_files=\$(find \"\$CF\" -maxdepth 1 -type f \( -name 'AI_RISK_*.txt' -o -name 'AIWHY_*.txt' -o -name 'AI_TC_*.txt' -o -name 'AI_TC_DETAIL_*.txt' \) -exec basename {} \; 2>/dev/null | sort | head -80)
 for f in \$base_files \$dynamic_files; do
   p=\"\$CF/\$f\"
   if [ -f \"\$p\" ]; then
     age=\$((now-\$(stat -c %Y \"\$p\" 2>/dev/null || echo now)))
     val=\$(head -c 120 \"\$p\" | tr '\r\n' ' ')
+    val=\${val//&/&amp;}; val=\${val//</&lt;}; val=\${val//>/&gt;}
     status=OK
-    [ \"\$age\" -gt 21600 ] && status=ANCIEN
+    maxage=21600
+    case \"\$f\" in
+      ZONE_LIVE.txt) maxage=0 ;;
+      AI_NEWS.txt) maxage=1800 ;;
+      AI_TC_*.txt|AI_TC_DETAIL_*.txt) maxage=43200 ;;
+    esac
+    [ \"\$maxage\" -gt 0 ] && [ \"\$age\" -gt \"\$maxage\" ] && status=ANCIEN
     echo \"\$val\" | grep -qi 'freshness=old\|freshness=stale' && status=PUBLICATION_ANCIENNE
     printf '<tr><td>%s</td><td class=\"num\">%ss</td><td>%s</td><td>%s</td></tr>\n' \"\$f\" \"\$age\" \"\$status\" \"\$val\"
   else
-    printf '<tr><td>%s</td><td class=\"num\">-</td><td>MANQUANT</td><td>-</td></tr>\n' \"\$f\"
+    if [ \"\$f\" = ZONE_LIVE.txt ]; then
+      printf '<tr><td>%s</td><td class=\"num\">-</td><td>SHADOW SUR</td><td>absent = aucun ordre</td></tr>\n' \"\$f\"
+    else
+      printf '<tr><td>%s</td><td class=\"num\">-</td><td>MANQUANT</td><td>-</td></tr>\n' \"\$f\"
+    fi
   fi
 done
 " 2>/dev/null)
@@ -295,6 +414,27 @@ td{padding:9px 10px;border-top:1px solid #e8eef4;vertical-align:top}
 <body><div class='wrap'>
 <div class='hero'><small>OMNI shadow</small><h1>Rapport ${TITLE}</h1><div>Genere le ${DATE}. Lecture seule: aucun ordre n'est active par ce rapport.</div></div>
 <div class='panel'>
+<h2>Moteur Zone actuel</h2>
+<div style='color:#607080;font-size:12px;margin:0 0 10px'>Chaque scenario est rejoue sur les bougies du broker. Une annulation interdit tout remplissage posterieur; un trade deja rempli continue jusqu'a son resultat.</div>
+<div class='grid'>
+<div class='card'>Scenarios crees<b>${ZTOTAL}</b></div>
+<div class='card warn'>En attente<b>${ZPENDING}</b></div>
+<div class='card'>Non remplis<b>${ZCANCEL}</b></div>
+<div class='card ok'>Resultats connus<b>${ZRESOLVED}</b></div>
+<div class='card ok'>Gagnants<b>${ZWINS}</b></div>
+<div class='card bad'>Stops touches<b>${ZSL}</b></div>
+<div class='card'>Somme en R<b>${ZSUM}</b></div>
+<div class='card'>PF theorique<b>${ZPF}</b></div>
+</div>
+<table><tr><th>Paire</th><th>Moteur</th><th class='num'>Crees</th><th class='num'>Resolus</th><th class='num'>Gagnants</th><th class='num'>Non remplis</th><th class='num'>Attente</th><th class='num'>Moy. R</th><th class='num'>Somme R</th><th class='num'>PF</th></tr>${ZONE_PAIR_ROWS}</table>
+<h3>Disponibilite des briques lors des scenarios Zone</h3>
+<table><tr><th>Source</th><th>Etat enregistre</th><th class='num'>Scenarios</th><th class='num'>Resolus</th><th class='num'>Moy. R</th></tr>${ZONE_SOURCE_ROWS}</table>
+<h3>Comparaison des plans sur les memes signaux</h3>
+<table><tr><th>Plan</th><th>Origine</th><th class='num'>Observes</th><th class='num'>Finis</th><th class='num'>Gagnants</th><th class='num'>Moy. R</th><th class='num'>Somme R</th><th class='num'>PF</th><th class='num'>R ouvert</th></tr>${ZONE_VARIANT_ROWS}</table>
+<h3>Avis DeepSeek en Shadow</h3>
+<table><tr><th>Verdict</th><th>Qualite des donnees</th><th class='num'>Scenarios</th><th class='num'>Note</th><th class='num'>Poids propose</th><th class='num'>Renfort admissible</th></tr>${ZONE_AI_ROWS}</table>
+
+<h2>Ancien moteur instrumente</h2>
 <div class='grid'>
 <div class='card ok'>Signaux observes<b>${OBS}</b></div>
 <div class='card'>Bougies sans signal<b>${NOSIG}</b></div>
@@ -365,8 +505,10 @@ MAIL="/tmp/digest_shadow_${PERIOD}.eml"
   printf '%s\r\n' "$HTML"
 } > "$MAIL"
 
-curl -s --max-time 30 --url "smtps://$SMTP_HOST:$SMTP_PORT" --ssl-reqd \
+curl -fsS --max-time 30 --url "smtps://$SMTP_HOST:$SMTP_PORT" --ssl-reqd \
   --mail-from "$SMTP_USER" --mail-rcpt "$SMTP_TO" \
   --user "$SMTP_USER:$SMTP_PASS" -T "$MAIL"
-echo "digest_shadow($PERIOD) exit=$?"
+RC=$?
+echo "digest_shadow($PERIOD) exit=$RC"
 rm -f "$MAIL"
+exit "$RC"

@@ -21,10 +21,11 @@ def _atomic_write(path: str, text: str) -> None:
 
 
 def poi_line(s: Setup, generated_ts: int, expiry_ts: int, block: str = "") -> str:
+    stable_expiry = int((s.meta or {}).get("expiry_ms") or expiry_ts)
     return (f"setup_id={s.zone_id}|side={s.side}|dir={s.direction}|entry={s.entry}|sl={s.sl}|tp={s.tp}"
             f"|risk_pct={s.risk_pct}|armed=1|tf={s.tf}|confirm={s.confirm_mode}|score={s.confirm_score}"
             f"|pd={s.pd_side}|swept={1 if s.swept else 0}|block={block}"
-            f"|generated={generated_ts}|expiry={expiry_ts}")
+            f"|generated={generated_ts}|expiry={stable_expiry}")
 
 
 def write_feeds(bridge_dir: str, symbol: str, bias: Bias, setups: list[Setup],

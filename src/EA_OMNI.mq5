@@ -63,7 +63,7 @@ input double          AICutLossR           = 0.5;          // coupe si la perte 
 input double          AISafeMultOnFail     = 0.7;          // FAIL-SAFE (B9): sur panne/staleness/valeur invalide de l'IA, REDUIT le risque (0.7) au lieu de 1.0 (risque plein). fail-to-reduced, pas fail-to-full.
 input ulong           MagicBase           = 0;            // 0 = magic AUTO-derive du symbole -> UN SEUL .set pour toutes les paires
 input bool            AllowDemoOnly       = true;         // Bloque compte reel
-input bool            DiagnosticOnly      = false;        // true = aucun ordre, journalise seulement
+input bool            DiagnosticOnly      = true;         // défaut sûr : aucun ordre, journalise seulement
 input bool            ExecOnlyMeasuredEdge = false;       // v2.13 : n'EXECUTE que le segment mesure gagnant (TC aligne, jamais contre-biais H4) ; le reste reste journalise en OBS_SIGNAL
 input double          ExecTCBiasMin        = 0.5;         // seuil |TCbias| minimal pour "TC aligne" (regle du bilan 14/07 : PF 1.49 n=115)
 input bool            ExecBlockStalePipelines = true;     // v2.15 (etape 2 plan de niveau) : skip EXECUTION si news ET macro tous deux STALE (0 gagnant/16 mesure, week-end/pipeline mort) ; l'observation continue. ATTENTION : inerte si NewsSizing=false ou UseMacro=false (les statuts restent OFF, jamais STALE)
@@ -155,7 +155,7 @@ input bool            WhiplashContextLog  = true;         // MESURE : ajoute whi
 input bool            SMCContextLog       = true;         // MESURE : ajoute le bloc SMC (liquidite/FVG/OB/OTE/AMD) au Context (aucun blocage)
 input bool            HTFBiasContextLog   = true;         // MESURE : ajoute htf_bias=UP|DOWN|FLAT (close H4 vs EMA200 H4, bande neutre 0.2 pct) au Context (aucun blocage)
 input bool            UseAlphaGoShadow    = true;         // SHADOW (Phase 1) : miroite le signal AlphaGo_v11T (buffers Sig/Dir) dans le Context. LOG-ONLY, aucun ordre.
-input bool            AlphaGoCanExecute   = true;         // ZONE 1 (demande user 17/07) : AlphaGo EXECUTE sur le DEMO (mesure reelle, reason=ALPHAGO_LIVE). Le compte REEL reste bloque.
+input bool            AlphaGoCanExecute   = false;        // option conservée, mais jamais active par défaut en Shadow
 input bool            IchimokuContextLog  = true;         // MESURE (Phase 2) : etat Ichimoku (Tenkan9/Kijun26/Kumo) dans le Context, log-only
 input bool            PivotContextLog     = true;         // MESURE (Phase 2) : Points Pivots journaliers (PP/S1/R1 + distances) dans le Context, log-only
 input bool            MTF3UTContextLog    = true;         // MESURE (Phase 2) : convergence 3 unites de temps (M15/H1/H4) dans le Context, log-only
@@ -168,13 +168,14 @@ input double          StopWinDailyPct        = 1.0;        // GARDE (Phase 3) AC
 input bool            DailyLossIncludesFloating = true;    // GARDE (Phase 3) ACTIVE : inclut le P&L FLOTTANT des positions ouvertes dans la perte du jour.
 input int             MaxCorrelatedPositions = 0;          // GARDE (Phase 3) : 0=off (compteur a affiner en Phase 3b : meme sens / hors USD avant activation).
 input string          OBApplySymbols         = "EURUSD,EURJPY,XAU";  // GARDE (Phase 3) ACTIVE : filtre Order Block sur l'edge mesure (n'agit que si RequireOBContext=true).
-input bool            ExecuteEverything      = true;      // 18/07 : REMIS A true SUR D1 (decision user : tout tester pour de vrai, objectif raisonnable au debut puis viser plus haut). Sur D1 c'est sain (peu de signaux, plus d'arrosoir H1). false = porte QUALITE (segment valide seul).
+input bool            ExecuteEverything      = false;     // option avancée conservée ; défaut Shadow/qualité
 input group "─── ZONE-BASED (méthode des cours, piloté par le cerveau Python) ───"
 input bool            UseZoneFeed            = true;      // 2026-07-18 : true = stratégie zone-based (cerveau omni-strategy via POI_<SYM>.txt) ; l'ancien CHoCH-sur-clôture est bypassé. Exporte BARS/ACCT, pose des ordres LIMITE aux zones armées (SL distal, TP 1R). PRISE D'ORDRE contrôlée par le fichier Common ZONE_LIVE.txt (="1" => démo live ; absent => DRY-RUN, aucun ordre). DiagnosticOnly=true force aussi le dry-run.
 input double          ZoneRiskPercentMax     = 1.0;       // plafond DUR propre au moteur zone, appliqué APRES le multiplicateur IA défensif
 input double          ZoneMaxDailyLossPct    = 2.0;       // perte zone réalisée + flottante du jour : annule les pending et bloque les nouvelles entrées
 input double          ZoneMaxDrawdownPct     = 12.0;      // drawdown compte depuis le pic réel : ferme les positions zone et bloque les entrées
 input double          ZoneMaxAggregateRiskPct = 4.0;      // risque SL total des positions + pending zone ; 0 = aucune nouvelle exposition
+input bool            ZoneIncludeAllAccountExposure = true; // compte aussi positions/ordres legacy ; sans SL = blocage
 input int             ZoneMaxPositionsPerSymbol = 1;      // positions/pending zone simultanés par symbole
 input int             ZoneMaxEntriesPerHour  = 2;         // après N fills zone dans l'heure, annule les autres pending (anti-cluster)
 input int             ZoneFeedMaxAgeMinutes  = 15;        // feed POI trop ancien/invalide : annulation fail-closed

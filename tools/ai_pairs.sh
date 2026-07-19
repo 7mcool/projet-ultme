@@ -11,7 +11,7 @@ export FRED_KEY DEEPSEEK_KEY AI_MODEL 2>/dev/null   # FIX : sans export, le pyth
 DATE=$(date -u +%Y-%m-%d)
 PAIR_MODEL="${AI_PAIRS_MODEL:-deepseek-chat}"
 CAL_CACHE="${CAL_CACHE_DIR:-/opt/mt5-monitor/cache}"
-AI_PAIRS_LIST="${AI_PAIRS_LIST:-EURUSD USDJPY GBPUSD USDCHF AUDUSD USDCAD NZDUSD XAUUSD}"
+AI_PAIRS_LIST="${AI_PAIRS_LIST:-EURUSD USDJPY GBPUSD USDCHF AUDUSD USDCAD NZDUSD XAUUSD BTCUSD ETHUSD}"
 if command -v market_guard_filter_pairs >/dev/null 2>&1; then
   FILTERED_PAIRS="$(market_guard_filter_pairs $AI_PAIRS_LIST)"
   if [ -z "$FILTERED_PAIRS" ]; then

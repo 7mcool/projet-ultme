@@ -98,7 +98,9 @@ double ZX_ZoneDayLossPct()   // perte du jour (valeur positive) en % de l'equity
 }
 double ZX_ZoneDayProfitPct()
 {
-   double pnl=ZX_ZoneDayPnL()+ZX_ZoneFloatingPnL(), base=ZX_ZoneRiskBase();
+   // L'objectif quotidien porte sur le gain réalisé. Un pic flottant transitoire
+   // ne doit pas verrouiller la journée ; la perte conserve, elle, le flottant.
+   double pnl=ZX_ZoneDayPnL(), base=ZX_ZoneRiskBase();
    return (pnl>0.0 && base>0.0) ? (pnl/base*100.0) : 0.0;
 }
 int ZX_ZoneLossStreak()   // pertes ZONE consécutives (deals de SORTIE récents, du + récent au + ancien)
@@ -195,7 +197,7 @@ void ZX_ExportAcct()
    int h=FileOpen("ACCT.txt",FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE) return;
    double eq=AccountInfoDouble(ACCOUNT_EQUITY), bal=AccountInfoDouble(ACCOUNT_BALANCE);
-   // Legacy (compat) + métriques ZONE-ONLY (zday_loss/zday_profit/zstreak) = garde-fous OMNI_v2 indépendants.
+   // Legacy (compat) + métriques ZONE-ONLY + exposition de TOUT le compte.
    int zpos=0,zpending=0;
    for(int i=PositionsTotal()-1;i>=0;i--)
    {
@@ -205,10 +207,12 @@ void ZX_ExportAcct()
    {
       ulong tk=OrderGetTicket(i); if(tk>0 && StringFind(OrderGetString(ORDER_COMMENT),"ZL:")==0) zpending++;
    }
-   FileWriteString(h,StringFormat("equity=%.2f|balance=%.2f|day_loss_pct=%.2f|day_profit_pct=%.2f|positions=%d|streak=%d|zday_loss=%.2f|zday_profit=%.2f|zstreak=%d|zpos=%d|zpending=%d|zrisk=%.4f|zdd=%.2f",
-      eq,bal,GetDailyLossPercent(),GetDailyProfitPercent(),PositionsTotal(),g_closedStreak,
+   bool acctUnbounded=false;
+   double acctRisk=ZX_AccountExposureRiskPct(acctUnbounded);
+   FileWriteString(h,StringFormat("equity=%.2f|balance=%.2f|day_loss_pct=%.2f|day_profit_pct=%.2f|positions=%d|orders=%d|streak=%d|zday_loss=%.2f|zday_profit=%.2f|zstreak=%d|zpos=%d|zpending=%d|zrisk=%.4f|acct_risk=%.4f|acct_unbounded=%d|zdd=%.2f",
+      eq,bal,GetDailyLossPercent(),GetDailyProfitPercent(),PositionsTotal(),OrdersTotal(),g_closedStreak,
       ZX_ZoneDayLossPct(),ZX_ZoneDayProfitPct(),ZX_ZoneLossStreak(),zpos,zpending,
-      ZX_ZoneExposureRiskPct(),ZX_AccountDrawdownPct()));
+      ZX_ZoneExposureRiskPct(),acctRisk,acctUnbounded?1:0,ZX_AccountDrawdownPct()));
    FileClose(h);
 }
 
@@ -515,6 +519,37 @@ double ZX_ZoneExposureRiskPct()
    return (eq>0.0)?riskMoney/eq*100.0:0.0;
 }
 
+// Risque au SL de TOUT le compte. Une exposition sans SL est considérée non bornée : aucune
+// nouvelle position zone ne peut alors être ajoutée tant que cette exposition existe.
+double ZX_AccountExposureRiskPct(bool &unbounded)
+{
+   unbounded=false;
+   double riskMoney=0.0;
+   for(int i=PositionsTotal()-1;i>=0;i--)
+   {
+      ulong tk=PositionGetTicket(i); if(tk==0) continue;
+      string sym=PositionGetString(POSITION_SYMBOL);
+      double entry=PositionGetDouble(POSITION_PRICE_OPEN), sl=PositionGetDouble(POSITION_SL);
+      if(sl<=0.0){ unbounded=true; continue; }
+      int dir=(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)?1:-1;
+      riskMoney+=ZX_LossPerLot(sym,dir,entry,sl)*PositionGetDouble(POSITION_VOLUME);
+   }
+   for(int i=OrdersTotal()-1;i>=0;i--)
+   {
+      ulong tk=OrderGetTicket(i); if(tk==0) continue;
+      long ot=OrderGetInteger(ORDER_TYPE);
+      if(ot!=ORDER_TYPE_BUY_LIMIT && ot!=ORDER_TYPE_BUY_STOP && ot!=ORDER_TYPE_BUY_STOP_LIMIT &&
+         ot!=ORDER_TYPE_SELL_LIMIT && ot!=ORDER_TYPE_SELL_STOP && ot!=ORDER_TYPE_SELL_STOP_LIMIT) continue;
+      string sym=OrderGetString(ORDER_SYMBOL);
+      double entry=OrderGetDouble(ORDER_PRICE_OPEN), sl=OrderGetDouble(ORDER_SL);
+      if(sl<=0.0){ unbounded=true; continue; }
+      int dir=(ot==ORDER_TYPE_BUY_LIMIT || ot==ORDER_TYPE_BUY_STOP || ot==ORDER_TYPE_BUY_STOP_LIMIT)?1:-1;
+      riskMoney+=ZX_LossPerLot(sym,dir,entry,sl)*OrderGetDouble(ORDER_VOLUME_CURRENT);
+   }
+   double eq=AccountInfoDouble(ACCOUNT_EQUITY);
+   return (eq>0.0)?riskMoney/eq*100.0:0.0;
+}
+
 int ZX_CountZoneExposureSym(string sym)
 {
    int c=ZX_CountZonePosSym(sym);
@@ -561,6 +596,13 @@ string ZX_GuardReason()
    if(StopWinDailyPct>0.0 && ZX_ZoneDayProfitPct() >= StopWinDailyPct) return "BLOCK_DAILY_TARGET";
    if(UseConsecutiveLossStop && ZX_ZoneLossStreak() >= 3) return "BLOCK_LOSS_STREAK";
    if(ZoneMaxDrawdownPct<=0.0 || ZX_AccountDrawdownPct() >= ZoneMaxDrawdownPct) return "BLOCK_DRAWDOWN";
+   if(ZoneIncludeAllAccountExposure)
+   {
+      bool unbounded=false;
+      double acctRisk=ZX_AccountExposureRiskPct(unbounded);
+      if(unbounded || ZoneMaxAggregateRiskPct<=0.0 || acctRisk>=ZoneMaxAggregateRiskPct)
+         return "BLOCK_ACCOUNT_EXPOSURE";
+   }
    if(ZoneMaxEntriesPerHour>0 && ZX_ZoneEntriesLastHour() >= ZoneMaxEntriesPerHour) return "BLOCK_CLUSTER";
    return "";
 }
@@ -640,7 +682,10 @@ void ZX_SyncOrdersForSym(string sym)
       string flk="ZFL."+z.key;                           // #7 : latch d'émission des échecs/non-dimensionnés (sinon 1 event/tick)
       double finalRisk=ZX_FinalRiskPct(sym,z.risk_pct);
       if(finalRisk<=0.0) continue;
-      if(ZoneMaxAggregateRiskPct<=0.0 || ZX_ZoneExposureRiskPct()+finalRisk>ZoneMaxAggregateRiskPct)
+      bool unbounded=false;
+      double currentRisk=ZoneIncludeAllAccountExposure
+                         ?ZX_AccountExposureRiskPct(unbounded):ZX_ZoneExposureRiskPct();
+      if(unbounded || ZoneMaxAggregateRiskPct<=0.0 || currentRisk+finalRisk>ZoneMaxAggregateRiskPct)
       {
          string exk="ZX.EXPOSURE."+z.key;
          if(!GlobalVariableCheck(exk)){ GlobalVariableSet(exk,(double)TimeGMT()); ZX_EventSym(sym,"BLOCK_ZONE_EXPOSURE",z.setup_id,z.dir,z.entry,z.sl,z.tp,0,finalRisk,z.key); }
@@ -659,17 +704,29 @@ void ZX_SyncOrdersForSym(string sym)
       // Type d'ordre AUTO selon la position de l'entrée vs le marché : LIMIT (repli) ou STOP (cassure).
       double mkt=(z.dir==1)?SymbolInfoDouble(sym,SYMBOL_ASK):SymbolInfoDouble(sym,SYMBOL_BID);
       if(mkt<=0.0) continue;
+      datetime brokerExpiry=(datetime)(z.expiry_ms/1000);
+      if(brokerExpiry<=TimeCurrent()+60)
+      {
+         if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,1); ZX_EventSym(sym,"BLOCK_EXPIRY_TOO_SOON",z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
+         continue;
+      }
+      long expirationModes=SymbolInfoInteger(sym,SYMBOL_EXPIRATION_MODE);
+      if((expirationModes & (long)SYMBOL_EXPIRATION_SPECIFIED)==0)
+      {
+         if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,1); ZX_EventSym(sym,"BLOCK_EXPIRY_UNSUPPORTED",z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
+         continue;
+      }
       bool ok; string otype;
       if(z.dir==1)
       {
-         if(entry<=mkt){ ok=trade.BuyLimit(lot,entry,sym,sl,tp,ORDER_TIME_GTC,0,z.key); otype="BUY_LIMIT"; }
-         else if(!ZoneLimitOrdersOnly){ ok=trade.BuyStop(lot,entry,sym,sl,tp,ORDER_TIME_GTC,0,z.key); otype="BUY_STOP"; }
+         if(entry<=mkt){ ok=trade.BuyLimit(lot,entry,sym,sl,tp,ORDER_TIME_SPECIFIED,brokerExpiry,z.key); otype="BUY_LIMIT"; }
+         else if(!ZoneLimitOrdersOnly){ ok=trade.BuyStop(lot,entry,sym,sl,tp,ORDER_TIME_SPECIFIED,brokerExpiry,z.key); otype="BUY_STOP"; }
          else { continue; }
       }
       else
       {
-         if(entry>=mkt){ ok=trade.SellLimit(lot,entry,sym,sl,tp,ORDER_TIME_GTC,0,z.key); otype="SELL_LIMIT"; }
-         else if(!ZoneLimitOrdersOnly){ ok=trade.SellStop(lot,entry,sym,sl,tp,ORDER_TIME_GTC,0,z.key); otype="SELL_STOP"; }
+         if(entry>=mkt){ ok=trade.SellLimit(lot,entry,sym,sl,tp,ORDER_TIME_SPECIFIED,brokerExpiry,z.key); otype="SELL_LIMIT"; }
+         else if(!ZoneLimitOrdersOnly){ ok=trade.SellStop(lot,entry,sym,sl,tp,ORDER_TIME_SPECIFIED,brokerExpiry,z.key); otype="SELL_STOP"; }
          else { continue; }
       }
       if(!ok)
@@ -769,6 +826,25 @@ void ZX_LogCloses()
    }
 }
 
+// Purge les verrous horodatés du moteur afin qu'une instance 24/7 ne les
+// accumule pas indéfiniment. Les autres GlobalVariables restent intactes.
+void ZX_PruneLatches()
+{
+   if(TimeCurrent()-g_zx_lastLatchPrune<3600) return;
+   g_zx_lastLatchPrune=TimeCurrent();
+   long nowg=(long)TimeGMT(), maxAge=3*24*3600;
+   for(int i=GlobalVariablesTotal()-1;i>=0;i--)
+   {
+      string nm=GlobalVariableName(i);
+      bool ours=(StringFind(nm,"ZX.ENTRY_PASSED.")==0 || StringFind(nm,"ZX.EXPOSURE.")==0 ||
+                 StringFind(nm,"ZX.EMERGENCY.")==0    || StringFind(nm,"ZX.FEEDERR.")==0 ||
+                 StringFind(nm,"ZLOG.")==0            || StringFind(nm,"ZCLOSE.")==0);
+      if(!ours) continue;
+      double v=GlobalVariableGet(nm);
+      if(v>100000.0 && nowg-(long)v>maxAge) GlobalVariableDel(nm);
+   }
+}
+
 //--- point d'entrée appelé depuis OnTick quand UseZoneFeed=true ---
 void OmniZoneExec_OnTick()
 {
@@ -783,6 +859,7 @@ void OmniZoneExec_OnTick()
       g_zx_lastHeavy=TimeCurrent();
       ZX_ExportAcct();
       ZX_LogCloses();
+      ZX_PruneLatches();
    }
 }
 

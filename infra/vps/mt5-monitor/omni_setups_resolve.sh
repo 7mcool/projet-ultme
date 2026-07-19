@@ -15,6 +15,15 @@ mkdir -p "$WORK"
 signals="$WORK/omni_setups.csv"
 results="$WORK/omni_setup_results.csv"
 
+docker exec -i "$PG_CONTAINER" psql -U trading -d trading -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS lifecycle_reason text;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS lifecycle_closed_at timestamptz;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS variant_results jsonb;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS mark_r double precision;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS observed_bars integer;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS resolver_tf text;
+SQL
+
 docker exec -i "$PG_CONTAINER" psql -U trading -d trading -v ON_ERROR_STOP=1 -c "\copy (
 SELECT
   id AS row_id,
@@ -24,10 +33,15 @@ SELECT
   entry,
   sl,
   tp,
-  to_char(coalesce(signal_dt,created_at) AT TIME ZONE 'UTC','YYYY.MM.DD HH24:MI') AS signal_dt,
+  to_char(coalesce(signal_dt,created_at) AT TIME ZONE 'UTC','YYYY.MM.DD HH24:MI:SS') AS signal_dt,
   greatest(1,ceil(coalesce(nullif(shadow->>'validity_h','')::numeric,96)/4.0))::int AS horizon_bars,
   greatest(1,ceil(coalesce(nullif(shadow->>'validity_h','')::numeric,96)/4.0))::int AS plan_exp,
+  greatest(1,ceil(coalesce(nullif(shadow->>'validity_h','')::numeric,96)*60.0))::int AS horizon_minutes,
+  greatest(1,ceil(coalesce(nullif(shadow->>'validity_h','')::numeric,96)*60.0))::int AS plan_exp_minutes,
   coalesce(nullif(shadow->>'order_kind',''),'limit') AS order_kind,
+  extract(epoch FROM lifecycle_closed_at)::bigint AS lifecycle_closed_ts,
+  coalesce(lifecycle_reason,'') AS lifecycle_reason,
+  shadow::text AS shadow_json,
   status
 FROM omni_setups
 WHERE status IN ('PENDING_FILL','PENDING_MORE_BARS')
@@ -49,8 +63,15 @@ docker exec -u abc "$MT5_CONTAINER" wine "$PYWIN_LINK" \
   /tmp/omni_setups_resolve.py /tmp/omni_setups.csv /tmp/omni_setup_results.csv
 docker cp "$MT5_CONTAINER:/tmp/omni_setup_results.csv" "$results" >/dev/null
 
-{
-  cat <<'SQL'
+pg_results="/tmp/omni_setup_results_$$.csv"
+docker cp "$results" "$PG_CONTAINER:$pg_results" >/dev/null
+cleanup_pg_file() {
+  docker exec "$PG_CONTAINER" rm -f "$pg_results" >/dev/null 2>&1 || true
+}
+trap cleanup_pg_file EXIT
+
+docker exec -i "$PG_CONTAINER" psql -U trading -d trading -v ON_ERROR_STOP=1 >/dev/null <<SQL
+BEGIN;
 CREATE TEMP TABLE omni_setup_resolve_import (
   row_id bigint,
   status text,
@@ -58,19 +79,23 @@ CREATE TEMP TABLE omni_setup_resolve_import (
   fill_dt timestamptz,
   mfe_r double precision,
   mae_r double precision,
-  bars_to_fill integer
+  mark_r double precision,
+  bars_to_fill integer,
+  observed_bars integer,
+  resolver_tf text,
+  variant_results jsonb
 );
-COPY omni_setup_resolve_import FROM STDIN WITH CSV HEADER;
-SQL
-  cat "$results"
-  cat <<'SQL'
-\.
+\copy omni_setup_resolve_import FROM '$pg_results' WITH (FORMAT csv, HEADER true)
 UPDATE omni_setups s
 SET status=i.status,
     result_r=i.result_r,
     fill_dt=i.fill_dt,
     mfe_r=i.mfe_r,
     mae_r=i.mae_r,
+    mark_r=i.mark_r,
+    observed_bars=i.observed_bars,
+    resolver_tf=i.resolver_tf,
+    variant_results=i.variant_results,
     resolved_at=CASE
       WHEN i.status IN ('TP_HIT','SL_HIT','EXPIRED','CANCELLED','AMBIGUOUS_FILL_BAR',
                         'PLAN_INCOMPLETE','ERROR') THEN now()
@@ -79,7 +104,10 @@ SET status=i.status,
     updated_at=now()
 FROM omni_setup_resolve_import i
 WHERE s.id=i.row_id;
+COMMIT;
 SQL
-} | docker exec -i "$PG_CONTAINER" psql -U trading -d trading -v ON_ERROR_STOP=1 >/dev/null
+
+cleanup_pg_file
+trap - EXIT
 
 echo "[omni_setups_resolve] pending_input=$rows imported=$(( $(wc -l < "$results") - 1 ))"

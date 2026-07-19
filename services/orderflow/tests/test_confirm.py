@@ -40,7 +40,28 @@ def test_orderflow_confirm_supply_aligned():
 
 
 def test_orderflow_confirm_no_state_arms_by_default():
-    assert cof.check(_demand(), None).armed is True   # pas d'OF → pas de veto
+    c = cof.check(_demand(), None)
+    assert c.armed is True and c.score == 0.0         # Shadow conservé, jamais une confirmation positive
+
+
+def test_orderflow_veto_can_be_observed_without_being_enforced():
+    c = cof.check(_demand(), {"score": -40, "_status": "OK"}, enforce_veto=False)
+    assert c.armed is True and c.score == 0.0 and "observé" in c.note
+
+
+def test_stale_orderflow_never_adds_confirmation():
+    c = cof.check(_demand(), {"score": 90, "_status": "STALE"}, enforce_veto=False)
+    assert c.armed is True and c.score == 0.0 and "STALE" in c.note
+
+
+def test_stale_orderflow_counterfactual_is_not_interpreted_as_signal():
+    result = cof.of_counterfactual(_demand(), {"score": -90, "_status": "STALE"})
+    assert result == {"of_verdict": "stale", "score": 0.0, "would_arm": True}
+
+
+def test_orderflow_threshold_is_configurable():
+    assert cof.check(_demand(), {"score": -40}, arm_min=50).armed is True
+    assert cof.check(_demand(), {"score": -50}, arm_min=50).armed is False
 
 
 def test_priceaction_confirm_rejection_in_demand():

@@ -52,10 +52,15 @@ def note_new(state: dict, setup, now_ts: float, cur_price=None) -> None:
     if tp1 is not None and cur_price is not None:
         already = (cur_price >= tp1) if setup.direction == "long" else (cur_price <= tp1)
     validity_h = float(m.get("validity_h", 96) or 96)         # durée de validité selon le type (intraday/swing/long)
+    explicit_expiry = m.get("expiry_ms")
+    try:
+        expiry_ts = float(explicit_expiry) / 1000.0 if explicit_expiry else now_ts + validity_h * 3600.0
+    except (TypeError, ValueError):
+        expiry_ts = now_ts + validity_h * 3600.0
     state[setup.zone_id] = {
         "symbol": setup.symbol, "dir": setup.direction, "entry": setup.entry,
         "sl": setup.sl, "tp": setup.tp, "tp1": tp1,
-        "announced_ts": now_ts, "last_seen_ts": now_ts, "expiry_ts": now_ts + validity_h * 3600.0,
+        "announced_ts": now_ts, "last_seen_ts": now_ts, "expiry_ts": expiry_ts,
         "horizon": m.get("horizon", ""), "tp1_hit": bool(already), "stars": int(m.get("stars", 0) or 0),
     }
 

@@ -12,18 +12,30 @@ def test_killzone_session():
 
 
 def test_build_variants_long():
-    v = sh.build_variants(entry=100, sl=98, atr=1.0, direction=1, hour_utc=13, news_flag=1)
+    v = sh.build_variants(
+        entry=100, sl=98, atr=1.0, direction=1, hour_utc=13,
+        news_flag=1, current_price=100.7)
     assert v["tp_1r"] == 102 and v["tp_2r"] == 104 and v["tp_3r"] == 106
     assert v["entry_070"] == 100
-    assert v["entry_market"] > v["entry_070"]      # marché = plus haut que l'entrée profonde (long)
+    assert v["entry_market"] == 100.7
+    assert v["plans"]["entry_market_1r"]["order_kind"] == "market"
+    assert v["plans"]["baseline_3r"]["planned_rr"] == 3.0
     assert v["killzone"] == "ny_kz" and v["news_flag"] == 1
     assert v["eval_be_1r"] and v["eval_trailing"] and v["eval_partial_1r"]
 
 
 def test_build_variants_short_direction():
-    v = sh.build_variants(entry=100, sl=102, atr=1.0, direction=-1, hour_utc=8)
+    v = sh.build_variants(
+        entry=100, sl=102, atr=1.0, direction=-1, hour_utc=8,
+        current_price=99.3)
     assert v["tp_1r"] == 98 and v["tp_3r"] == 94
-    assert v["entry_market"] < v["entry_070"]      # marché = plus bas (short)
+    assert v["entry_market"] == 99.3
+
+
+def test_market_variant_is_not_fabricated_without_snapshot_price():
+    v = sh.build_variants(entry=100, sl=98, atr=1.0, direction=1, hour_utc=13)
+    assert "entry_market_1r" not in v["plans"]
+    assert v["unsupported"]["entry_market_1r"] == "CURRENT_PRICE_NOT_CAPTURED"
 
 
 def test_setup_carries_shadow_variants():

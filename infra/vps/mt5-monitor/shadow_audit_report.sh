@@ -28,6 +28,25 @@ run_table() {
   section "Global KPI"
   run_table "SELECT * FROM v_shadow_kpi;"
 
+  section "OMNI Zone - Plans comparés"
+  run_table "SELECT variant_name, origin, observed, final_count, winners,
+    round(avg_r::numeric,4) AS avg_r,
+    round(sum_r::numeric,4) AS sum_r,
+    round(profit_factor::numeric,3) AS profit_factor,
+    round(open_mark_r::numeric,4) AS open_mark_r
+    FROM v_omni_variant_kpi
+    ORDER BY variant_name, origin;"
+
+  section "OMNI Zone - Avis IA Shadow"
+  run_table "SELECT
+    coalesce(ai_shadow->>'verdict','NON_ANALYSE') AS verdict,
+    coalesce(ai_shadow->>'data_quality','INCONNUE') AS data_quality,
+    count(*) AS setups,
+    round(avg(nullif(ai_shadow->>'score_10','')::numeric),2) AS note_moyenne,
+    round(avg(nullif(ai_shadow->>'proposed_risk_multiplier','')::numeric),3) AS poids_moyen
+    FROM omni_setups
+    GROUP BY 1,2 ORDER BY setups DESC;"
+
   section "Status"
   run_table "SELECT status, count(*) FROM shadow_outcomes GROUP BY status ORDER BY count(*) DESC, status;"
 

@@ -1,5 +1,6 @@
 """Tests du feed macro DXY + son branchement soft dans la synergie."""
 from orderflow.strategy import macro, synergy
+import datetime as dt
 import os
 import time
 
@@ -87,3 +88,19 @@ def test_recent_file_with_old_tc_publication_is_neutralized(tmp_path):
     syn = synergy.read_synergy(str(tmp_path), "EURUSDm")
     assert syn["tc"] is None
     assert syn["source_status"]["tc"]["status"] == "PUBLISHED_STALE"
+
+
+def test_tc_publication_age_is_recomputed_instead_of_trusting_snapshot(tmp_path):
+    published = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=30)).isoformat()
+    (tmp_path / "AI_TC_EURUSD.txt").write_text("0.9\n", encoding="utf-8")
+    (tmp_path / "AI_TC_DETAIL_EURUSD.txt").write_text(
+        f"published={published}|published_age_h=1.0|freshness=fresh|"
+        "bias=0.900|score_action=STRONG",
+        encoding="utf-8",
+    )
+
+    syn = synergy.read_synergy(str(tmp_path), "EURUSDm")
+
+    assert syn["tc"] is None
+    assert syn["source_status"]["tc"]["status"] == "PUBLISHED_STALE"
+    assert syn["source_status"]["tc"]["published_age_h"] >= 29.9

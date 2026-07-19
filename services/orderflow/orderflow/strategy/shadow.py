@@ -1,11 +1,8 @@
-"""Mesure SHADOW des tactiques VOLONTAIREMENT écartées du moteur d'entrée (ancrage honnête, Zone 1).
+"""Plans contrefactuels du mode Shadow.
 
-Le cœur mesuré pilote l'exécution (entrée −0.70 ATR, TP FIX 1R, SL distal). Mais on NE JETTE PAS les
-tactiques que la mesure disait perdantes : on les capture en contrefactuel à chaque setup pour les
-RÉSOUDRE plus tard (shadow_resolve) et re-vérifier honnêtement. Elles ne pilotent JAMAIS un ordre.
-
-Tactiques mesurées : gros R:R (2R/3R), entrée marché / −0.35 ATR (vs −0.70), BE 1R, trailing, partiel,
-killzones/sessions, news-sizing, breaker/mitigation-block. Fonctions PURES.
+Chaque setup conserve plusieurs plans calculés au même instant afin de comparer les
+entrées et objectifs sans modifier le signal original. Aucun de ces plans ne pilote
+un ordre. Leur résultat est résolu plus tard sur les bougies du broker.
 """
 from __future__ import annotations
 
@@ -29,29 +26,71 @@ def killzone_session(hour_utc: int) -> tuple[str, str]:
     return kz, sess
 
 
+def _order_kind(entry: float, current_price: float | None, direction: int) -> str:
+    if current_price is None:
+        return "limit"
+    if direction > 0:
+        return "limit" if entry <= current_price else "stop"
+    return "limit" if entry >= current_price else "stop"
+
+
+def _plan(entry: float, sl: float, reward_r: float, direction: int,
+          order_kind: str) -> dict:
+    risk = abs(entry - sl)
+    return {
+        "entry": round(entry, 8),
+        "sl": round(sl, 8),
+        "tp": round(entry + direction * reward_r * risk, 8),
+        "planned_rr": round(reward_r, 4),
+        "order_kind": order_kind,
+    }
+
+
 def build_variants(entry: float, sl: float, atr: float, direction: int, hour_utc: int,
-                   news_flag: float = 0.0) -> dict:
-    """Contrefactuels d'une entrée. direction 1 long / -1 short. Résolus par OHLC plus tard."""
+                   news_flag: float = 0.0, current_price: float | None = None) -> dict:
+    """Construit les plans Shadow. ``direction`` vaut 1 (long) ou -1 (short).
+
+    ``current_price`` doit être le prix broker capturé lors du signal. Sans lui, le
+    plan ``entry_market_1r`` est marqué non mesurable au lieu de reconstruire un
+    faux prix de marché.
+    """
     d = direction
     risk = abs(entry - sl)
     proximal_top = entry + d * 0.70 * atr   # remonte vers la proximal (entry = proximal − 0.70 ATR)
+    entry_035 = proximal_top - d * 0.35 * atr
+    base_kind = _order_kind(entry, current_price, d)
+    plans = {
+        "baseline_1r": _plan(entry, sl, 1.0, d, base_kind),
+        "baseline_2r": _plan(entry, sl, 2.0, d, base_kind),
+        "baseline_3r": _plan(entry, sl, 3.0, d, base_kind),
+        "entry_035_1r": _plan(
+            entry_035, sl, 1.0, d, _order_kind(entry_035, current_price, d)),
+    }
+    unsupported = {}
+    if current_price is not None:
+        plans["entry_market_1r"] = _plan(current_price, sl, 1.0, d, "market")
+    else:
+        unsupported["entry_market_1r"] = "CURRENT_PRICE_NOT_CAPTURED"
+
     variants = {
-        # gros R:R (mesuré perdant → on re-mesure)
+        "schema_version": 2,
+        "current_price": round(current_price, 8) if current_price is not None else None,
+        "plans": plans,
+        "unsupported": unsupported,
+        # Champs plats conservés pour relire les anciennes observations et rapports.
         "tp_1r": round(entry + d * risk, 8),
         "tp_2r": round(entry + d * 2 * risk, 8),
         "tp_3r": round(entry + d * 3 * risk, 8),
-        # placement d'entrée (mesuré : −0.70 ATR domine ; on re-mesure marché / −0.35)
-        "entry_market": round(proximal_top, 8),
-        "entry_035": round(proximal_top - d * 0.35 * atr, 8),
+        "entry_market": round(current_price, 8) if current_price is not None else None,
+        "entry_035": round(entry_035, 8),
         "entry_070": round(entry, 8),
-        # gestion (mesurée perdante : BE/trailing/partiel → flags à évaluer à la résolution)
+        # Ces gestions demandent un protocole intrabar explicite. Le résolveur les
+        # signale comme non résolues tant que ce protocole n'est pas défini.
         "eval_be_1r": True,
         "eval_trailing": True,
         "eval_partial_1r": True,
-        # timing (killzones/sessions — mesuré neutre/nul en swing)
         "killzone": killzone_session(hour_utc)[0],
         "session": killzone_session(hour_utc)[1],
-        # news-sizing (mesuré mirage → on trace le flag, jamais on ne size dessus)
         "news_flag": news_flag,
     }
     return variants

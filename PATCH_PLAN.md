@@ -1,5 +1,34 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> PAUSE SÛRE — 2026-07-19, limite hebdomadaire signalée par l'utilisateur.**
+> Aucun déploiement ni redémarrage VPS n'a été lancé pendant cette reprise : `ZONE_LIVE=0`
+> reste la condition observée et les 13 setups existants restent intacts dans PostgreSQL.
+> Le correctif local ajoute la résolution séparée des plans OMNI 1R/2R/3R, entrée profonde,
+> entrée marché au vrai prix capturé, objectifs contextuels et niveaux TC uniquement frais/cohérents.
+> Il sépare résultat final, valeur ouverte en R, MFE et MAE. DeepSeek renvoie désormais un JSON
+> persistable (verdict, note, confiance, poids Shadow) ; donnée périmée, contradiction ou garde active
+> plafonne obligatoirement sa proposition à `x1.00`, sans aucun effet sur l'exécution.
+> Vérifications terminées avant pause : **195 tests orderflow OK**, **8 tests résolveur OK**,
+> **8 profils `.set` / 155 entrées / 0 échec**, compilation Python OK, scripts Bash validés sur le VPS,
+> compilation MQL5 antérieure **0 erreur / 0 avertissement**. Le VPS utilise encore l'ancienne image :
+> **ne pas interpréter les 13 lignes comme des résultats avant la reprise**.
+> Reprise exacte : contrôler le SQL des nouvelles vues sur PostgreSQL, déployer `/opt/orderflow` et
+> `/opt/mt5-monitor`, reconstruire les deux conteneurs avec healthchecks, garder `ZONE_LIVE=0`, lancer
+> `omni_setups_resolve.sh`, analyser les 13 setups, puis seulement rendre un verdict sur la journée.
+
+> **>>> 2026-07-19 (~03h) : reprise + vérification totale — le système zone VIT, mais la mesure ne compte RIEN.**
+> Vérifié sur pièces cette nuit (SSH VPS + Postgres + feeds + tests) : cerveau `omni-strategy` OK
+> (redémarré 00:54, 16 symboles, Postgres connecté), **boucle Python→EA→Python OK** (feeds BIAS/POI/OF
+> frais 01:42, l'EA répond via `ACCT.txt`), compte démo 436506275 **plat et propre** (équité 10 000,19 $,
+> 0 position zone, 0 risque), bot Telegram vivant, **tests 190+4 verts**. Codex travaille en parallèle
+> (~712 lignes non commitées, EA recompilé 02:31) — ses fichiers n'ont pas été touchés.
+> **⚠ LE point rouge** : la chaîne de mesure zone ne résout RIEN sur le VPS — `omni_setups` = 13 setups,
+> **0 résolu** ; cron `/etc/cron.d/mt5-shadow-audit` **commenté** ; `omni_setups_resolve` **non déployé** ;
+> digest 21h jamais tourné. Tant que ce n'est pas branché, la refonte zone n'accumule **aucune mesure**
+> (la brèche B11 « mesure fantôme » est rouverte en pratique). **Chantier n°1.**
+> Détail : **§10 de `ETAT_CONSOLIDE_SESSIONS.md`**. Audit adversarial 6 dimensions en cours →
+> conclusions ajoutées ici dès qu'elles tombent.
+
 > **>>> 2026-07-16 : 4 sessions Claude paralleles consolidees en une seule.** Voir
 > **`ETAT_CONSOLIDE_SESSIONS.md`** (racine) : etat consolide S1-S4, ou chaque session s'est arretee,
 > ce qui est prouve/mort/ouvert, contradictions non lissees, 5 prochaines actions. Session a continuer
@@ -4714,3 +4743,173 @@ de l'espoir, alignee sur les preuves :
   plafonds de risque, AUTO.set desarme.
 - 28 vues d'analyse; TC v2 en production (couverture 210 instruments capturee); tache Windows
   MT5_TC_Refresh /4h; set micro-demo prepare NON charge; micro-execution toujours NO-GO.
+
+## CLOTURE OPERATIONNELLE DU 19/07/2026
+
+### Verdict immediat
+
+- **OMNI fonctionne en double mode sur le compte DEMO**:
+  1. son moteur natif execute des trades (`DiagnosticOnly=N`, journal MT5:
+     `ORDRES AUTORISES`);
+  2. le nouveau moteur Orderflow/Zone reste en observation Shadow.
+- Le verrou
+  `/mt5data/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files/ZONE_LIVE.txt=0`
+  bloque uniquement les ordres du moteur Orderflow/Zone. Il ne bloque pas les ordres natifs
+  de `EA_OMNI`.
+- Conteneurs `orderflow` et `omni-strategy`: **running/healthy**.
+- Bot Telegram: **running**, polling actif, compilation Python du conteneur sans erreur.
+- Le plafond final de risque est applique apres tous les multiplicateurs. L'IA, TC, news, macro
+  et les series de resultats ne peuvent pas le depasser.
+- Le drawdown utilise le pic reel d'equity. Il n'est plus reconstruit a partir de la balance
+  courante et de l'historique des deals.
+- L'execution native est deja active en DEMO. En revanche, **pas de GO pour activer l'execution
+  du moteur Orderflow/Zone**: sa collecte Shadow recente n'a pas encore assez de resultats
+  finalises.
+- Controle du 19/07: l'export de compte indique `positions=16`, balance `10005.00`, equity
+  `10000.19`. Ce compteur est global au compte; les journaux disponibles ne permettent pas encore
+  d'attribuer proprement chacune des 16 positions a OMNI ou a un autre EA. Cette attribution doit
+  etre ajoutee au journal scientifique via magic number, commentaire, ticket et strategie.
+
+### Mesure Shadow disponible
+
+Instantane historique live, melangeant plusieurs generations de code, a ne pas confondre avec un
+backtest:
+
+| Mesure | Resultat |
+|---|---:|
+| Scenarios historiques | 921 |
+| Finalises | 915 |
+| En attente | 6 |
+| Profit Factor global | 0.882 |
+| Somme | -61.77R |
+| TC aligne | 146, PF 1.433, moyenne +0.197R |
+| TC contradictoire | 128, PF 0.735, moyenne -0.160R |
+| TC neutre/absent | 641, PF 0.816, moyenne -0.109R |
+| MEANREV | 60, PF 1.401 |
+| SCALP | 258, PF 0.938 |
+| TREND | 210, PF 0.821 |
+| CHOCH | 62, PF 0.908 |
+
+Ces chiffres ne servent pas a supprimer automatiquement une paire ou une strategie. Ils servent a
+identifier ce qui doit etre corrige, puis a mesurer la correction sur une cohorte propre. Le nouveau
+moteur enregistre plusieurs hypotheses de sortie (1R, 2R, 3R, entree de zone et marche), les sources,
+leurs ages, la strategie, le regime, la session, le risque theorique, MFE/MAE et l'issue finale.
+
+### Sources externes
+
+- Trading Central: les niveaux, horizon, pivot, objectifs, RR, confiance, commentaire et age de
+  publication sont conserves. L'age est recalcule depuis l'heure publiee; un ancien instantane ne
+  peut plus se declarer frais. Une source absente ou perimee reste neutre et ne peut pas amplifier.
+- La collecte locale Playwright reste le chemin fiable. Le VPS n'a actuellement ni VPN ni proxy
+  residentiel configure et Cloudflare bloque souvent son IP de datacenter. Le cron TC VPS est donc
+  volontairement desactive plutot que de produire de fausses donnees. Un proxy ne doit etre ajoute
+  qu'avec une configuration autorisee et testee, sans contournement de securite.
+- DeepSeek: analyse structuree conservee en Shadow, avec contexte, sentiment, recommandations
+  eventuelles et justification. Elle ne transmet aucun ordre.
+- FairEconomy/news, FRED/macro et donnees par paire: age et validite journalises; source absente ou
+  perimee = aucune amplification.
+- Le garde marche evite les appels Forex inutiles le week-end. BTCUSD et ETHUSD restent autorises
+  quand leur marche est ouvert.
+
+### Telegram, vocal et rapports
+
+- Commandes publiees: `/start`, `/menu`, `/status`, `/shadow`, `/sources`, `/signaux`,
+  `/positions`, `/historique`, `/trading`, `/vocal`, `/chat`, `/reset`, `/settings`, `/help`.
+- `/vocal` produit a la demande un resume audio utile du Shadow, avec repli texte si la synthese
+  vocale echoue. Aucun flot vocal automatique n'est impose.
+- `/trading` est reserve aux administrateurs mais reste **verrouille**. Ouvrir, fermer ou modifier
+  un trade n'est pas encore relie a MT5. Le futur pont devra etre signe, limite a la demo, audite et
+  exiger une double confirmation.
+- Administrateurs confirmes dans la base du bot: `8641117832` et `6828069082`.
+  Lecture seule: `7514084927`.
+- Les alertes immediates restent destinees aux evenements importants. Les activites cron et scripts
+  sont consolidees dans les rapports matin/soir. Les rapports Gmail utilisent le digest HTML; leur
+  envoi depend toujours de la validite des identifiants SMTP.
+
+### Verification technique
+
+| Verification | Resultat |
+|---|---|
+| Tests `services/orderflow` | **198 passes** |
+| Tests du bot dans l'image de validation | **13 passes, 1 ignore** |
+| Tests du bot dans le Python Windows courant | Non executes: dependance `aiogram` absente localement |
+| Compilation Python du bot deploye | OK |
+| Demarrage/polling Telegram | OK |
+| Commandes Telegram publiees | 14, dont `/trading` et `/vocal` |
+| Compilation `EA_OMNI.mq5` | **0 erreur, 0 avertissement** |
+| Audit des profils `.set` | 8 profils, 155 entrees, 0 echec |
+| Vue PostgreSQL Shadow | 156 colonnes, 915 lignes finalisees lors du controle |
+
+### Fichiers modifies ou ajoutes dans le perimetre de cette intervention
+
+EA et profils:
+
+`src/EA_OMNI.mq5`, `src/EA_OMNI.ex5`, `src/OmniZoneExec.mqh`,
+`sets/EA_OMNI_ALL.set`, `sets/EA_OMNI_AUTO.set`, `sets/EA_OMNI_XAU.set`,
+`sets/MICRO_DEMO/EA_OMNI_MICRO_DEMO_H1.set`,
+`sets/SAFE_DEMO/EA_OMNI_SAFE_DEMO.set`,
+`sets/RESEARCH_AGGRESSIVE/EA_OMNI_RESEARCH_AGGRESSIVE.set`,
+`sets/USER_ACCEPTED_ADVANCED/EA_OMNI_USER_ACCEPTED_ADVANCED.set`,
+`sets/USER_ACCEPTED_ADVANCED/EA_OMNI_VPS_FREQ_H1.set`.
+
+Moteur et tests:
+
+`services/orderflow/.env.example`, `services/orderflow/orderflow/config.py`,
+`services/orderflow/orderflow/storage.py`, `services/orderflow/orderflow/telegram.py`,
+`services/orderflow/orderflow/strategy/ai.py`,
+`services/orderflow/orderflow/strategy/backtest.py`,
+`services/orderflow/orderflow/strategy/bars.py`,
+`services/orderflow/orderflow/strategy/confirm/orderflow.py`,
+`services/orderflow/orderflow/strategy/feeds.py`,
+`services/orderflow/orderflow/strategy/lifecycle.py`,
+`services/orderflow/orderflow/strategy/notify.py`,
+`services/orderflow/orderflow/strategy/runner.py`,
+`services/orderflow/orderflow/strategy/shadow.py`,
+`services/orderflow/orderflow/strategy/synergy.py`,
+`services/orderflow/orderflow/strategy/zone_registry.py`,
+`services/orderflow/tests/test_ai_shadow.py`,
+`services/orderflow/tests/test_bars_freshness.py`,
+`services/orderflow/tests/test_confirm.py`, `services/orderflow/tests/test_exec_notify.py`,
+`services/orderflow/tests/test_fidelity.py`, `services/orderflow/tests/test_macro.py`,
+`services/orderflow/tests/test_runner_persist.py`, `services/orderflow/tests/test_shadow.py`.
+
+Infrastructure et mesure:
+
+`infra/vps/monitor.env.example`, `infra/vps/cron.d/mt5-omni-reports`,
+`infra/vps/mt5-monitor/digest_shadow.sh`,
+`infra/vps/mt5-monitor/omni_setups_resolve.py`,
+`infra/vps/mt5-monitor/omni_setups_resolve.sh`,
+`infra/vps/mt5-monitor/shadow_audit_report.sh`,
+`infra/vps/mt5-monitor/shadow_outcomes_seed.sh`,
+`infra/vps/mt5-monitor/shadow_resolve_mt5.py`,
+`infra/vps/mt5-monitor/test_omni_setups_resolve.py`,
+`infra/vps/trading-pg/migrate_views_all.sql`, `tools/ai_pairs.sh`,
+`tools/audit_omni_sets.py`.
+
+Bot Telegram:
+
+`services/omni-telegram-bot/.env.example`,
+`services/omni-telegram-bot/requirements.txt`,
+`services/omni-telegram-bot/bot/config.py`,
+`services/omni-telegram-bot/bot/keyboards.py`,
+`services/omni-telegram-bot/bot/main.py`,
+`services/omni-telegram-bot/bot/texts.py`,
+`services/omni-telegram-bot/bot/trading.py`,
+`services/omni-telegram-bot/bot/voice.py`,
+`services/omni-telegram-bot/bot/handlers/__init__.py`,
+`services/omni-telegram-bot/bot/handlers/commands.py`,
+`services/omni-telegram-bot/bot/handlers/voice.py`,
+`services/omni-telegram-bot/tests/test_menus.py`,
+`services/omni-telegram-bot/tests/test_voice.py`.
+
+### Risques restants
+
+1. Les performances historiques restent negatives globalement et les donnees recentes du nouveau
+   moteur sont encore insuffisantes. Rentabilite non demontree.
+2. La session TC VPS n'est pas autonome. Une actualisation locale valide doit continuer tant
+   qu'aucun proxy autorise et stable n'est configure.
+3. Gmail, DeepSeek, FRED, news et Telegram dependent de secrets externes qui peuvent expirer.
+   Surveiller les statuts et effectuer une rotation sans inscrire les secrets dans Git.
+4. `/trading` n'est qu'un point de menu securise; aucune commande distante MT5 n'est implementee.
+5. Les 915 anciens resultats melangent plusieurs versions. Les decisions futures doivent s'appuyer
+   sur des cohortes versionnees du nouveau Shadow, pas sur le seul total historique.

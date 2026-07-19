@@ -62,16 +62,67 @@ CREATE TABLE IF NOT EXISTS omni_setups (
   risk_pct double precision, confirm_mode text, confirm_score double precision,
   guard_reason text, fingerprint text, tag text DEFAULT 'SHADOW démo — non prouvé',
   shadow jsonb,
+  variant_results jsonb,
+  ai_shadow jsonb, ai_model text,
+  ai_requested_at timestamptz, ai_completed_at timestamptz,
   ea_ticket bigint, forward_trade_id bigint,
   status text DEFAULT 'PENDING_FILL', fill_dt timestamptz,
   result_r double precision, mfe_r double precision, mae_r double precision,
+  mark_r double precision, observed_bars int, resolver_tf text,
+  lifecycle_reason text, lifecycle_closed_at timestamptz,
   resolved_at timestamptz, updated_at timestamptz DEFAULT now()
 );
 ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS id bigserial;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS lifecycle_reason text;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS lifecycle_closed_at timestamptz;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS variant_results jsonb;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS ai_shadow jsonb;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS ai_model text;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS ai_requested_at timestamptz;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS ai_completed_at timestamptz;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS mark_r double precision;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS observed_bars int;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS resolver_tf text;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_omni_setups_id ON omni_setups(id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_omni_setup_fp_day
   ON omni_setups(fingerprint, date_trunc('day', (coalesce(signal_dt, created_at)) AT TIME ZONE 'UTC'));
 CREATE INDEX IF NOT EXISTS ix_omni_setups_sym ON omni_setups(symbol, created_at DESC);
+
+CREATE OR REPLACE VIEW v_omni_variant_results AS
+SELECT
+  s.id AS setup_row_id,
+  coalesce(s.signal_dt,s.created_at) AS signal_dt,
+  s.symbol, s.kind, s.dir, s.tag,
+  p.key AS variant_name,
+  p.value->>'origin' AS origin,
+  p.value->>'direction' AS variant_direction,
+  p.value->>'order_kind' AS order_kind,
+  nullif(p.value->>'planned_rr','')::double precision AS planned_rr,
+  p.value->>'status' AS status,
+  nullif(p.value->>'result_r','')::double precision AS result_r,
+  nullif(p.value->>'mark_r','')::double precision AS mark_r,
+  nullif(p.value->>'mfe_r','')::double precision AS mfe_r,
+  nullif(p.value->>'mae_r','')::double precision AS mae_r,
+  nullif(p.value->>'observed_bars','')::int AS observed_bars,
+  coalesce((p.value->>'final')::boolean,false) AS final,
+  s.ai_shadow
+FROM omni_setups s
+CROSS JOIN LATERAL jsonb_each(coalesce(s.variant_results->'plans','{}'::jsonb)) p;
+
+CREATE OR REPLACE VIEW v_omni_variant_kpi AS
+SELECT
+  variant_name,
+  coalesce(origin,'UNKNOWN') AS origin,
+  count(*) AS observed,
+  count(*) FILTER (WHERE final) AS final_count,
+  count(*) FILTER (WHERE final AND result_r > 0) AS winners,
+  avg(result_r) FILTER (WHERE final) AS avg_r,
+  sum(result_r) FILTER (WHERE final) AS sum_r,
+  sum(result_r) FILTER (WHERE final AND result_r > 0)
+    / nullif(abs(sum(result_r) FILTER (WHERE final AND result_r < 0)),0) AS profit_factor,
+  avg(mark_r) FILTER (WHERE NOT final AND mark_r IS NOT NULL) AS open_mark_r
+FROM v_omni_variant_results
+GROUP BY variant_name, coalesce(origin,'UNKNOWN');
 
 -- Ledger des TRADES RÉELS du système zone (OMNI v2), keyed par position_id (join ENTER↔EXIT via ce même id).
 -- C'est la base de la MESURE HONNÊTE de v2 : win%/R/PF/équité, indépendante du legacy.
@@ -210,8 +261,55 @@ class Storage:
             row = await con.fetchrow(
                 f"INSERT INTO omni_setups({','.join(cols)}) VALUES({ph}) "
                 f"ON CONFLICT (fingerprint, date_trunc('day', (coalesce(signal_dt, created_at)) AT TIME ZONE 'UTC')) "
-                f"DO NOTHING RETURNING ctid", *[s.get(c) for c in cols])
-            return 1 if row else None
+                f"DO NOTHING RETURNING id", *[s.get(c) for c in cols])
+            return int(row["id"]) if row else None
+
+    async def mark_ai_requested(self, row_id: int, model: str) -> bool:
+        """Trace l'appel IA avant le réseau pour distinguer absence et échec."""
+        if not self.pool:
+            return False
+        async with self.pool.acquire() as con:
+            changed = await con.fetchval(
+                "UPDATE omni_setups SET ai_model=$2, ai_requested_at=now(), "
+                "updated_at=now() WHERE id=$1 RETURNING id",
+                int(row_id), model)
+            return changed is not None
+
+    async def save_ai_shadow(self, row_id: int, result: dict, model: str) -> bool:
+        """Persiste le verdict DeepSeek Shadow. Il n'est lu par aucun exécuteur."""
+        if not self.pool:
+            return False
+        import json
+        payload = json.dumps(result, ensure_ascii=False)
+        async with self.pool.acquire() as con:
+            changed = await con.fetchval(
+                "UPDATE omni_setups SET ai_shadow=$2::jsonb, ai_model=$3, "
+                "ai_completed_at=now(), updated_at=now() WHERE id=$1 RETURNING id",
+                int(row_id), payload, model)
+            return changed is not None
+
+    async def mark_setup_lifecycle_closed(self, zone_id: str, reason: str, closed_ts: float) -> bool:
+        """Fige la fin de validité du dernier setup correspondant avant sa résolution OHLC.
+
+        Le statut reste PENDING jusqu'au résolveur : un ordre peut avoir été rempli avant cette
+        fermeture et doit alors continuer d'être évalué jusqu'à son SL/TP. Le timestamp empêche
+        seulement de créditer un remplissage survenu après l'annulation du signal.
+        """
+        if not self.pool:
+            return False
+        async with self.pool.acquire() as con:
+            row_id = await con.fetchval(
+                "UPDATE omni_setups SET lifecycle_reason=$2, lifecycle_closed_at=to_timestamp($3), "
+                "updated_at=now() WHERE id=(SELECT id FROM omni_setups "
+                "WHERE zone_id=$1 AND status IN ('PENDING_FILL','PENDING_MORE_BARS') "
+                "ORDER BY coalesce(signal_dt,created_at) DESC, id DESC LIMIT 1) RETURNING id",
+                zone_id, reason, float(closed_ts))
+            if row_id is not None:
+                return True
+            # Un résolveur plus rapide peut déjà avoir finalisé la ligne. Dans ce cas la mesure
+            # existe bien et la fermeture ne doit pas être rejouée indéfiniment.
+            return bool(await con.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM omni_setups WHERE zone_id=$1)", zone_id))
 
     # ---- Ledger trades réels OMNI v2 (mesure honnête) ----
     async def insert_execution_event(self, event_key: str, e: dict) -> bool:

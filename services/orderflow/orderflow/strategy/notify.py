@@ -16,7 +16,7 @@ from .types import Setup
 
 log = logging.getLogger("orderflow.strategy.notify")
 
-TAG = "🧪 OMNI v2 · SHADOW démo — pas un conseil. À toi d'étudier et de décider si tu le prends (ailleurs)."
+TAG = "🧪 OMNI v2 · signal expérimental, pas un conseil. Son résultat sera mesuré automatiquement."
 
 
 # Paliers de qualité. 0 = SANS étoile (la majorité) → les étoiles restent rares et lisibles.
@@ -38,7 +38,7 @@ def _banner(n: int) -> str:
     """Bannière visible seulement pour les setups rares → l'œil les repère tout de suite."""
     n = int(n or 0)
     if n >= 5:
-        return "💎💎💎  SETUP RARE — à ne pas rater  💎💎💎\n"
+        return "💎 Confluence maximale à observer\n"
     if n == 4:
         return "🔥 Setup de haute qualité\n"
     return ""
@@ -81,6 +81,63 @@ def _fusion_line(fus: dict | None) -> str:
     if not labels:
         return "➕ Confluences (cours, en observation) : aucune ce coup-ci"
     return f"➕ Confluences (cours, en observation · {n}) : " + " · ".join(labels)
+
+
+def _sources_line(statuses: dict | None) -> str:
+    if not statuses:
+        return "🔌 Sources externes : état non fourni"
+    labels = {
+        "tc": "TC", "tv": "TradingView", "macro_risk": "macro",
+        "ai_risk": "IA risque", "news": "news", "dxy": "DXY",
+    }
+    out = []
+    for key, label in labels.items():
+        data = statuses.get(key)
+        if not isinstance(data, dict):
+            continue
+        status = str(data.get("status") or "?")
+        age = data.get("age_h")
+        if status == "OK":
+            simple = "OK"
+        elif "STALE" in status:
+            simple = "périmée"
+        elif "MISSING" in status:
+            simple = "absente"
+        else:
+            simple = "neutralisée"
+        age_txt = f", {age} h" if age is not None else ""
+        out.append(f"{label} {simple}{age_txt}")
+    return "🔌 Sources externes : " + (" · ".join(out) if out else "état non fourni")
+
+
+def _guard_label(reason: str) -> str:
+    if not reason:
+        return ""
+    if reason == "BLOCK_MARKET_CLOSED":
+        return "marché fermé"
+    if reason.startswith("BLOCK_NEWS"):
+        return "annonce importante ou données news indisponibles"
+    return {
+        "BLOCK_DAILY_LOSS": "limite de perte quotidienne atteinte",
+        "BLOCK_DAILY_TARGET": "objectif quotidien atteint",
+        "BLOCK_LOSS_STREAK": "série de pertes maximale atteinte",
+        "BLOCK_CLUSTER": "trop d'expositions simultanées",
+        "BLOCK_EXPOSURE": "plafond de risque total atteint",
+        "BLOCK_ACCOUNT_EXPOSURE": "risque total du compte trop élevé ou position sans stop",
+        "BLOCK_OF_MISSING": "order flow crypto absent",
+        "BLOCK_OF_STALE": "order flow crypto périmé",
+        "BLOCK_LTF_MISSING": "bougies courtes absentes",
+        "BLOCK_LTF_STALE": "bougies courtes périmées",
+        "BLOCK_LTF_INVALID": "bougies courtes invalides",
+        "BLOCK_EXPIRY_TOO_SOON": "signal presque expiré",
+        "BLOCK_EXPIRY_UNSUPPORTED": "expiration d'ordre non prise en charge par le courtier",
+    }.get(reason, reason)
+
+
+def _order_label(kind: str) -> str:
+    if kind == "stop":
+        return "Entrée théorique (ordre stop, après cassure)"
+    return "Entrée théorique (ordre limite, sur repli)"
 
 
 def _pivots_block(pv: dict | None) -> str:
@@ -126,6 +183,16 @@ def format_signal(s: Setup) -> str:
         warn.append("⚠️ objectif au-delà de l'amplitude moyenne du jour (peu atteignable aujourd'hui)")
     warn_txt = ("\n" + "\n".join(warn)) if warn else ""
     n_stars = int(m.get('stars', 0) or 0)
+    guard = s.guard_reason or m.get("guard_reason", "")
+    mode = m.get("execution_mode", "shadow_only")
+    if guard:
+        execution = (f"🚫 Exécution bloquée : <b>{_guard_label(guard)}</b>. "
+                     "Le scénario reste enregistré et mesuré en Shadow.")
+    elif mode == "demo_requested":
+        execution = ("🧪 Exécution démo autorisée : l'EA vérifiera encore toutes ses limites "
+                     "avant de poser un ordre.")
+    else:
+        execution = "👁 Mode Shadow : <b>aucun ordre demandé</b>, scénario observé uniquement."
     return (
         f"{_banner(n_stars)}"
         f"📡 <b>SIGNAL À ÉTUDIER · {s.symbol}</b>\n"
@@ -135,14 +202,16 @@ def format_signal(s: Setup) -> str:
         f"{ctx_now}\n"
         f"🧭 Tendance : Jour = {_fr_bias(s.bias_d1)}, 4h = {_fr_bias(s.bias_h4)} · Ichimoku {_fr_bias(m.get('ichimoku_bias'))}\n"
         f"🤝 Synergie externe : {m.get('synergy', 'aucune')}\n"
+        f"{_sources_line(m.get('source_status'))}\n"
         f"{_news_line(m.get('news'))}\n"
         f"{_fusion_line(m.get('fusion'))}\n"
         f"\n💼 Plan de trade :\n"
-        f"   • Entrée (ordre limite) : <b>{_fmt(s.entry)}</b>\n"
+        f"   • {_order_label(m.get('order_kind', 'limit'))} : <b>{_fmt(s.entry)}</b>\n"
         f"   • Stop de protection (SL) : {_fmt(s.sl)}\n"
         f"{_tp_block(m.get('tp_scenarios'), s.tp)}\n"
         f"\n{_pivots_block(m.get('pivots'))}\n"
-        f"\n🧮 Risque {s.risk_pct}% · posé automatiquement sur la DÉMO.{warn_txt}\n"
+        f"\n🧮 Risque théorique demandé : {s.risk_pct}% ; le plafond final dur de l'EA reste prioritaire.\n"
+        f"{execution}{warn_txt}\n"
         f"{TAG}")
 
 
@@ -156,7 +225,7 @@ def format_trade(row: dict, pivots: dict | None = None, scenarios: list | None =
         f"{_tp_block(scenarios, row.get('tp'))}\n"
         f"{_pivots_block(pivots)}\n"
         f"   • Taille (lot) : {_fmt(row.get('lot'))} · risque {_fmt(row.get('risk_pct'))}%\n"
-        f"🧪 Démo uniquement (compte 436506275) — pour info/suivi.")
+        f"🧪 Démo uniquement — exécution mesurée.")
 
 
 def format_news_hold(symbol: str, direction: str, news_label: str) -> str:
@@ -165,7 +234,7 @@ def format_news_hold(symbol: str, direction: str, news_label: str) -> str:
     return (f"⏸️ <b>TRADE EN ATTENTE (news) · {symbol}</b> ({arrow})\n"
             f"{news_label}\n"
             f"OMNI v2 ne pose PAS d'ordre dans la fenêtre d'une news majeure (protection volatilité). "
-            f"👉 Ce n'est pas un trade manqué mais DIFFÉRÉ — reprise automatique après l'event.")
+            f"Le scénario sera réévalué après l'annonce ; il ne sera exécuté que s'il reste valide.")
 
 
 def format_news_resume(symbol: str) -> str:
@@ -224,7 +293,7 @@ def format_order_unsized(symbol: str) -> str:
 
 
 def format_trade_closed(symbol: str, direction, result_r, profit=None) -> str:
-    """FLUX EXÉCUTÉ : un trade zone RÉEL s'est clôturé (TP/SL) — résultat mesuré en R."""
+    """FLUX EXÉCUTÉ : un trade zone de DÉMO s'est clôturé (TP/SL) — résultat mesuré en R."""
     won = result_r is not None and result_r > 0
     head = "✅ GAGNÉ" if won else ("❌ PERDU" if result_r is not None else "➖ clôturé")
     arrow = "achat" if str(direction) in ("long", "1", "BUY", "LONG") else "vente"
@@ -233,9 +302,9 @@ def format_trade_closed(symbol: str, direction, result_r, profit=None) -> str:
         p_txt = f" ({float(profit):+.2f} $)" if profit is not None else ""
     except (ValueError, TypeError):
         p_txt = ""
-    return (f"🏁 <b>TRADE CLÔTURÉ (réel) · {symbol}</b> ({arrow}) — {head}\n"
+    return (f"🏁 <b>TRADE CLÔTURÉ (démo exécutée) · {symbol}</b> ({arrow}) — {head}\n"
             f"   • Résultat : <b>{r_txt}</b>{p_txt}\n"
-            f"🧪 Démo — flux exécuté, mesuré (compte 436506275).")
+            f"🧪 Démo — flux exécuté et mesuré.")
 
 
 def format_digest(st: dict, days: int) -> str:
@@ -300,13 +369,18 @@ async def send(text: str) -> None:
     chats = settings.strategy_telegram_chat_ids
     if not token or not chats:
         return
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
     async with httpx.AsyncClient(timeout=15) as c:
         for chat in chats.replace(";", ",").split(","):
             chat = chat.strip()
             if not chat:
                 continue
             try:
-                await c.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                             data={"chat_id": chat, "text": text, "parse_mode": "HTML"})
+                response = await c.post(
+                    url, data={"chat_id": chat, "text": text, "parse_mode": "HTML"})
+                if response.status_code == 400:
+                    log.warning("Telegram refuse le HTML; nouvel essai en texte brut.")
+                    response = await c.post(url, data={"chat_id": chat, "text": text})
+                response.raise_for_status()
             except httpx.HTTPError as e:
                 log.warning("Telegram envoi echoue: %s", type(e).__name__)

@@ -7,6 +7,8 @@
 ## 0. Avec quelle session continuer ? (verdict)
 
 **Continue ICI. Ce document remplace les 4 sessions — elles sont desormais jetables.**
+> **⚠ MISE À JOUR 2026-07-19 : lire d'abord le §10** (refonte zone-based vivante, état VPS vérifié,
+> brèche mesure ouverte). Les §4/§8 décrivent l'ancien système (péri­mé comme description du vivant).
 La verite la plus fraiche = l'etat de fin de **S3**, arretee proprement le 16/07 a 07:38 ; **S4** est un jalon anterieur du meme fil, **S1** et **S2** sont depassees.
 Le journal maitre a ouvrir en premier reste **`PATCH_PLAN.md`** (racine du projet), complete par la memoire `.claude/memory`.
 Le systeme tourne seul sur le VPS : EA_OMNI v2.16, 11/11 charts, compte demo Exness 436506275/Trial9 recharge a 10 000 $, `AllowDemoOnly=true` (aucun reel).
@@ -405,4 +407,66 @@ Le systeme mesure seul et proprement. Trois options a ta main, par valeur :
 2. **Passer `AICutLosers=false`** (mesure : les coupes IA ont coute -188 $ / 11 trades) — 1 decision, 1 ligne de set,
    ca arrete une fuite mesuree sans rien parier de neuf. *(Ta decision — Claude ne bascule rien seul.)*
 3. **Lancer un backtest coste OOS** sur le banc `run_suite.ps1` pour trancher **USDCAD** (C10) et/ou re-mesurer
+   *(phrase coupée par la fin de la session d'origine — conservée telle quelle)*.
+
+---
+
+# §10 — MISE À JOUR 2026-07-19 (~03:00 UTC+1) : refonte zone-based vivante, état VERIFIÉ sur pièces
+
+> Écrit par la session de reprise (Claude) après vérification directe : SSH VPS, Postgres, feeds MT5,
+> tests locaux. **Cette section supersede le §4 comme description du système vivant.** Le système décrit
+> au §4 (EA v2.16 porte TC/TV, 11 charts) n'est PLUS le système courant : depuis le 18/07, OMNI est
+> reconstruit en **méthode des cours top-down par zones** (CLAUDE.md révisé 2026-07-18) — cerveau Python
+> `omni-strategy` (Docker VPS) + EA_OMNI exécuteur zone (magic 3e9, chart maître BTCUSDm, 16 instruments).
+
+## 10.1 Ce qui est VÉRIFIÉ VIVANT (vu ce soir, pas déclaré)
+- **VPS `vps-mt5`** : up 15 j, disque 79 %. Conteneurs `omni-strategy` + `orderflow` redémarrés 00:54
+  (session parallèle Codex), `omni-telegram-bot` vivant (updates traités), 2 × `terminal64.exe` (umed live
+  + second terminal), Postgres = conteneur **`trading-pg-db-1`**.
+- **Cerveau zone** : démarré 00:54, Postgres connecté, **16 symboles** suivis (11 FX/métaux + BTC/ETH +
+  4 indices, suffixe m), baseline ZONE_EVENTS=739. DXY synth écrit toutes les 5 min.
+- **Boucle Python→EA→Python CONFIRMÉE** : feeds `BIAS_*/POI_*/OF_*` frais (01:42, cadence crypto
+  week-end), l'EA répond en écrivant `ACCT.txt` + `STRATEGY_HEALTH.txt` (ts frais). Chemin :
+  volume `metatrader-5-umed_mt5-config` → `.wine/.../Common/Files`.
+- **Compte démo 436506275** : équité **10 000,19 $** / balance 10 005 $, `zpos=0`, `zpending=0`,
+  `zrisk=0`, `zdd=0` — plat et propre. 2 setups FVG H4 suivis en signal (USTECm, JP225m, short, 0★).
+  Champ `positions=16` dans ACCT.txt = à clarifier (probablement compteur symboles, pas positions).
+- **Tests locaux** : **190/190** orderflow + **4/4** mt5-monitor verts (vérifié ce soir).
+- **Maintenance Exness** (rappel §exness-maintenance) : sam 4-9 UTC — fenêtre en cours ce matin, ignorer
+  les alertes de déconnexion FX.
+
+## 10.2 BRÈCHE OUVERTE vérifiée : la chaîne de mesure shadow ne résout RIEN sur le VPS
+Le commit `73b094e` (« Réfutation OMNI : 9 brèches réparées ») a réparé B11 (mesure fantôme) **dans le
+code**, mais la réparation n'est **PAS déployée** :
+- `omni_setups` : **13 setups, 100 % PENDING_FILL, 0 résolu** (dernier créé 00:49).
+- `/etc/cron.d/mt5-shadow-audit` : la ligne de cron est **COMMENTÉE** (`#7 * * * *`) → résolution horaire
+  morte.
+- `omni_setups_resolve.(py|sh)` : présent dans le repo local, **absent de `/opt/mt5-monitor`** ; aucun
+  cron VPS ne le référence.
+- Le nouveau cron local `infra/vps/cron.d/mt5-omni-reports` (non commité) n'est **pas dans `/etc/cron.d`**.
+- `digest_omni.sh` (cron 21:00) : recréé 18/07 23:17, **log vide** → n'a pas encore tourné en version
+  courante ; premier passage à surveiller ce soir 21:00.
+→ Conséquence honnête : **tant que le résolveur n'est pas branché, OMNI zone n'accumule AUCUNE mesure
+résolue** — on re-crée exactement la « mesure fantôme » que la réfutation prétendait fermer. C'est LE
+chantier n°1. (Peut-être en cours côté Codex — conteneurs redémarrés à 00:54, fichiers édités à 02:30.)
+
+## 10.3 Travail parallèle en cours (Codex) — état au moment de l'écriture
+- **~712 lignes non commitées** sur 28 fichiers (par-dessus `73b094e`) + 3 fichiers non suivis
+  (`mt5-omni-reports`, `test_bars_freshness.py`, `tools/audit_omni_sets.py`).
+- Édition ACTIVE observée à 02:30-02:33 (`runner.py`, `notify.py`, `OmniZoneExec.mqh`, `.ex5` recompilé
+  02:31) — la session de reprise n'a PAS touché ces fichiers pendant ce temps.
+- Contenu (cf. mémoire projet `omni-fidelity-fixes-2026-07`) : fidélité méthode (CHoCH péremption,
+  equal-levels, dealing-range PD, multi-OB), `risk_guards.evaluate_zone`, fail-safe news + producteur
+  `fetch_news_cal.py`, wrapper résolveur, digest v2, VWAP, observation futures, moteur RANGE shadow.
+- `.set` : renommage `Timeframe→WorkTF` (contournement persistance inputs par chart) + bloc zone par
+  profil. `USER_ACCEPTED_ADVANCED` reste le SEUL set `AllowDemoOnly=false` (choix utilisateur historique,
+  pré-existant au diff) ; AUTO/SAFE/VPS_FREQ restent `true`. `tools/audit_omni_sets.py` : 8 sets,
+  155 inputs, 0 échec.
+- Mémoire projet corrigée ce soir : la note « projet pas un repo git » était **fausse** (repo git réel,
+  branche `omni-refutation-fixes`, 4 worktrees).
+
+## 10.4 Audit adversarial multi-agents (en cours au moment de cette écriture)
+Un audit 6 dimensions (diff non commité, fidélité méthode/cours, EA MQL5, infra VPS, couverture des
+formations, hygiène git/worktrees) avec vérification adversariale des findings tourne en parallèle.
+Ses conclusions vérifiées seront ajoutées ici en **§10.5** dès disponibilité.
    **FVG near=Y & mit≤1** et **MEANREV** en profondeur — de la R&D offline qui ne touche pas le live.

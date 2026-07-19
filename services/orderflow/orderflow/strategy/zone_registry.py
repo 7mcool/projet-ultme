@@ -86,10 +86,14 @@ def _status(dist_atr: float) -> str:
     return "EN ATTENTE (limite loin)"
 
 
-def _confirm(ins: Instrument, zone: Zone, ltf_bars, of_state, h4) -> Confirmation:
+def _confirm(ins: Instrument, zone: Zone, ltf_bars, of_state, h4,
+             of_veto_enabled: bool = False, of_arm_min: int = 25) -> Confirmation:
     """Confirmation primaire (par instrument) OR confirmation Ichimoku (outil des cours, chemin additionnel)."""
     if ins.confirm_mode == "order_flow":
-        c = confirm_of.check(zone, of_state)
+        # Un veto OF explicite ne peut pas être annulé par Ichimoku. En Shadow,
+        # enforce_veto=False conserve néanmoins le scénario pour mesurer ce veto.
+        return confirm_of.check(zone, of_state, arm_min=of_arm_min,
+                                enforce_veto=of_veto_enabled)
     elif ins.confirm_mode == "direct":
         c = confirm_direct.check(zone, None)
     else:
@@ -150,7 +154,9 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                pilot_fvg_needs_sweep: bool = True, synergy: dict | None = None,
                abnormal_atr_k: float = 3.5, veto_abnormal: bool = False,
                multi_ob: int = 1, choch_perime: bool = False, pd_dealing_range: bool = False,
-               equal_tol_atr: float = 0.0, synergy_veto: bool = False) -> tuple[Bias, list[Zone], list[Setup]]:
+               equal_tol_atr: float = 0.0, synergy_veto: bool = False,
+               of_veto_enabled: bool = False,
+               of_arm_min: int = 25) -> tuple[Bias, list[Zone], list[Setup]]:
     symbol = ins.symbol
     bias = bias_mod.compute_bias(symbol, d1, h4, lb)
     if bias.veto or bias.direction == "none":
@@ -232,7 +238,10 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             continue
 
         # confirmation de réaction (primaire OR Ichimoku)
-        conf = _confirm(ins, z, ltf_bars, of_state, h4)
+        of_cf = (confirm_of.of_counterfactual(z, of_state, arm_min=of_arm_min)
+                 if ins.confirm_mode == "order_flow" else {})
+        conf = _confirm(ins, z, ltf_bars, of_state, h4,
+                        of_veto_enabled=of_veto_enabled, of_arm_min=of_arm_min)
         z.armed = conf.armed
         kept.append(z)
         if not conf.armed:
@@ -276,8 +285,26 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             "horizon": _HORIZON.get(tf, _HORIZON["H4"])[0],          # type/durée du signal (intraday/swing/long)
             "validity_h": _HORIZON.get(tf, _HORIZON["H4"])[1],       # durée de validité (h) → pilote l'expiration
             "synergy": syn["context"], "tc": syn["tc"], "tv": syn["tv"],
+            # Instantané immuable des briques externes au moment du signal. Les
+            # fichiers peuvent être écrasés ensuite ; sans cette copie, une
+            # comparaison TC/IA/news a posteriori serait impossible à reproduire.
+            "tc_detail": (synergy or {}).get("tc_detail", {}),
+            "macro_dxy": (synergy or {}).get("macro_dxy", {}),
+            "external_snapshot": {
+                "tc": (synergy or {}).get("tc"),
+                "tv": (synergy or {}).get("tv"),
+                "macro": (synergy or {}).get("macro"),
+                "macro_risk": (synergy or {}).get("macro_risk"),
+                "news_risk": (synergy or {}).get("news"),
+                "ai_risk": (synergy or {}).get("ai_risk"),
+            },
             "synergy_veto_observed": bool(syn["veto"]),
             "synergy_veto_enforced": bool(syn["veto"] and synergy_veto),
+            "of_verdict": of_cf.get("of_verdict", "not_applicable"),
+            "of_score": of_cf.get("score"),
+            "of_status": ((of_state or {}).get("_status", "MISSING")
+                          if ins.confirm_mode == "order_flow" else "NOT_APPLICABLE"),
+            "of_veto_enforced": bool(of_cf.get("of_verdict") == "vetoed" and of_veto_enabled),
             "source_status": syn.get("source_status", {}),
             "pivots": pivots,                                        # PP/R1/S1/R2/S2 (formule user)
             "tp_scenarios": _tp_scenarios(e["entry"], e["tp"], e["sl"], dirn, pivots),
@@ -289,7 +316,9 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             # Confluences FUSION (OTE / niveaux ronds / W1 / régime EMA50) — OBSERVÉES + mesurées,
             # n'altèrent PAS les étoiles (rareté préservée) ni l'entrée (ancrage honnête : shadow d'abord).
             "fusion": fusion_mod.confluences(dirn, d1, pd_range_fib, e["entry"], ins.klass, ins.digits, atr_val),
-            "shadow": shadow_mod.build_variants(e["entry"], e["sl"], atr_val, dirn, hour_utc, news_flag),
+            "shadow": shadow_mod.build_variants(
+                e["entry"], e["sl"], atr_val, dirn, hour_utc, news_flag,
+                current_price=cur_price),
         }
         setups.append(Setup(
             symbol=symbol, instrument_class=ins.klass, tf=tf, kind=z.kind, side=z.side,

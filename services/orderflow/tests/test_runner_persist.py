@@ -50,3 +50,36 @@ def test_ev_cursor_persist(tmp_path):
     assert runner._load_int(p, 42) == 42                   # absent → défaut (baseline EOF)
     runner._save_int(p, 137)
     assert runner._load_int(p, 0) == 137
+
+
+def test_feed_selector_keeps_one_setup_per_direction_and_oldest_active():
+    old_long = _mk("BTCUSDm:H4:FVG:demand:1:0")
+    new_long = _mk("BTCUSDm:H4:OB:demand:2:1")
+    short = _mk("BTCUSDm:H4:FVG:supply:3:4")
+    short.direction = "short"
+    short.side = "supply"
+    candidates = [new_long, short, old_long]
+    state = {
+        old_long.zone_id: {"announced_ts": 10.0},
+        new_long.zone_id: {"announced_ts": 20.0},
+        short.zone_id: {"announced_ts": 15.0},
+    }
+
+    selected = runner._select_feed_setups(candidates, state, now_ts=30.0)
+
+    assert [s.zone_id for s in selected] == [short.zone_id, old_long.zone_id]
+    assert old_long.meta["feed_selected"] is True
+    assert old_long.meta["active_same_direction"] == 2
+    assert new_long.meta["feed_selected"] is False
+    assert new_long.meta["feed_selection"] == "shadow_overlap"
+    assert short.meta["feed_selection"] == "only_candidate"
+    assert len(candidates) == 3
+
+
+def test_feed_selector_is_deterministic_for_new_candidates():
+    first = _mk("BTCUSDm:H4:FVG:demand:first")
+    second = _mk("BTCUSDm:H4:FVG:demand:second")
+
+    selected = runner._select_feed_setups([first, second], {}, now_ts=30.0)
+
+    assert [s.zone_id for s in selected] == [first.zone_id]
