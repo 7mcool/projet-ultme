@@ -14,6 +14,8 @@ if %errorlevel%==1 (
   exit /b 0
 )
 set TC_HEADLESS=0
+set PYTHONUTF8=1
+set PYTHONIOENCODING=utf-8
 echo [%date% %time%] --- run tc_fetch_task >> logs\tc_fetch_task.log
 python tools\tc_fetch_pw.py >> logs\tc_fetch_task.log 2>&1
 set RC=%errorlevel%

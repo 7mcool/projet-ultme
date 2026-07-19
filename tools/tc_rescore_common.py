@@ -10,7 +10,7 @@ COMMON = os.environ.get(
     "MT5_COMMON_DIR",
     "/config/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files",
 )
-MAX_PUBLISHED_HOURS = float(os.environ.get("TC_MAX_PUBLISHED_HOURS", "36"))
+MAX_PUBLISHED_HOURS = float(os.environ.get("TC_MAX_PUBLISHED_HOURS", "12"))
 
 
 def parse_detail(text):
@@ -38,6 +38,7 @@ def detail_line(fields):
         "score_action",
         "score_confidence",
         "score_reason",
+        "score_horizon_relation",
         "ai_score",
         "ai_reason",
         "trend",
@@ -76,6 +77,9 @@ def main():
             "support": fields.get("support", ""),
             "resistance": fields.get("resistance", ""),
             "title": fields.get("title", ""),
+            "short_term_trend": fields.get("st_trend", ""),
+            "short_term_age_h": fields.get("st_age_h", ""),
+            "insights_trend": fields.get("insights_trend", ""),
             "symbol": fields.get("symbol", sym),
             "tc_pair": fields.get("tc_pair", ""),
         }

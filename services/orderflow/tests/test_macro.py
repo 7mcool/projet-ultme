@@ -69,6 +69,21 @@ def test_stale_tc_is_neutralized_before_verdict(tmp_path):
 
 def test_fresh_tc_can_veto(tmp_path):
     (tmp_path / "AI_TC_EURUSD.txt").write_text("-0.9\n", encoding="utf-8")
+    (tmp_path / "AI_TC_DETAIL_EURUSD.txt").write_text(
+        "published_age_h=1.0|freshness=fresh|bias=-0.900|score_action=STRONG",
+        encoding="utf-8",
+    )
     syn = synergy.read_synergy(str(tmp_path), "EURUSDm")
     assert syn["tc"] == -0.9
     assert synergy.synergy_verdict(1, syn)["veto"] is True
+
+
+def test_recent_file_with_old_tc_publication_is_neutralized(tmp_path):
+    (tmp_path / "AI_TC_EURUSD.txt").write_text("0.9\n", encoding="utf-8")
+    (tmp_path / "AI_TC_DETAIL_EURUSD.txt").write_text(
+        "published_age_h=14.0|freshness=old|bias=0.900|score_action=STRONG",
+        encoding="utf-8",
+    )
+    syn = synergy.read_synergy(str(tmp_path), "EURUSDm")
+    assert syn["tc"] is None
+    assert syn["source_status"]["tc"]["status"] == "PUBLISHED_STALE"

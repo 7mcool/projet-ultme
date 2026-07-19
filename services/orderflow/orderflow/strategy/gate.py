@@ -32,7 +32,7 @@ class BrickVerdict:
 def _pf(outcomes: list[float]) -> float:
     gw = sum(r for r in outcomes if r > 0)
     gl = -sum(r for r in outcomes if r < 0)
-    return gw / gl if gl > 0 else (float("inf") if gw > 0 else 0.0)
+    return gw / gl if gl > 0 else (float("inf") if gw > 0 else 1.0)  # gw==gl==0 => breakeven neutre (pas 'perdant')
 
 
 def decide_brick(tag: str, outcomes: list[float], min_n: int = 30,

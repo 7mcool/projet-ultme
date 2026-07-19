@@ -17,16 +17,20 @@ $root = 'C:\Users\hp\Documents\PROJET_ULTME'
 $marker = Join-Path $root 'logs\tc_last_success.marker'
 $log = Join-Path $root 'logs\tc_watchdog.log'
 $FreshHours = 2
+$WeekendCryptoFreshHours = 4
+$WeekendCryptoEnabled = $true
 $CheckSeconds = 600
 
 Add-Content $log "[$(Get-Date -Format s)] veilleur demarre (seuil ${FreshHours}h, verification toutes les $($CheckSeconds/60) min)"
 while ($true) {
     $now = Get-Date
-    $marketClosed = ($now.DayOfWeek -eq 'Saturday') -or ($now.DayOfWeek -eq 'Sunday' -and $now.Hour -lt 21)
+    $forexClosed = ($now.DayOfWeek -eq 'Saturday') -or ($now.DayOfWeek -eq 'Sunday' -and $now.Hour -lt 21)
+    $marketClosed = $forexClosed -and -not $WeekendCryptoEnabled
+    $activeFreshHours = if ($forexClosed) { $WeekendCryptoFreshHours } else { $FreshHours }
     if (-not $marketClosed) {
-        $stale = (-not (Test-Path $marker)) -or ((Get-Item $marker).LastWriteTime -lt $now.AddHours(-$FreshHours))
+        $stale = (-not (Test-Path $marker)) -or ((Get-Item $marker).LastWriteTime -lt $now.AddHours(-$activeFreshHours))
         if ($stale) {
-            Add-Content $log "[$(Get-Date -Format s)] dernier succes > ${FreshHours}h -> fetch"
+            Add-Content $log "[$(Get-Date -Format s)] dernier succes > ${activeFreshHours}h -> fetch"
             & cmd.exe /c "`"$root\tools\tc_fetch_task.cmd`""
             Add-Content $log "[$(Get-Date -Format s)] fetch rc=$LASTEXITCODE"
         }

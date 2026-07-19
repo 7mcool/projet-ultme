@@ -442,12 +442,12 @@ double ZX_AIRiskMultiplierFor(string sym)
    string pf="AI_RISK_"+ZX_SymbolBridgeKey(sym)+".txt";
    int h=FileOpen(pf,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE) h=FileOpen(AIRiskFile,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);
-   if(h==INVALID_HANDLE) return 1.0;
+   if(h==INVALID_HANDLE) return MathMax(0.1,MathMin(AISafeMultOnFail,1.0));   // B9 fail-safe (chemin zone live) : panne -> risque REDUIT, pas plein
    bool stale=AIFileStaleH(h);
    string s=FileReadString(h); FileClose(h);
-   if(stale) return 1.0;
+   if(stale) return MathMax(0.1,MathMin(AISafeMultOnFail,1.0));   // B9 fail-safe : fichier perime -> risque reduit
    double m=StringToDouble(s);
-   if(m<0.2 || m>2.0) return 1.0;
+   if(m<0.2 || m>2.0) return MathMax(0.1,MathMin(AISafeMultOnFail,1.0));   // B9 fail-safe : valeur invalide -> risque reduit
    return MathMax(0.1,MathMin(m,1.0));                    // zone : IA défensive seulement
 }
 

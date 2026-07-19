@@ -28,5 +28,7 @@ async def run(days: int = 1) -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     d = int(sys.argv[1]) if len(sys.argv) > 1 else 1
     asyncio.run(run(d))

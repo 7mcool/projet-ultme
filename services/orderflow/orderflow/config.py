@@ -76,6 +76,7 @@ class Settings(BaseSettings):
     strategy_news_window_min: int = 30
     strategy_news_warn_min: int = 180
     strategy_tc_max_age_hours: float = 12.0    # TC périmé = neutre, jamais veto/boost
+    strategy_synergy_veto_enabled: bool = False # shadow: contradiction annotée, jamais supprimée avant mesure
     strategy_tv_max_age_hours: float = 2.0     # ratings horaires
     strategy_macro_max_age_hours: float = 6.0
     strategy_ai_max_age_hours: float = 6.0
@@ -109,6 +110,10 @@ class Settings(BaseSettings):
     # --- Futures crypto : OBSERVATION shadow (OI / funding / liquidations). Requiert crypto_market=futures_usdt ---
     crypto_futures_observe: bool = False       # True = souscrit @forceOrder + @markPrice et poll openInterest (shadow).
     crypto_oi_poll_seconds: int = 60           # cadence de sondage REST de l'open interest.
+
+    # --- Moteur RANGE en SHADOW silencieux (mesure trend vs range) : jamais exécuté, jamais notifié ---
+    strategy_regime_shadow: bool = False       # True = collecte les contrefactuels range (tag RANGE_SHADOW) en base
+    strategy_regime_report_hours: int = -1     # >0 = le runner émet UNE fois le bilan trend/range après N heures (ex 48)
 
     binance_api_key: str = ""
     binance_api_secret: str = ""

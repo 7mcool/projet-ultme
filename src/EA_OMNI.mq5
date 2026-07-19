@@ -1091,12 +1091,12 @@ double AIRiskMultiplier()
    string pf="AI_RISK_"+SymbolBridgeKey()+".txt";
    int h=FileOpen(pf,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE) h=FileOpen(AIRiskFile,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);
-   if(h==INVALID_HANDLE){ g_aiStatus="AI_MISSING"; MarkExternalEvent("AI_MISSING"); return AISafeMultOnFail; }
+   if(h==INVALID_HANDLE){ g_aiStatus="AI_MISSING"; MarkExternalEvent("AI_MISSING"); return MathMax(0.46,MathMin(AISafeMultOnFail,cap)); }
    bool stale=AIFileStaleH(h);
    string s=FileReadString(h); FileClose(h);
-   if(stale){ g_aiStatus="AI_STALE"; MarkExternalEvent("AI_STALE"); return AISafeMultOnFail; }
+   if(stale){ g_aiStatus="AI_STALE"; MarkExternalEvent("AI_STALE"); return MathMax(0.46,MathMin(AISafeMultOnFail,cap)); }
    double m=StringToDouble(s);
-   if(m<0.2||m>2.0){ g_aiStatus="AI_INVALID"; MarkExternalEvent("AI_INVALID"); return AISafeMultOnFail; }
+   if(m<0.2||m>2.0){ g_aiStatus="AI_INVALID"; MarkExternalEvent("AI_INVALID"); return MathMax(0.46,MathMin(AISafeMultOnFail,cap)); }
    g_aiStatus="AI_OK";
    return (m>cap)?cap:m;
 }
@@ -1277,22 +1277,28 @@ bool LoadTCDetailSafe()
    int h=FileOpen(pf,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE){
       if(g_tcStatus=="TC_OK") MarkExternalEvent("TC_DETAIL_MISSING");
+      g_tcStatus="TC_DETAIL_MISSING";
+      g_tcBias=0.0;
       return false;
    }
    bool stale=AIFileStaleH(h);
    string s=FileReadString(h); FileClose(h);
    if(stale){
       g_tcStatus="TC_STALE";
+      g_tcBias=0.0;
       MarkExternalEvent("TC_STALE");
       return false;
    }
    if(StringLen(s)<10){
       if(g_tcStatus=="TC_OK") MarkExternalEvent("TC_DETAIL_EMPTY");
+      g_tcStatus="TC_DETAIL_EMPTY";
+      g_tcBias=0.0;
       return false;
    }
    if(StringFind(s,"freshness=old")>=0 || StringFind(s,"freshness=stale")>=0){
       g_tcDetail=s;
       g_tcStatus="TC_STALE";
+      g_tcBias=0.0;
       MarkExternalEvent("TC_STALE");
       return false;
    }
@@ -1475,7 +1481,7 @@ double TCConfMultiplier(int dir){   // CONFLUENCE TC : recadre le lot selon l'ac
 bool DirectionConfirmed(int dir){   // #2 : la DIRECTION du prix est-elle confirmée par une brique indépendante ?
    //  Confirmée si Trading Central va dans le même sens (|biais| suffisant) OU si les 3 timeframes (M15/H1/H4) sont alignés.
    //  (FRED/DeepSeek-pro = niveau de RISQUE, pas une direction par paire -> on confirme la direction via TC + multi-TF.)
-   if(g_tcBias*dir >= AmplifyConfirmTCMin) return true;   // TC d'accord avec le trade
+   if(g_tcStatus=="TC_OK" && g_tcBias*dir >= AmplifyConfirmTCMin) return true;   // TC frais et d'accord avec le trade
    if(MultiTFScore(dir) >= 10) return true;               // 3 TF parfaitement alignés
    return false;
 }
@@ -2099,8 +2105,8 @@ void ComputeContext()
    LoadTCDetailSafe();
    RefreshExternalStatusForLog(); // statut fiable meme sur NO_SIGNAL, sans appel DeepSeek embarque
    string sess=CurrentSession();
-   g_ctx=StringFormat("regime=%s sym_key=%s session=%s session_style=%s %s tendance=%s ADX=%.0f RSI=%.0f TCbias=%.2f TCtrend=%s TCrr=%s TCassess=%s TCscore=%s TCconf=%s TCreason=%s TCage=%s TCpubLocal=%s TCpivot=%s TCtargets=%s ext=%s/%s/%s/%s events=%s",
-      RegimeName(), SymbolBridgeKey(), sess, SessionStyle(), SessionPairFit(), trend, a, r, g_tcBias, TCField("trend"), TCField("rr"), TCField("assessment"), TCField("score_action"), TCField("score_confidence"), TCField("score_reason"), TCField("published_age_h"), TCField("published_local_gmt1"), TCField("pivot"), TCField("targets"),
+   g_ctx=StringFormat("regime=%s sym_key=%s session=%s session_style=%s %s tendance=%s ADX=%.0f RSI=%.0f TCbias=%.2f TCtrend=%s TCrr=%s TCassess=%s TCscore=%s TCconf=%s TChorizons=%s TCst=%s TCstAge=%s TCreason=%s TCage=%s TCpubLocal=%s TCpivot=%s TCtargets=%s ext=%s/%s/%s/%s events=%s",
+      RegimeName(), SymbolBridgeKey(), sess, SessionStyle(), SessionPairFit(), trend, a, r, g_tcBias, TCField("trend"), TCField("rr"), TCField("assessment"), TCField("score_action"), TCField("score_confidence"), TCField("score_horizon_relation"), TCField("st_trend"), TCField("st_age_h"), TCField("score_reason"), TCField("published_age_h"), TCField("published_local_gmt1"), TCField("pivot"), TCField("targets"),
       g_aiStatus, g_newsStatus, g_macroStatus, g_tcStatus, (g_externalEvents==""?"-":g_externalEvents));
    // v2.15 (etape 1 plan de niveau) : dernier biais TC + age reel MEME en STALE/MISSING (l'etude 16j
    // ne pouvait pas mesurer la fraicheur : TCbias=0 force sur 278 lignes STALE) + exposition compte.

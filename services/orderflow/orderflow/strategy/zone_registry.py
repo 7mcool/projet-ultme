@@ -150,7 +150,7 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                pilot_fvg_needs_sweep: bool = True, synergy: dict | None = None,
                abnormal_atr_k: float = 3.5, veto_abnormal: bool = False,
                multi_ob: int = 1, choch_perime: bool = False, pd_dealing_range: bool = False,
-               equal_tol_atr: float = 0.0) -> tuple[Bias, list[Zone], list[Setup]]:
+               equal_tol_atr: float = 0.0, synergy_veto: bool = False) -> tuple[Bias, list[Zone], list[Setup]]:
     symbol = ins.symbol
     bias = bias_mod.compute_bias(symbol, d1, h4, lb)
     if bias.veto or bias.direction == "none":
@@ -238,9 +238,10 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         if not conf.armed:
             continue
 
-        # SYNERGIE TC/TV : veto si fortement opposé (mesuré : TC CONTRA PF 0.705), boost si aligné (ALIGNED PF 1.27)
+        # En shadow, le veto reste un contre-factuel mesurable : il est annoté
+        # mais ne supprime le setup que si la porte a été explicitement activée.
         syn = synergy_mod.synergy_verdict(direction, synergy or {})
-        if syn["veto"]:
+        if syn["veto"] and synergy_veto:
             z.status = "synergy_veto"
             continue
         if veto_abnormal and abnormal:            # garde-fou FUSION : ne pas armer sur bougie H4 anormale
@@ -275,6 +276,8 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             "horizon": _HORIZON.get(tf, _HORIZON["H4"])[0],          # type/durée du signal (intraday/swing/long)
             "validity_h": _HORIZON.get(tf, _HORIZON["H4"])[1],       # durée de validité (h) → pilote l'expiration
             "synergy": syn["context"], "tc": syn["tc"], "tv": syn["tv"],
+            "synergy_veto_observed": bool(syn["veto"]),
+            "synergy_veto_enforced": bool(syn["veto"] and synergy_veto),
             "source_status": syn.get("source_status", {}),
             "pivots": pivots,                                        # PP/R1/S1/R2/S2 (formule user)
             "tp_scenarios": _tp_scenarios(e["entry"], e["tp"], e["sl"], dirn, pivots),

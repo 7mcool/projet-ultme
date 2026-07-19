@@ -52,7 +52,7 @@ DEFAULT_PLAN_EXP_BARS = 24         # péremption du fill : si jamais rempli dans
 RESOLVABLE_IN = ("", "PENDING_FILL", "PENDING_MORE_BARS")
 
 
-def resolve_setup_signal(row, rates):
+def resolve_setup_signal(row, rates, tf_minutes: int = 1):
     """Résout UN setup (fonction pure, testable hors MT5).
 
     row   : dict avec dir(BUY/SELL), entry, sl, tp, signal_dt('YYYY.MM.DD HH:MM'),
@@ -78,15 +78,16 @@ def resolve_setup_signal(row, rates):
     plan_exp = int(parse_float(row.get("plan_exp")) or DEFAULT_PLAN_EXP_BARS)
     order_kind = (row.get("order_kind") or "limit").lower()
 
-    # Résolveur M1 (comme le legacy) : convertit l'horizon H4 en unités M1.
-    tf_minutes = 1
+    # Convertit l'horizon (H4 = 240 min) en unités du TF résolveur réellement utilisé (tf_minutes).
     start_ts = int(sig_dt.timestamp())
-    horizon_units = max(1, int(math.ceil((horizon_bars * 240.0) / tf_minutes)))   # H4 = 240 min
+    horizon_units = max(1, int(math.ceil((horizon_bars * 240.0) / tf_minutes)))
     max_fill_bars = max(1, int(math.ceil((plan_exp * 240.0) / tf_minutes)))
     usable = [r for r in rates if int(r["time"]) >= start_ts]
     # anti-lookahead STRICT : l'ordre est posé au close du signal → aucune bougie <= signal_dt.
     plan_bars = [r for r in usable[:horizon_units] if int(r["time"]) > start_ts]
-    window_complete = len(plan_bars) >= horizon_units
+    # window_complete sur len(usable) (comme le legacy shadow_resolve_mt5:317) : plan_bars retire la
+    # bougie pile au signal, donc len(plan_bars) reste < horizon_units et RIEN ne se finaliserait jamais.
+    window_complete = len(usable) >= horizon_units
 
     res = resolve_pending_plan(plan_bars, entry, sl, tp, direction, max_fill_bars,
                                window_complete, order_kind=order_kind)
@@ -112,11 +113,11 @@ def _fetch_rates(symbol, rows):
     start = min(starts) - dt.timedelta(minutes=10)
     end = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)
     mt5.symbol_select(symbol, True)
-    for _label, tf, _minutes in TIMEFRAMES:
+    for _label, tf, minutes in TIMEFRAMES:
         data = mt5.copy_rates_range(symbol, tf, start, end)
         if data is not None and len(data) > 0:
-            return list(data)
-    return []
+            return minutes, list(data)
+    return 1, []
 
 
 def main():
@@ -141,10 +142,10 @@ def main():
     results = []
     try:
         for symbol, symbol_rows in by_symbol.items():
-            rates = _fetch_rates(symbol, symbol_rows)
-            print(f"[omni_setups_resolve] {symbol}: {len(rates)} bars")
+            tf_min, rates = _fetch_rates(symbol, symbol_rows)
+            print(f"[omni_setups_resolve] {symbol}: {len(rates)} bars M{tf_min}")
             for row in symbol_rows:
-                out = resolve_setup_signal(row, rates)
+                out = resolve_setup_signal(row, rates, tf_min)
                 out["row_id"] = row["row_id"]
                 results.append(out)
     finally:

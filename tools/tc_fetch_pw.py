@@ -9,6 +9,11 @@
 #   python tools\tc_fetch_pw.py
 import os, sys, json, subprocess, datetime as dt, urllib.parse, re
 from tc_scoring import score_tc_record, score_fields, local_time_label, playwright_proxy, enrich_detail_fields
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    except Exception:
+        pass
 PROFILE = os.path.normpath(os.environ.get("TC_PROFILE") or os.path.join(os.path.expanduser("~"), "tc_profile"))
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOGS_DIR = os.path.join(ROOT, "logs")
@@ -18,7 +23,7 @@ VPS  = os.environ.get("TC_VPS_SSH", "vps-mt5")
 UMED = os.environ.get("TC_UMED", "metatrader-5-umed-mt5-1")
 COMMON = "/config/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files"
 HEADLESS = os.environ.get("TC_HEADLESS", "1") != "0"
-MAX_PUBLISHED_HOURS = float(os.environ.get("TC_MAX_PUBLISHED_HOURS", "36"))
+MAX_PUBLISHED_HOURS = float(os.environ.get("TC_MAX_PUBLISHED_HOURS", "12"))
 # domaines a essayer (white-label d'abord, puis exness) - surchargeable par TC_ANALYST_URL
 ANALYST_URLS = ([os.environ["TC_ANALYST_URL"]] if os.environ.get("TC_ANALYST_URL") else
                 ["https://my.ex-markets.pro/pa/analytics/analystViews"])  # le compte est sur le white-label ex-markets.pro
@@ -29,14 +34,19 @@ DEFAULT_PAIRS = {"XAU/USD":"XAUUSD","EUR/USD":"EURUSD","USD/JPY":"USDJPY","GBP/U
                  # BTC : asset_class crypto (si TC ne le couvre pas, le fetch loggue "fibi 404"
                  # et continue — echec par paire non bloquant).
                  "XAG/USD":"XAGUSD",
+                 "USD/SGD":"USDSGD",
                  # CRYPTO (14/07) : le stream fibi n'existe PAS pour la crypto (5 formats d'id
                  # testes = 404 ; verdict sonde tc_probe_btc : la vue est rendue SERVEUR par
                  # site.recognia.com/exness/serve.shtml?symbol=<ric>) -> route "recognia" :
                  # GET de la page HTML + parse (preference/pivot/cible/heure). Bareme HONNETE
                  # documente : TC ne publie NI R/R NI entree sur la crypto -> plafond WEAK
                  # bias 0.50 si niveaux coherents et frais (jamais GOOD/STRONG sans R/R).
-                 "BTC/USD":{"symbol":"BTCUSD","route":"recognia","ric":".BTCUSD"},
-                 "ETH/USD":{"symbol":"ETHUSD","route":"recognia","ric":".ETHUSD"}}
+                 "BTC/USD":{"symbol":"BTCUSD","route":"recognia","ric":".BTCUSD","asset_class":"CRYPTO"},
+                 "ETH/USD":{"symbol":"ETHUSD","route":"recognia","ric":".ETHUSD","asset_class":"CRYPTO"},
+                 "Nasdaq 100":{"symbol":"USTEC","route":"recognia","ric":".NDX","asset_class":"INDEX"},
+                 "S&P 500":{"symbol":"US500","route":"recognia","ric":".SPX","asset_class":"INDEX"},
+                 "Nikkei 225":{"symbol":"JP225","route":"recognia","ric":".N225","asset_class":"INDEX"},
+                 "S&P-ASX 200":{"symbol":"AUS200","route":"recognia","ric":".AXJO","asset_class":"INDEX"}}
 
 def load_pairs():
     raw=os.environ.get("TC_PAIRS","").strip()
@@ -165,6 +175,10 @@ def clean_text(v, limit=80):
     s=str(v or "").replace("|","/").replace(";",",").replace("\n"," ").replace("\r"," ").strip()
     return re.sub(r"\s+"," ",s)[:limit]
 
+def error_kind(exc):
+    """Retour court sans URL, header, cookie ou JWT dans les logs."""
+    return type(exc).__name__
+
 def published_age_hours(*vals):
     for v in vals:
         if not v: continue
@@ -179,6 +193,7 @@ def published_age_hours(*vals):
 
 def normalize(tc_pair, sym, ev, bias, score=None):
     j=payload(ev,"journey"); intr=payload(ev,"intraday"); st=payload(ev,"shortTerm")
+    insights=payload(ev,"insights")
     rr=(j.get("riskRewardRatio") or {})
     strat=(j.get("recommendedStrategy") or {})
     pub=j.get("dateTime") or intr.get("dateTime") or st.get("dateTime") or ""
@@ -198,6 +213,7 @@ def normalize(tc_pair, sym, ev, bias, score=None):
         "score_action": score_vals.get("score_action",""),
         "score_confidence": score_vals.get("score_confidence",""),
         "score_reason": score_vals.get("score_reason",""),
+        "score_horizon_relation": score_vals.get("score_horizon_relation",""),
         "ai_score": score_vals.get("ai_score",""),
         "ai_reason": score_vals.get("ai_reason",""),
         "trend": clean_text((j.get("trend") or intr.get("trend") or st.get("trend") or "").lower(),20),
@@ -266,20 +282,26 @@ def _recognia_frame(pg):
         if "site.recognia.com" in fr.url: return fr
     return None
 
-def fetch_recognia(pg, sid, pairs, n_ref):
-    """Route crypto : NAVIGATION DANS L'IFRAME du widget (JS execute -> l'heure de publication
+def fetch_recognia(pg, sid, pairs, n_ref, failures):
+    """Route widget : NAVIGATION DANS L'IFRAME Recognia (JS execute -> l'heure de publication
     est rendue, contrairement au GET statique qui sort STALE) + parse + push.
-    Bareme pre-enregistre 14/07 (TC crypto = niveaux sans R/R ni entree) : bias 0.50 WEAK
+    Bareme prudent (widget = niveaux sans R/R ni entree) : bias 0.50 WEAK
     si frais (<=MAX_PUBLISHED_HOURS) et niveaux coherents ; sinon 0.00 WATCH_ONLY/STALE."""
     if not sid:
-        print("[tc_fetch] route recognia : session_id non capture -> crypto sautee"); return
+        print("[tc_fetch] route recognia : session_id non capture -> widgets sautes")
+        failures.extend(str(raw.get("symbol") or tcp) for tcp, raw in pairs)
+        return
     for tcp, raw in pairs:
         sym = raw["symbol"]; ric = raw["ric"]
+        asset = str(raw.get("asset_class") or "WIDGET").lower()
         url = ("https://site.recognia.com/exness/serve.shtml?ref=technical_views_home&sid="
                + urllib.parse.quote(sid) + "&page=technical_views&symbol=" + urllib.parse.quote(ric))
         try:
             fr = _recognia_frame(pg)
-            if fr is None: print(f"{sym}: iframe recognia introuvable"); continue
+            if fr is None:
+                print(f"{sym}: iframe recognia introuvable")
+                failures.append(sym)
+                continue
             fr.evaluate("u => { window.location.href = u; }", url)
             html = ""
             for _ in range(12):                        # attend le rendu JS (max ~12 s)
@@ -292,15 +314,20 @@ def fetch_recognia(pg, sid, pairs, n_ref):
                     break
             v = parse_recognia_view(html) if html else None
         except Exception as e:
-            print(f"{sym}: recognia {e}"); continue
-        if v is None: print(f"{sym}: vue illisible/incoherente -> saut"); continue
+            print(f"{sym}: recognia {error_kind(e)}")
+            failures.append(sym)
+            continue
+        if v is None:
+            print(f"{sym}: vue illisible/incoherente -> saut")
+            failures.append(sym)
+            continue
         stale = (v["age_h"] < 0 or v["age_h"] > MAX_PUBLISHED_HOURS)
         ok_lv = (v["pivot"] > 0 and v["target"] > 0)
-        bias = 0.0; action = "WATCH_ONLY"; conf = 0; reason = "crypto_html_niveaux_incomplets"
+        bias = 0.0; action = "WATCH_ONLY"; conf = 0; reason = f"{asset}_widget_niveaux_incomplets"
         if stale: action, reason = "STALE", f"publication_ancienne_{v['age_h']:.1f}h"
         elif ok_lv:
             bias = 0.50 * v["dir"]; action = "WEAK"; conf = 50
-            reason = "crypto_html_ladder,niveaux_coherents,rr_indisponible_plafond_weak"
+            reason = f"{asset}_widget_ladder,niveaux_coherents,rr_indisponible_plafond_weak"
         pub_iso = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=max(v["age_h"], 0.0))).isoformat()
         ev = {"intraday": {"trend": v["trend"], "pivot": v["pivot"], "dateTime": pub_iso,
                            "support1": (v["support"] or None), "horizon": "intraday"},
@@ -309,7 +336,8 @@ def fetch_recognia(pg, sid, pairs, n_ref):
                           "riskRewardRatio": {}},
               "title": {"title": v["pref"][:80]}}
         score = {"bias": bias, "confidence": conf, "action": action,
-                 "score_model": "crypto_html_v1", "score_reason": reason, "ai_score": "off"}
+                 "score_model": "recognia_widget_v1", "score_reason": reason, "ai_score": "off",
+                 "horizon_relation": "unknown"}
         detail = normalize(tcp, sym, ev, bias, score)
         okp = push(sym, bias)
         okd = push_file(f"AI_TC_DETAIL_{symbol_key(sym)}.txt", detail)
@@ -374,6 +402,7 @@ def main():
             [hdrs.pop(k, None) for k in ("content-length","content-type",":path",":method",":authority",":scheme")]
             hdrs.update({"accept":"text/event-stream","authorization":"Bearer "+cap["token"],"origin":"https://site.recognia.com","referer":"https://site.recognia.com/"})
         n=0
+        failures=[]
         recognia_pairs=[(tcp,raw) for tcp,raw in PAIRS.items()
                         if isinstance(raw,dict) and raw.get("route")=="recognia"]
         for tcp, raw in PAIRS.items():
@@ -393,12 +422,19 @@ def main():
                     if r.status==200:
                         if cand!=tc_id: print(f"{sym}: id retenu = {cand}")
                         break
-                if r is None or r.status!=200: print(f"{sym}: fibi {r.status if r is not None else 'n/a'} ({len(id_cands)} id testes)"); continue
+                if r is None or r.status!=200:
+                    print(f"{sym}: fibi {r.status if r is not None else 'n/a'} ({len(id_cands)} id testes)")
+                    failures.append(sym)
+                    continue
                 d=r.text()
-            except Exception as e: print(f"{sym}: {e}"); continue
+            except Exception as e:
+                print(f"{sym}: {error_kind(e)}")
+                failures.append(sym)
+                continue
             ev=parse_sse(d)
             dump_raw_events(sym, ev)  # dump brut additif (diagnostic payloads TC)
-            j=payload(ev,"journey"); intr=payload(ev,"intraday"); st=payload(ev,"shortTerm"); rr=(j.get("riskRewardRatio")or{})
+            j=payload(ev,"journey"); intr=payload(ev,"intraday"); st=payload(ev,"shortTerm")
+            insights=payload(ev,"insights"); rr=(j.get("riskRewardRatio")or{})
             strat=(j.get("recommendedStrategy") or {})
             tr=(j.get("trend") or intr.get("trend") or st.get("trend") or "").lower()
             assess=(rr.get("assessment") or "").lower(); rrv=rr.get("value") or 0
@@ -416,6 +452,10 @@ def main():
                 "support": [intr.get("support1"),intr.get("support2"),intr.get("support3")],
                 "resistance": [intr.get("resistance1"),intr.get("resistance2"),intr.get("resistance3")],
                 "title": (ev.get("title",{}) or {}).get("title"),
+                "short_term_trend": st.get("trend"),
+                "short_term_age_h": published_age_hours(st.get("dateTime")),
+                "insights_trend": insights.get("trend"),
+                "mtf_analysis": payload(ev,"multiTimeFrameAnalysis"),
                 "symbol": sym,
                 "tc_pair": tcp,
             }
@@ -430,9 +470,32 @@ def main():
             n+=1
         if recognia_pairs:
             n_ref=[n]
-            fetch_recognia(pg, cap.get("rec_sid"), recognia_pairs, n_ref)
+            fetch_recognia(pg, cap.get("rec_sid"), recognia_pairs, n_ref, failures)
             n=n_ref[0]
+        failures=sorted(set(failures))
+        status=(
+            f"asof={dt.datetime.now(dt.timezone.utc).isoformat()}|ok={n}|expected={len(PAIRS)}"
+            f"|complete={1 if n==len(PAIRS) else 0}|failed={','.join(failures)}"
+            f"|max_published_h={MAX_PUBLISHED_HOURS:g}|source=tc_fetch_pw"
+        )
+        try:
+            os.makedirs(LOGS_DIR, exist_ok=True)
+            tmp=os.path.join(LOGS_DIR,"tc_fetch_status.txt.tmp")
+            with open(tmp,"w",encoding="utf-8") as f:
+                f.write(status)
+            os.replace(tmp,os.path.join(LOGS_DIR,"tc_fetch_status.txt"))
+        except Exception as e:
+            print("[tc_fetch] statut local:",error_kind(e))
+        push_file("TC_FETCH_STATUS.txt",status)
         ctx.close()
-        print(f"[tc_fetch] FINI {dt.datetime.now():%H:%M} — {n} paires.")
+        print(f"[tc_fetch] FINI {dt.datetime.now():%H:%M} — {n}/{len(PAIRS)} instruments; echecs={','.join(failures) or '-'}.")
 
-if __name__=="__main__": main()
+if __name__=="__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("[tc_fetch] interrompu")
+        sys.exit(130)
+    except Exception as exc:
+        print(f"[tc_fetch] FATAL {error_kind(exc)}")
+        sys.exit(1)

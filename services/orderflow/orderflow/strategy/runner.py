@@ -29,8 +29,10 @@ from . import notify as notify_mod
 from . import ai as ai_mod
 from . import news as news_mod
 from . import pivots as pivots_mod
+from . import range_engine as range_engine_mod
 from . import risk_guards as risk_guards_mod
 from . import synergy as synergy_mod
+from . import gate as gate_mod
 from .instruments import INSTRUMENTS, get, is_open, of_key_for
 from .types import Setup
 from .zone_registry import _tp_scenarios, map_symbol
@@ -269,7 +271,8 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                                      multi_ob=settings.strategy_multi_ob,
                                      choch_perime=settings.strategy_choch_perime,
                                      pd_dealing_range=settings.strategy_pd_dealing_range,
-                                     equal_tol_atr=settings.strategy_equal_tol_atr)
+                                     equal_tol_atr=settings.strategy_equal_tol_atr,
+                                     synergy_veto=settings.strategy_synergy_veto_enabled)
     expiry_ts = int(time.time() * 1000) + settings.strategy_zone_expiry_hours * 3600 * 1000
 
     # NEWS avancée PAR DEVISE (calendrier NEWS_CAL.csv) : annotation + kill-switch fenêtré défensif pour CE symbole.
@@ -362,6 +365,24 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                     s.symbol, "🎯 Objectif 1 (TP1) atteint — pense à sécuriser une partie / remonter le stop."))
                 log.info("signal MAJ TP1 %s", s.symbol)
 
+    # MOTEUR RANGE en SHADOW SILENCIEUX (mesure trend vs range) : en RANGE, on persiste les contrefactuels de
+    # mean-reversion (tag=RANGE_SHADOW) → résolus par le cron existant. JAMAIS de feed POI, JAMAIS de notif Telegram.
+    if settings.strategy_regime_shadow:
+        try:
+            for rs in range_engine_mod.range_setups(ins, d1, h4):
+                await storage.insert_setup({
+                    "setup_id": rs.zone_id, "signal_dt": None, "symbol": rs.symbol,
+                    "instrument_class": rs.instrument_class, "zone_id": rs.zone_id, "tf": rs.tf,
+                    "kind": rs.kind, "side": rs.side, "dir": rs.direction, "bias_d1": rs.bias_d1,
+                    "bias_h4": rs.bias_h4, "pd_side": rs.pd_side, "fib_pos": rs.fib_pos, "swept": rs.swept,
+                    "entry": rs.entry, "sl": rs.sl, "tp": rs.tp, "rr": rs.rr, "atr": rs.atr,
+                    "risk_pct": rs.risk_pct, "confirm_mode": rs.confirm_mode, "confirm_score": rs.confirm_score,
+                    "guard_reason": rs.guard_reason, "fingerprint": rs.fingerprint, "tag": rs.tag,
+                    "shadow": json.dumps(rs.meta, ensure_ascii=False),
+                })
+        except Exception as e:  # noqa: BLE001 — la mesure shadow ne doit JAMAIS tuer la boucle ni notifier
+            log.warning("range shadow %s: %s", symbol, type(e).__name__)
+
 
 async def main() -> None:
     if not settings.strategy_enabled:
@@ -389,7 +410,10 @@ async def main() -> None:
     log.info("Cerveau stratégie zone-based démarré : %s (ZONE_EVENTS baseline=%d, suivis=%d)",
              ", ".join(symbols), ev_cursor, len(state))
     last_refresh = 0.0
-    last_digest_day = None                             # jour UTC du dernier digest v2 émis (anti-doublon)
+    last_digest_day = None
+    last_gate_day = None                               # anti-doublon boucle mesure->gate (B1)                             # jour UTC du dernier digest v2 émis (anti-doublon)
+    _regime_started = time.time()                      # t0 pour le bilan trend/range à N heures (shadow)
+    _regime_reported = False
     last_health = 0.0
     while True:
         now = time.time()
@@ -519,6 +543,35 @@ async def main() -> None:
                         log.info("digest quotidien v2 émis (n=%s)", _st.get("n"))
                 except Exception as e:  # noqa: BLE001 — le digest ne doit jamais tuer la boucle
                     log.warning("digest quotidien: %s", type(e).__name__)
+        # BILAN TREND vs RANGE (shadow) émis UNE seule fois après strategy_regime_report_hours heures de collecte.
+        if (not _regime_reported and settings.strategy_regime_report_hours > 0
+                and (time.time() - _regime_started) >= settings.strategy_regime_report_hours * 3600):
+            _regime_reported = True
+            try:
+                from . import regime_report as _rr
+                _rb = await storage.regime_shadow_stats(settings.strategy_regime_report_hours)
+                if _rb is not None:
+                    await notify_mod.send(_rr.format_bilan(_rb))
+                    log.info("bilan régime trend/range émis (%dh)", settings.strategy_regime_report_hours)
+            except Exception as e:  # noqa: BLE001 — le bilan ne doit jamais tuer la boucle
+                log.warning("bilan régime: %s", type(e).__name__)
+        # BOUCLE MESURE->GATE (B1) : la mesure gouverne enfin. 1x/jour (meme cadence que le digest),
+        # hors chemin live, jamais fatale. Journalise le verdict par brique + alerte les retrogradees.
+        if settings.strategy_digest_hour_utc >= 0:
+            _g = dt.datetime.now(dt.timezone.utc)
+            if _g.hour == settings.strategy_digest_hour_utc and last_gate_day != _g.date():
+                last_gate_day = _g.date()
+                try:
+                    _verdicts = gate_mod.gate_map(await storage.resolved_outcomes_by_tag(90))
+                    for _v in _verdicts.values():
+                        log.info("GATE %s n=%d pf=%s exp=%s enabled=%s - %s",
+                                 _v.tag, _v.n, _v.pf, _v.expectancy_r, _v.enabled, _v.reason)
+                    _disabled = [_v.tag for _v in _verdicts.values() if not _v.enabled]
+                    if _disabled:
+                        await notify_mod.send("GATE mesure->verdict - briques retrogradees (shadow): "
+                                              + ", ".join(_disabled))
+                except Exception as e:  # noqa: BLE001 - la gate ne doit jamais tuer la boucle
+                    log.warning("gate mesure->verdict: %s", type(e).__name__)
         if now - last_health >= 30:
             feeds_mod._atomic_write(
                 os.path.join(bd, "STRATEGY_HEALTH.txt"),
@@ -530,4 +583,6 @@ async def main() -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     asyncio.run(main())

@@ -18,7 +18,7 @@ ANALYST_URL   = "https://my.exness.com/pa/analytics/analystViews"
 FIBI_TMPL     = "https://api.tradingcentral.com/fibi/v2/trading-strategies/stream?id={id}&lang={lang}"
 LANG          = os.environ.get("TC_LANG", "fr-fr")
 HEADLESS      = os.environ.get("TC_HEADLESS", "1") != "0"
-MAX_PUBLISHED_HOURS = float(os.environ.get("TC_MAX_PUBLISHED_HOURS", "36"))
+MAX_PUBLISHED_HOURS = float(os.environ.get("TC_MAX_PUBLISHED_HOURS", "12"))
 DEFAULT_PAIRS = {
     "XAU/USD": "XAUUSD", "EUR/USD": "EURUSD", "USD/JPY": "USDJPY", "GBP/USD": "GBPUSD",
     "USD/CHF": "USDCHF", "AUD/USD": "AUDUSD", "USD/CAD": "USDCAD", "NZD/USD": "NZDUSD",
@@ -80,6 +80,7 @@ def payload(ev, key):
 
 def normalize(tc_pair, broker_sym, ev):
     j=payload(ev,"journey"); intr=payload(ev,"intraday"); st=payload(ev,"shortTerm")
+    insights=payload(ev,"insights")
     rr=(j.get("riskRewardRatio") or {})
     pub=j.get("dateTime") or intr.get("dateTime")
     ageh=published_age_hours(pub)
@@ -97,7 +98,11 @@ def normalize(tc_pair, broker_sym, ev):
         "entry_range":(j.get("recommendedStrategy") or {}).get("entryRange"),
         "targets":(j.get("recommendedStrategy") or {}).get("targetPrices"),
         "rr_value":rr.get("value"), "rr_assessment":rr.get("assessment"),
-        "title":(ev.get("title",{}) or {}).get("title")}
+        "title":(ev.get("title",{}) or {}).get("title"),
+        "short_term_trend":st.get("trend"),
+        "short_term_age_h":published_age_hours(st.get("dateTime")),
+        "insights_trend":insights.get("trend"),
+        "mtf_analysis":payload(ev,"multiTimeFrameAnalysis")}
 
 def bias_from(rec):
     score=score_tc_record(rec, MAX_PUBLISHED_HOURS)
@@ -156,6 +161,7 @@ def detail_line(rec):
         "score_action": rec.get("score_action",""),
         "score_confidence": rec.get("score_confidence",""),
         "score_reason": rec.get("score_reason",""),
+        "score_horizon_relation": rec.get("score_horizon_relation",""),
         "ai_score": rec.get("ai_score",""),
         "ai_reason": rec.get("ai_reason",""),
         "trend": clean_text(rec.get("trend"),20),

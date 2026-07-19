@@ -44,11 +44,62 @@ def _read_fresh_float(bridge_dir: str, name: str, max_age_s: float,
     return {"value": value, "status": "OK", "age_h": round(age_s / 3600, 2)}
 
 
+def _read_tc_detail(bridge_dir: str, key: str, max_age_h: float) -> dict:
+    path = os.path.join(bridge_dir, f"AI_TC_DETAIL_{key}.txt")
+    try:
+        age_h = max(0.0, time.time() - os.path.getmtime(path)) / 3600.0
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            raw = f.read().strip()
+    except OSError:
+        return {"status": "DETAIL_MISSING", "age_h": None, "fields": {}}
+    fields = {}
+    for part in raw.split("|"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            fields[k] = v
+    if age_h > max_age_h:
+        return {"status": "DETAIL_STALE", "age_h": round(age_h, 2), "fields": fields}
+    try:
+        published_age_h = float(fields.get("published_age_h", ""))
+    except ValueError:
+        published_age_h = None
+    if published_age_h is None:
+        return {"status": "PUBLISHED_AGE_UNKNOWN", "age_h": round(age_h, 2), "fields": fields}
+    if published_age_h > max_age_h or fields.get("freshness", "").lower() not in ("fresh", ""):
+        return {
+            "status": "PUBLISHED_STALE",
+            "age_h": round(age_h, 2),
+            "published_age_h": published_age_h,
+            "fields": fields,
+        }
+    return {
+        "status": "OK",
+        "age_h": round(age_h, 2),
+        "published_age_h": published_age_h,
+        "fields": fields,
+    }
+
+
 def read_synergy(bridge_dir: str, symbol: str) -> dict:
     key = tc_key(symbol)
     # Macro DXY (indice dollar) mappé pour CE symbole ; repli sur AI_MACRO.txt si pas de lien/DXY absent.
     tc = _read_fresh_float(bridge_dir, f"AI_TC_{key}.txt",
                            settings.strategy_tc_max_age_hours * 3600, -1.0, 1.0)
+    tc_detail = _read_tc_detail(bridge_dir, key, settings.strategy_tc_max_age_hours)
+    if tc["status"] == "OK" and tc_detail["status"] != "OK":
+        tc = {
+            "value": None,
+            "status": tc_detail["status"],
+            "age_h": tc_detail.get("age_h"),
+            "published_age_h": tc_detail.get("published_age_h"),
+        }
+    elif tc["status"] == "OK":
+        try:
+            detail_bias = float(tc_detail["fields"].get("bias", ""))
+        except ValueError:
+            detail_bias = None
+        if detail_bias is None or abs(detail_bias - tc["value"]) > 0.001:
+            tc = {"value": None, "status": "DETAIL_BIAS_MISMATCH", "age_h": tc.get("age_h")}
     tv = _read_fresh_float(bridge_dir, f"AI_TV_{key}.txt",
                            settings.strategy_tv_max_age_hours * 3600, -1.0, 1.0)
     macro_risk = _read_fresh_float(bridge_dir, "AI_MACRO.txt",
@@ -71,9 +122,10 @@ def read_synergy(bridge_dir: str, symbol: str) -> dict:
         "news": news["value"],
         "ai_risk": pair_ai["value"],
         "source_status": {
-            "tc": tc, "tv": tv, "macro_risk": macro_risk, "ai_risk": pair_ai,
+            "tc": tc, "tc_detail": tc_detail, "tv": tv, "macro_risk": macro_risk, "ai_risk": pair_ai,
             "news": news, "dxy": {"status": dxy.get("status"), "age_h": dxy.get("age_h")},
         },
+        "tc_detail": tc_detail.get("fields", {}),
     }
 
 

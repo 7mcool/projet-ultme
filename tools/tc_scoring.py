@@ -84,9 +84,9 @@ def playwright_proxy():
 
 def trend_dir(trend):
     t = str(trend or "").lower()
-    if "bull" in t or "haus" in t:
+    if any(word in t for word in ("bull", "haus", "upside", "advance", "rebound", "rise")):
         return 1
-    if "bear" in t or "bais" in t:
+    if any(word in t for word in ("bear", "bais", "downside", "decline", "drop", "fall")):
         return -1
     return 0
 
@@ -114,7 +114,7 @@ def first_num(v):
     return vals[0] if vals else 0.0
 
 
-def rules_score(rec, max_published_hours=36.0):
+def rules_score(rec, max_published_hours=12.0):
     age = safe_float(rec.get("published_age_h"), -1.0)
     if age < 0:
         return {
@@ -123,6 +123,7 @@ def rules_score(rec, max_published_hours=36.0):
             "action": "NEUTRAL",
             "score_model": "rules_v2",
             "score_reason": "date_publication_inconnue",
+            "horizon_relation": "unknown",
         }
     if age > max_published_hours:
         return {
@@ -131,6 +132,7 @@ def rules_score(rec, max_published_hours=36.0):
             "action": "STALE",
             "score_model": "rules_v2",
             "score_reason": f"publication_ancienne_{age:.1f}h",
+            "horizon_relation": "unknown",
         }
 
     direction = trend_dir(rec.get("trend"))
@@ -141,6 +143,7 @@ def rules_score(rec, max_published_hours=36.0):
             "action": "NEUTRAL",
             "score_model": "rules_v2",
             "score_reason": "tendance_tc_absente",
+            "horizon_relation": "unknown",
         }
 
     rr = safe_float(rec.get("rr_value", rec.get("rr")), 0.0)
@@ -148,6 +151,7 @@ def rules_score(rec, max_published_hours=36.0):
     quality = 0.0
     reasons = []
     hard_wait = False
+    horizon_relation = "unknown"
 
     if assess in ("attractive", "favorable"):
         quality += 0.45
@@ -226,8 +230,38 @@ def rules_score(rec, max_published_hours=36.0):
 
     quality += level_score
 
+    # TC fournit souvent un plan intraday et une lecture short-term differente.
+    # Le short-term ne doit ni inverser le plan intraday ni etre ignore : il
+    # mesure la qualite de la confluence entre horizons. Une opposition plafonne
+    # le vote primaire a WEAK, ce qui laisse OMNI observer le setup en shadow.
+    secondary = []
+    st_dir = trend_dir(rec.get("short_term_trend"))
+    st_age = safe_float(rec.get("short_term_age_h"), -1.0)
+    if st_dir and (st_age < 0 or st_age <= 168.0):
+        secondary.append(st_dir)
+    insights_dir = trend_dir(rec.get("insights_trend"))
+    if insights_dir and insights_dir not in secondary:
+        secondary.append(insights_dir)
+    if secondary:
+        aligned = sum(1 for d in secondary if d == direction)
+        opposed = sum(1 for d in secondary if d == -direction)
+        if opposed and not aligned:
+            quality -= 0.18
+            horizon_relation = "conflict"
+            reasons.append("horizons_tc_opposes")
+        elif aligned and not opposed:
+            quality += 0.08
+            horizon_relation = "aligned"
+            reasons.append("horizons_tc_alignes")
+        else:
+            quality -= 0.08
+            horizon_relation = "mixed"
+            reasons.append("horizons_tc_mixtes")
+
     if hard_wait and rr < 1.7:
         quality = min(quality, 0.24)
+    if horizon_relation == "conflict":
+        quality = min(quality, 0.61)
 
     if quality >= 0.80:
         mag = 0.95
@@ -249,6 +283,7 @@ def rules_score(rec, max_published_hours=36.0):
         "action": action,
         "score_model": "rules_v2",
         "score_reason": ",".join(reasons[:8]),
+        "horizon_relation": horizon_relation,
     }
 
 
@@ -338,7 +373,7 @@ def maybe_ai_score(rec, base):
     return base
 
 
-def score_tc_record(rec, max_published_hours=36.0):
+def score_tc_record(rec, max_published_hours=12.0):
     result = rules_score(rec, max_published_hours=max_published_hours)
     return maybe_ai_score(rec, result)
 
@@ -350,6 +385,7 @@ def score_fields(score):
         "score_action": clean_text(score.get("action"), 32),
         "score_confidence": str(int(safe_float(score.get("confidence"), 0))),
         "score_reason": clean_text(score.get("score_reason"), 160),
+        "score_horizon_relation": clean_text(score.get("horizon_relation"), 16),
         "ai_score": clean_text(score.get("ai_score"), 32),
         "ai_reason": clean_text(score.get("ai_reason"), 120),
     }

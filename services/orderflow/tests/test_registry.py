@@ -26,6 +26,29 @@ def test_map_symbol_crypto_produces_armed_setup():
     assert s.pd_side == "discount"
 
 
+def test_shadow_keeps_tc_contradiction_for_measurement():
+    ins = get("BTCUSDm")
+    of_state = {"score": 45, "absorption_buy": 2, "absorption_sell": 0}
+    contra = {"tc": -0.9, "tv": None, "macro": None, "source_status": {}}
+    _, _, setups = map_symbol(
+        ins, UPTREND_OB, UPTREND_OB, of_state=of_state, synergy=contra,
+    )
+    assert setups
+    assert setups[0].meta["synergy_veto_observed"] is True
+    assert setups[0].meta["synergy_veto_enforced"] is False
+
+
+def test_explicit_synergy_veto_can_block_after_shadow_validation():
+    ins = get("BTCUSDm")
+    of_state = {"score": 45, "absorption_buy": 2, "absorption_sell": 0}
+    contra = {"tc": -0.9, "tv": None, "macro": None, "source_status": {}}
+    _, _, setups = map_symbol(
+        ins, UPTREND_OB, UPTREND_OB, of_state=of_state,
+        synergy=contra, synergy_veto=True,
+    )
+    assert setups == []
+
+
 def test_map_symbol_forex_needs_price_action():
     ins = get("EURUSDm")   # confirm_mode = price_action
     # sans bougies LTF de réaction → pas d'armement même si la zone est valide

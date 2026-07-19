@@ -240,6 +240,11 @@ def format_trade_closed(symbol: str, direction, result_r, profit=None) -> str:
 
 def format_digest(st: dict, days: int) -> str:
     """Digest MESURÉ des trades zone RÉELS clôturés (flux mesure honnête). `st` = storage.digest_stats()."""
+    # B11 : schema dégradé -> digest_stats renvoie {'schema_error': True}. On ALERTE au lieu de publier un
+    # digest « aucune activité » rassurant qui masquerait une mesure cassée (couvre digest.py ET runner.py).
+    if st.get("schema_error"):
+        return ("[ALERTE] Digest OMNI v2 SUSPENDU - schema Postgres DEGRADE (schema_ok=False), "
+                "mesure NON FIABLE, ne pas se fier aux chiffres tant que non corrige (B11).")
     n = int(st.get("n") or 0)
     if n == 0:
         return (f"📊 <b>Digest OMNI v2 ({days}j)</b>\n"

@@ -323,6 +323,41 @@ class Storage:
                 out["fill_rate"] = round(filled / total, 3) if total else None
             return out or None
 
+    async def regime_shadow_stats(self, hours: int = 48) -> dict | None:
+        """Bilan TREND vs RANGE (shadow) sur N heures : agrège les omni_setups RÉSOLUS par 'engine'
+        (tag='RANGE_SHADOW' → range ; sinon → trend). n/wins/win%/avg_r/total_r/PF par moteur.
+        Ne compte que les setups avec result_r non NULL (donc réellement remplis+résolus par le cron)."""
+        if not self.pool:
+            return None
+        if not self.schema_ok:
+            return {"schema_error": True}
+        async with self.pool.acquire() as con:
+            rows = await con.fetch(
+                "SELECT CASE WHEN tag='RANGE_SHADOW' THEN 'range' ELSE 'trend' END AS engine, "
+                " count(*) n, count(*) FILTER (WHERE result_r>0) wins, "
+                " avg(result_r) avg_r, sum(result_r) total_r, "
+                " coalesce(sum(result_r) FILTER (WHERE result_r>0),0) gross_win, "
+                " coalesce(-sum(result_r) FILTER (WHERE result_r<0),0) gross_loss "
+                "FROM omni_setups "
+                "WHERE result_r IS NOT NULL AND coalesce(resolved_at, updated_at) > now() - ($1||' hours')::interval "
+                "GROUP BY 1", str(hours))
+            out = {"hours": hours, "engines": {}}
+            for r in rows:
+                d = dict(r)
+                gl = d.pop("gross_loss") or 0.0
+                gw = d.pop("gross_win") or 0.0
+                d["win_pct"] = round(100 * (d["wins"] or 0) / d["n"], 1) if d["n"] else 0.0
+                d["expectancy_r"] = round((d["avg_r"] or 0.0), 3)
+                d["pf"] = round(gw / gl, 3) if gl > 0 else (float("inf") if gw > 0 else 0.0)
+                out["engines"][d.pop("engine")] = d
+            # combien de contrefactuels range sont encore EN ATTENTE de résolution (transparence de l'échantillon)
+            pend = await con.fetchrow(
+                "SELECT count(*) FILTER (WHERE tag='RANGE_SHADOW') range_pending, "
+                " count(*) FILTER (WHERE tag<>'RANGE_SHADOW') trend_pending "
+                "FROM omni_setups WHERE status='PENDING_FILL'")
+            out["pending"] = dict(pend) if pend else {}
+            return out
+
     # ---- Résolution shadow des SETUPS (mesure honnête, B11) ----
     async def load_pending_setups(self, limit: int = 500) -> list[dict]:
         """Setups encore non résolus (PENDING_FILL) à résoudre via OHLC broker.

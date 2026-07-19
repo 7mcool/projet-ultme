@@ -162,8 +162,14 @@ def walk_forward(ins, d1: list, h4: list, n_folds: int = 4, **run_kw) -> list[di
     Un edge réel tient d'un fold à l'autre ; une courbe AJUSTÉE se dégrade hors de l'échantillon de
     calage. On expose donc la SÉQUENCE de PF (le point unique in-sample cache l'instabilité)."""
     n = len(h4)
-    if n < 200 or n_folds < 2:
+    warmup = run_kw.get("warmup", 60)
+    horizon = run_kw.get("horizon", 24)
+    # chaque fold doit dépasser warmup+horizon, sinon run() itère sur une plage vide et renvoie des
+    # zéros TROMPEURS (parait 'sans edge' alors qu'il n'a rien mesuré). On borne n_folds en conséquence.
+    min_seg = warmup + horizon + 4
+    if n < 2 * min_seg or n_folds < 2:
         return [dict(run(ins, d1, h4, **run_kw), fold="full")]
+    n_folds = min(n_folds, max(2, n // min_seg))
     edges = [int(k * n / n_folds) for k in range(n_folds + 1)]
     out: list[dict] = []
     for k in range(n_folds):

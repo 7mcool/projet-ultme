@@ -21,29 +21,35 @@ import sys
 from collections import defaultdict
 
 
-def pearson(a: list[float], b: list[float]) -> float:
+def pearson(a: list[float], b: list[float]) -> float | None:
+    """Pearson sur la queue commune. None si données insuffisantes (n<3) ou variance nulle — pour
+    NE PAS diluer la moyenne des |corr| avec des faux zéros (biais de reporting signalé)."""
     n = min(len(a), len(b))
     if n < 3:
-        return 0.0
+        return None
     a, b = a[-n:], b[-n:]
     ma, mb = sum(a) / n, sum(b) / n
     cov = sum((x - ma) * (y - mb) for x, y in zip(a, b))
     va = sum((x - ma) ** 2 for x in a)
     vb = sum((y - mb) ** 2 for y in b)
     d = (va * vb) ** 0.5
-    return cov / d if d > 0 else 0.0
+    return cov / d if d > 0 else None
 
 
 def corr_matrix(by_symbol: dict[str, list[float]]) -> dict:
     syms = sorted(by_symbol)
-    pairs, vals = {}, []
+    pairs, vals, excluded = {}, [], 0
     for i, a in enumerate(syms):
         for b in syms[i + 1:]:
             c = pearson(by_symbol[a], by_symbol[b])
+            if c is None:                       # paire sans données fiables → exclue (pas comptée 0.0)
+                excluded += 1
+                continue
             pairs[f"{a}~{b}"] = round(c, 3)
             vals.append(abs(c))
-    return {"pairs": pairs, "mean_abs_corr": round(sum(vals) / len(vals), 3) if vals else 0.0,
-            "n_symbols": len(syms)}
+    return {"pairs": pairs, "mean_abs_corr": round(sum(vals) / len(vals), 3) if vals else None,
+            "n_symbols": len(syms), "pairs_excluded": excluded,
+            "counts": {s: len(by_symbol[s]) for s in syms}}
 
 
 def _max_dd(equity: list[float]) -> float:
@@ -62,30 +68,37 @@ def _cum(returns: list[float]) -> list[float]:
     return eq
 
 
-def portfolio_dd(by_symbol: dict[str, list[float]]) -> dict:
-    """DD combiné OBSERVÉ vs STRESS comonotone (corr→1). Le stress trie chaque flux pire-en-premier
-    puis aligne : borne haute du DD quand toutes les pertes se synchronisent (crise)."""
-    syms = sorted(by_symbol)
-    if not syms:
-        return {"observed_dd_R": 0.0, "stress_comonotonic_dd_R": 0.0, "amplification": None}
+def portfolio_dd(by_symbol: dict[str, list[float]], min_count: int = 20) -> dict:
+    """DD combiné OBSERVÉ vs STRESS comonotone (corr→1). Le stress prend les n pires trades de chaque
+    flux et les aligne : borne haute VALIDE du DD quand toutes les pertes se synchronisent (crise).
+    Écarte les flux à < min_count trades (sinon un seul flux maigre écrase tout via le min-length)."""
+    syms = [s for s in sorted(by_symbol) if len(by_symbol[s]) >= min_count]
+    if len(syms) < 2:
+        return {"observed_dd_R": None, "stress_comonotonic_dd_R": None, "amplification": None,
+                "note": f"< 2 flux avec >= {min_count} trades — DD portefeuille non calculable"}
     n = min(len(by_symbol[s]) for s in syms)
-    observed = [sum(by_symbol[s][k] for s in syms) for k in range(n)]
-    stressed = [sum(sorted(by_symbol[s])[k] for s in syms) for k in range(n)]   # corr→1
+    observed = [sum(by_symbol[s][-n:][k] for s in syms) for k in range(n)]        # queue (cohérent pearson)
+    stressed = [sum(sorted(by_symbol[s])[k] for s in syms) for k in range(n)]     # n pires alignés (corr→1)
     obs = _max_dd(_cum(observed))
     st = _max_dd(_cum(stressed))
-    return {"observed_dd_R": round(obs, 2), "stress_comonotonic_dd_R": round(st, 2),
+    return {"symbols_used": len(syms), "n_per_symbol": n,
+            "observed_dd_R": round(obs, 2), "stress_comonotonic_dd_R": round(st, 2),
             "amplification": round(st / obs, 2) if obs < 0 else None}
 
 
 def build_report(by_symbol: dict[str, list[float]]) -> str:
     cm = corr_matrix(by_symbol)
     dd = portfolio_dd(by_symbol)
+    thin = sorted(s for s, c in cm["counts"].items() if c < 20)
     lines = ["# DECORRELATION_B — mesure des flux (B6)", "",
-             f"- instruments mesurés : {cm['n_symbols']}",
-             f"- |corr| moyenne par paire : {cm['mean_abs_corr']} (seuil charte visé < 0.3)",
-             f"- DD combiné OBSERVÉ : {dd['observed_dd_R']} R",
-             f"- DD sous STRESS (corr→1, comonotone) : {dd['stress_comonotonic_dd_R']} R",
-             f"- amplification stress/observé : {dd['amplification']}", "",
+             f"- instruments mesurés : {cm['n_symbols']}  (comptes: {cm['counts']})",
+             f"- paires exclues (données insuffisantes) : {cm['pairs_excluded']}",
+             f"- flux < 20 trades (écartés du DD, mesure peu fiable) : {thin or 'aucun'}",
+             f"- |corr| moyenne par paire VALIDE : {cm['mean_abs_corr']} (seuil charte visé < 0.3)",
+             f"- DD combiné OBSERVÉ : {dd.get('observed_dd_R')} R  (sur {dd.get('symbols_used','?')} flux, "
+             f"n={dd.get('n_per_symbol','?')}/flux)",
+             f"- DD sous STRESS (corr→1, comonotone) : {dd.get('stress_comonotonic_dd_R')} R",
+             f"- amplification stress/observé : {dd.get('amplification')}", "",
              "## Corrélations par paire (returns par setup)"]
     for k, v in sorted(cm["pairs"].items(), key=lambda kv: -abs(kv[1])):
         flag = "  ⚠️ >0.5" if abs(v) > 0.5 else ""
