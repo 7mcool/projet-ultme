@@ -230,6 +230,20 @@ def _count_lines(bridge_dir: str, name: str) -> int:
         return 0
 
 
+def _zone_events_end(bridge_dir: str) -> int:
+    """Baseline de curseur ALIGNÉE sur _read_zone_events : exclut une dernière ligne INCOMPLÈTE (l'EA a écrit
+    les octets mais pas encore le '\\n'). Sans cet alignement, la baseline la compte alors que `end` ne la
+    compte pas → from_line > end au 1er tour → faux warning « ZONE_EVENTS tronqué/rotate » + rejeu inutile
+    de tout le fichier depuis le début."""
+    try:
+        with open(os.path.join(bridge_dir, "ZONE_EVENTS.csv"), "r", encoding="utf-8", errors="ignore") as f:
+            txt = f.read()
+    except OSError:
+        return 0
+    lines = txt.splitlines()
+    return len(lines) - (1 if (txt and not txt.endswith(("\n", "\r"))) else 0)
+
+
 def _block_reason(bridge_dir: str) -> str:
     """Double-garde côté Python (le feed porte block=<raison>, l'EA annule/skip les pending).
     Source UNIQUE des portes compte (zone) = risk_guards.evaluate_zone : loss/target/streak + cluster/exposition."""
@@ -530,7 +544,7 @@ async def main() -> None:
     close_grace_s = settings.strategy_signal_close_grace_min * 60
     # curseur ZONE_EVENTS PERSISTÉ (finding #4) : on rattrape les ENTER/EXIT écrits pendant un arrêt (notifs/ledger
     # idempotents → pas de doublon). 1er lancement (fichier absent) : baseline à l'EOF (events futurs seulement).
-    ev_cursor = _load_int(cursor_path, _count_lines(bd, "ZONE_EVENTS.csv"))
+    ev_cursor = _load_int(cursor_path, _zone_events_end(bd))   # même règle que _read_zone_events (ligne partielle exclue)
     log.info("Cerveau stratégie zone-based démarré : %s (ZONE_EVENTS baseline=%d, suivis=%d)",
              ", ".join(symbols), ev_cursor, len(state))
     last_refresh = 0.0
@@ -575,6 +589,9 @@ async def main() -> None:
                                 lot=float(e["lot"] or 0), risk_pct=float(e["risk_pct"] or 0),
                                 zone_key=e["zone_key"] or None, event_ms=int(e["event_ms"] or 0) or None)
                         except (ValueError, TypeError) as ie:
+                            # inserted=False : sinon la valeur par défaut True survit à l'échec et on notifie
+                            # « TRADE EXÉCUTÉ » pour un trade ABSENT du ledger (contrat : notif ⇔ insert réel).
+                            inserted = False
                             log.warning("insert_trade_open %s échoue (%s)", e["symbol"], type(ie).__name__)
                         if inserted:
                             row = {"symbol": e["symbol"], "dir": "BUY" if direction == 1 else "SELL",
@@ -628,7 +645,11 @@ async def main() -> None:
                         log.info("pose ordre %s %s entry=%s", e["symbol"], r, e["entry"])
                 except Exception as ex:  # noqa: BLE001 — un event corrompu ne tue pas la boucle
                     log.warning("event %s %s: %s: %s", e.get("symbol"), r, type(ex).__name__, ex)
-                    raise
+                    # `continue` et PAS `raise` : un raise remonte au except externe qui restaure
+                    # ev_cursor=old_cursor → le curseur ne progresse JAMAIS, le même event empoisonné est
+                    # rejoué à chaque tour et GÈLE toute l'ingestion ZONE_EVENTS (fills, clôtures, notifs).
+                    # Isoler l'event est sûr : les inserts sont idempotents (ON CONFLICT / sets de dédup).
+                    continue
             ev_cursor = new_cursor
         except Exception as e:  # noqa: BLE001
             ev_cursor = old_cursor

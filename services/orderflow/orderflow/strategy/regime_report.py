@@ -49,7 +49,9 @@ def format_bilan(st: dict) -> str:
         verdict = ("le moteur RANGE fait MIEUX que trend sur cette fenêtre" if dt_e > 0.05
                    else "le moteur RANGE fait MOINS BIEN que trend" if dt_e < -0.05
                    else "trend et range se valent (écart faible)")
-        lines.append(f"→ {verdict}. Échantillon 48h = MINCE : ne rien promouvoir sans plus de données.")
+        # {hours} et PAS « 48h » en dur : la fenêtre est paramétrable (run(hours)/argv/env). Un verdict qui
+        # annonce 48h alors que l'en-tête dit autre chose se contredit — inacceptable pour un module d'ancrage honnête.
+        lines.append(f"→ {verdict}. Échantillon {hours}h = MINCE : ne rien promouvoir sans plus de données.")
     else:
         lines.append("→ Échantillon insuffisant pour conclure (peu/pas de setups remplis+résolus).")
     rp, tp = pend.get("range_pending", 0), pend.get("trend_pending", 0)

@@ -31,7 +31,13 @@ def dxy_state(bridge_dir: str, max_age_hours: float = 8.0) -> dict:
     if not bars:
         return {"dir": 0, "strength": 0.0, "price": None, "ema": None,
                 "status": "MISSING", "age_h": None}
-    age_h = max(0.0, (time.time() * 1000 - bars[-1].ts) / 3_600_000)
+    # L'âge se mesure depuis la CLÔTURE de la bougie, pas son ouverture : bars[-1].ts est l'heure d'OUVERTURE,
+    # donc une H4 fraîchement close a DÉJÀ 4 h d'« âge », et jusqu'à 8 h juste avant que la suivante ne close.
+    # Sans ce +TF, avec le seuil appelant de 6 h, une bougie H4 LÉGITIME était déclarée STALE ~2 h par cycle de
+    # 4 h → la confluence macro DXY était neutralisée ~50 % du temps malgré un feed parfaitement à jour.
+    # (Même règle que bars.file_status, qui ajoute déjà tf_seconds à son seuil.)
+    _TF_SECONDS = 4 * 3600                                   # ce feed est explicitement du H4
+    age_h = max(0.0, (time.time() - (bars[-1].ts / 1000.0 + _TF_SECONDS)) / 3600.0)
     if max_age_hours <= 0 or age_h > max_age_hours:
         return {"dir": 0, "strength": 0.0, "price": bars[-1].close, "ema": None,
                 "status": "STALE", "age_h": round(age_h, 2)}
