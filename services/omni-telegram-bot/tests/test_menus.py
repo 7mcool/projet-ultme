@@ -17,6 +17,9 @@ def test_main_menu_admin_button_visibility():
     assert "menu:chat" in _all_callbacks(user)
     assert "view:dashboard" in _all_callbacks(user)
     assert "view:voice" in _all_callbacks(user)
+    # enrichissement 2026-07-19 : bilan shadow + santé des sources accessibles au doigt
+    assert "view:shadow" in _all_callbacks(user)
+    assert "view:sources" in _all_callbacks(user)
 
 
 def test_chat_menu_has_back():

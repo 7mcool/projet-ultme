@@ -10,17 +10,19 @@ def main_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     b.button(text="💬 Discuter avec l'IA", callback_data="menu:chat")
     b.button(text="🧠 Nouvelle conversation", callback_data="chat:new")
     b.button(text="📊 Tableau de bord", callback_data="view:dashboard")
+    b.button(text="🌑 Bilan Shadow", callback_data="view:shadow")
+    b.button(text="🎙️ Brief vocal", callback_data="view:voice")
     b.button(text="📈 Positions ouvertes", callback_data="view:positions")
     b.button(text="📋 Historique des trades", callback_data="view:history")
     b.button(text="🔔 Signaux", callback_data="view:signals")
+    b.button(text="🩺 Santé des sources", callback_data="view:sources")
     b.button(text="🖥️ État du système", callback_data="view:system")
-    b.button(text="🔊 Résumé vocal", callback_data="view:voice")
     b.button(text="⚙️ Paramètres", callback_data="menu:settings")
     b.button(text="👤 Mon profil", callback_data="view:profile")
     b.button(text="ℹ️ Aide", callback_data="view:help")
     if is_admin:
         b.button(text="🔐 Administration", callback_data="menu:admin")
-    b.adjust(1, 2, 2, 2, 2, 2, 1)
+    b.adjust(1, 2, 2, 2, 2, 2, 2, 1)
     return b.as_markup()
 
 

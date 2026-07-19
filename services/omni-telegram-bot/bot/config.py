@@ -34,8 +34,13 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 20
     request_timeout_s: int = 60
     voice_tts_enabled: bool = True
-    voice_tts_voice: str = "fr-FR-HenriNeural"
+    # Voix FÉMININE française (décision utilisateur 2026-07-19) ; DeniseNeural = voix
+    # adulte naturelle edge-tts. Surchargable via VOICE_TTS_VOICE dans le .env.
+    voice_tts_voice: str = "fr-FR-DeniseNeural"
     voice_tts_rate: str = "+0%"
+    # Brief vocal rédigé par l'IA (texte raconté, jamais de chiffres — garde stricte +
+    # repli template si l'IA est indisponible ou laisse passer un chiffre).
+    voice_ai_narrative: bool = True
 
     @property
     def admin_ids(self) -> set[int]:

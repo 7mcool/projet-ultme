@@ -4,7 +4,8 @@ from aiogram.filters import Command
 from aiogram.types import Message
 
 from .. import keyboards, texts, trading
-from ..voice import build_summary
+from ..voice import build_shadow_report
+from .dashboard import render_sources
 
 router = Router()
 
@@ -36,7 +37,7 @@ async def cmd_status(message: Message) -> None:
 @router.message(Command("shadow"))
 async def cmd_shadow(message: Message) -> None:
     await message.answer(
-        texts.esc(build_summary(await trading.voice_snapshot())),
+        texts.esc(build_shadow_report(await trading.shadow_snapshot())),
         reply_markup=keyboards.back_menu(),
     )
 
@@ -44,29 +45,7 @@ async def cmd_shadow(message: Message) -> None:
 @router.message(Command("sources"))
 async def cmd_sources(message: Message) -> None:
     rows = await trading.source_health()
-    if not rows:
-        await message.answer(
-            "Aucun état de source récent n'est encore capturé. "
-            "Les prochaines décisions Shadow rempliront cette vue."
-        )
-        return
-    labels = {
-        "tc": "Trading Central",
-        "tv": "TradingView",
-        "macro_risk": "Macro",
-        "ai_risk": "IA par paire",
-        "news": "News",
-        "dxy": "Dollar",
-    }
-    lines = ["<b>Santé des sources par symbole</b>"]
-    for row in rows:
-        sources = row.get("sources") or {}
-        states = []
-        for key, label in labels.items():
-            value = sources.get(key) or {}
-            states.append(f"{label}: {value.get('status', 'absent')}")
-        lines.append(f"\n<b>{texts.esc(row['symbol'])}</b> · {_dt(row['created_at'])}\n" + " · ".join(states))
-    await message.answer("\n".join(lines), reply_markup=keyboards.back_menu())
+    await message.answer(render_sources(rows), reply_markup=keyboards.back_menu())
 
 
 @router.message(Command("signaux"))

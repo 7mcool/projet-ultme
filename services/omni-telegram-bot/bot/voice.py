@@ -1,55 +1,240 @@
-"""Résumé vocal à la demande, strictement en lecture seule."""
+"""Brief vocal OMNI : un texte raconté, informatif, SANS AUCUN CHIFFRE — et le rapport Shadow complet.
+
+Décision utilisateur (2026-07-19) : le vocal n'est PAS un tableau de bord lu à voix haute.
+C'est un brief qu'on écoute comme une chronique : ce que fait le système, où en est la
+mesure, ce qui mérite l'attention. Les chiffres restent dans le rapport TEXTE (/shadow).
+Voix féminine (edge-tts, configurable). Strictement en lecture seule.
+"""
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
 import os
+import re
 import tempfile
 
 from aiogram.types import FSInputFile, Message
 
-from . import trading
+from . import deepseek, trading
 from .config import settings
 
 log = logging.getLogger("omni.voice")
 _voice_lock = asyncio.Lock()
 
 
-def build_summary(snapshot: dict | None) -> str:
+# ---------------------------------------------------------------------------
+# Outils "zéro chiffre"
+# ---------------------------------------------------------------------------
+
+def qualitative(n: int) -> str:
+    """Convertit un compte en mot qualitatif — le vocal ne prononce jamais un nombre."""
+    n = int(n or 0)
+    if n <= 0:
+        return "aucun"
+    if n == 1:
+        return "un seul"
+    if n <= 3:
+        return "quelques"
+    if n <= 7:
+        return "plusieurs"
+    if n <= 19:
+        return "de nombreux"
+    return "un grand nombre de"
+
+
+def count_phrase(n: int, singular: str, plural: str) -> str:
+    """Expression qualitative grammaticalement correcte (noms masculins) : 'aucun ordre',
+    'un seul trade', 'quelques verdicts'…"""
+    n = int(n or 0)
+    if n <= 0:
+        return f"aucun {singular}"
+    if n == 1:
+        return f"un seul {singular}"
+    if n <= 3:
+        return f"quelques {plural}"
+    if n <= 7:
+        return f"plusieurs {plural}"
+    if n <= 19:
+        return f"de nombreux {plural}"
+    return f"un très grand nombre de {plural}"
+
+
+def has_digits(text: str) -> bool:
+    return bool(re.search(r"\d", text or ""))
+
+
+# ---------------------------------------------------------------------------
+# Brief narratif (repli déterministe, sans IA) — AUCUN chiffre
+# ---------------------------------------------------------------------------
+
+def build_narrative(snapshot: dict | None) -> str:
+    """Texte parlé, informatif et fluide, garanti sans chiffres.
+
+    Sert de repli quand l'IA est indisponible — et de filet : si l'IA laisse passer
+    un chiffre, c'est CE texte qui part.
+    """
     if not snapshot:
         return (
-            "Le résumé vocal ne peut pas lire la base de mesure pour le moment. "
+            "Bonjour, ici OMNI. Je ne peux pas consulter la base de mesure pour l'instant, "
+            "donc je préfère ne rien affirmer plutôt que d'inventer. Le système reste sous "
+            "surveillance et aucune action n'a été lancée sans garde-fou. Je te redonnerai "
+            "des nouvelles dès que la lecture sera rétablie."
+        )
+
+    waiting = count_phrase(snapshot.get("waiting_entry"), "ordre posé", "ordres posés")
+    observing = count_phrase(snapshot.get("observing"), "trade déjà rempli", "trades déjà remplis")
+    finals = int(snapshot.get("final") or 0)
+    cancelled = int(snapshot.get("cancelled") or 0)
+    weekend = dt.datetime.now(dt.timezone.utc).weekday() >= 5
+
+    parts: list[str] = [
+        "Bonjour, ici OMNI, ton copilote de trading. Voici le brief du moment.",
+        "Le système tourne en démo, armé, avec ses garde-fous actifs : il applique la méthode "
+        "des cours, celle des zones — on cartographie à l'avance les endroits intéressants, "
+        "on attend que le prix vienne nous chercher, et on laisse chaque trade aller à son "
+        "objectif fixe sans y toucher.",
+    ]
+    if weekend:
+        parts.append(
+            "Nous sommes le week-end : seules les cryptomonnaies vivent en ce moment. "
+            "Les devises, les métaux et les indices dorment jusqu'à la réouverture de "
+            "dimanche soir, et le système se réveillera avec eux, tout seul."
+        )
+    parts.append(
+        f"Côté zones, {waiting} attendent patiemment leur prix, "
+        f"et la mesure suit {observing} jusqu'à leur dénouement."
+    )
+    if finals > 0:
+        parts.append(
+            f"La mesure a déjà rendu {count_phrase(finals, 'verdict définitif', 'verdicts définitifs')} — "
+            "chaque résultat, bon ou mauvais, nourrit honnêtement les statistiques ; les détails "
+            "chiffrés t'attendent dans le rapport écrit."
+        )
+    else:
+        parts.append(
+            "Aucun verdict définitif n'est encore tombé sur cette série : la mesure prend le "
+            "temps qu'il faut, c'est normal et c'est voulu."
+        )
+    if cancelled > 0:
+        parts.append(
+            f"À noter aussi : {count_phrase(cancelled, 'scénario', 'scénarios')} "
+            "n'ont jamais été remplis — le prix n'est pas venu les chercher, et ils ont été "
+            "proprement annulés plutôt que forcés."
+        )
+    parts.append(
+        "Rappel d'ancrage, comme toujours : rien ici n'est une promesse de gain. On mesure, "
+        "on apprend, et c'est la mesure qui décide de la suite. Bonne journée, et à ta "
+        "disposition si tu veux creuser un point avec moi."
+    )
+    return " ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Brief narratif par l'IA (texte plus riche), avec garde anti-chiffres
+# ---------------------------------------------------------------------------
+
+async def ai_narrative(snapshot: dict | None) -> str | None:
+    """Demande à DeepSeek un brief parlé SANS chiffres. None si indisponible ou non conforme."""
+    if not settings.voice_ai_narrative or not settings.deepseek_api_key or not snapshot:
+        return None
+    facts = (
+        f"nouveaux scénarios 24h={snapshot.get('new_24h', 0)}, "
+        f"ordres en attente de prix={snapshot.get('waiting_entry', 0)}, "
+        f"trades remplis en observation={snapshot.get('observing', 0)}, "
+        f"résultats définitifs={snapshot.get('final', 0)} "
+        f"(objectifs atteints={snapshot.get('tp_hit', 0)}, stops={snapshot.get('sl_hit', 0)}, "
+        f"expirés={snapshot.get('expired', 0)}), jamais remplis={snapshot.get('cancelled', 0)}, "
+        f"ambigus exclus={snapshot.get('ambiguous', 0)}, "
+        f"week-end={'oui' if dt.datetime.now(dt.timezone.utc).weekday() >= 5 else 'non'}"
+    )
+    prompt = (
+        "Écris le brief VOCAL du jour d'OMNI, le copilote de trading de l'utilisateur. "
+        "C'est un texte destiné à être ÉCOUTÉ : fluide, chaleureux, informatif, à la première "
+        "personne (OMNI parle), entre cent quarante et deux cents mots, en français.\n"
+        "RÈGLE ABSOLUE : AUCUN chiffre, AUCUN nombre en caractères numériques, AUCUN pourcentage, "
+        "AUCUN montant, AUCUNE date. Convertis toute quantité en mots qualitatifs "
+        "(aucun, un seul, quelques, plusieurs, de nombreux). Pas de liste, pas de titre : un "
+        "texte parlé d'un seul tenant.\n"
+        "Contenu attendu : où en est le système (démo, armé, garde-fous actifs, méthode des "
+        "zones), ce que font les ordres et les trades en ce moment, le contexte du marché "
+        "(week-end ou semaine), un enseignement ou un rappel pédagogique de la méthode, et la "
+        "conclusion d'ancrage honnête : on ne promet rien, c'est la mesure qui décide.\n"
+        f"Données factuelles à raconter SANS les chiffrer : {facts}"
+    )
+    try:
+        text = await deepseek.ask(
+            [
+                {"role": "system", "content": deepseek.OMNI_IDENTITY},
+                {"role": "user", "content": prompt},
+            ],
+            timeout=45,
+            max_tokens=600,
+            temperature=0.7,
+        )
+    except Exception as exc:  # IA indisponible : le repli template prend le relais
+        log.info("brief IA indisponible (%s), repli template", type(exc).__name__)
+        return None
+    text = (text or "").strip()
+    # Garde stricte : un seul chiffre qui fuite et on jette le texte IA (le repli est garanti propre).
+    if not text or has_digits(text) or len(text) < 200:
+        log.info("brief IA non conforme (chiffres ou trop court), repli template")
+        return None
+    return text
+
+
+# ---------------------------------------------------------------------------
+# Rapport Shadow COMPLET (texte, avec chiffres) — pour /shadow et le menu
+# ---------------------------------------------------------------------------
+
+def build_shadow_report(snapshot: dict | None) -> str:
+    if not snapshot:
+        return (
+            "La base de mesure n'est pas joignable pour le moment. "
             "Aucune action de trading n'a été lancée."
         )
-    total = int(snapshot.get("total") or 0)
-    new_24h = int(snapshot.get("new_24h") or 0)
-    final = int(snapshot.get("final") or 0)
-    waiting = int(snapshot.get("waiting_entry") or 0)
-    observing = int(snapshot.get("observing") or 0)
-    ai_reviewed = int(snapshot.get("ai_reviewed") or 0)
-    resolved = int(snapshot.get("resolved") or 0)
-    pf = snapshot.get("profit_factor")
-    pf_text = (
-        f"Le facteur de profit historique mesuré est {float(pf):.2f}."
-        if pf is not None else
-        "Le facteur de profit historique n'est pas encore calculable."
-    )
-    return (
-        "Résumé OMNI. Le système reste en mode Shadow, sans ordre automatique. "
-        f"{new_24h} nouveaux scénarios ont été enregistrés sur les dernières vingt-quatre heures. "
-        f"La nouvelle mesure contient {total} scénarios : {final} ont un résultat définitif, "
-        f"{waiting} attendent leur prix d'entrée et {observing} sont encore observés. "
-        f"L'analyse structurée par intelligence artificielle a terminé {ai_reviewed} avis. "
-        f"L'ancien historique contient {resolved} signaux résolus. {pf_text} "
-        "Ces chiffres servent à mesurer, pas à promettre un gain."
-    )
+    s = snapshot
+    finals = int(s.get("final") or 0)
+    lines = [
+        "🌑 Bilan Shadow du moteur zone (mesure honnête)",
+        "",
+        f"Nouveaux scénarios (24 h) : {s.get('new_24h', 0)}  ·  Total série : {s.get('total', 0)}",
+        f"⏳ Attendent leur prix d'entrée : {s.get('waiting_entry', 0)}",
+        f"👁️ Remplis, en observation : {s.get('observing', 0)} (remplis au total : {s.get('filled', 0)})",
+        "",
+        f"✅ Résultats définitifs : {finals}"
+        + (
+            f" — objectifs atteints {s.get('tp_hit', 0)} · stops {s.get('sl_hit', 0)}"
+            f" · expirés {s.get('expired', 0)} · somme {s.get('sum_r', 0)} R"
+            if finals else ""
+        ),
+        f"🚫 Jamais remplis (annulés) : {s.get('cancelled', 0)}",
+        f"⚠️ Ambigus exclus de la mesure : {s.get('ambiguous', 0)}",
+        f"🤖 Avis IA de sizing rendus : {s.get('ai_reviewed', 0)}",
+        f"🕐 Résolutions (24 h) : {s.get('resolved_24h', 0)}"
+        + (f" · dernière : {s.get('last_resolved'):%d/%m %H:%M}" if s.get("last_resolved") else ""),
+    ]
+    pf = s.get("profit_factor")
+    resolved = s.get("resolved")
+    lines += [
+        "",
+        f"📜 Historique legacy : {resolved or 0} signaux résolus"
+        + (f" · facteur de profit {float(pf):.2f}" if pf is not None else " · PF pas encore calculable"),
+        "",
+        "Ces chiffres servent à mesurer, pas à promettre un gain.",
+    ]
+    return "\n".join(lines)
 
+
+# ---------------------------------------------------------------------------
+# Envoi du brief vocal
+# ---------------------------------------------------------------------------
 
 async def send_summary(message: Message) -> None:
-    snapshot = await trading.voice_snapshot()
-    summary = build_summary(snapshot)
+    snapshot = await trading.shadow_snapshot()
+    narrative = await ai_narrative(snapshot) or build_narrative(snapshot)
     if not settings.voice_tts_enabled:
-        await message.answer(summary)
+        await message.answer(narrative)
         return
 
     async with _voice_lock:
@@ -60,7 +245,7 @@ async def send_summary(message: Message) -> None:
 
             await message.bot.send_chat_action(message.chat.id, "record_voice")
             speech = edge_tts.Communicate(
-                summary,
+                narrative,
                 voice=settings.voice_tts_voice,
                 rate=settings.voice_tts_rate,
             )
@@ -68,13 +253,13 @@ async def send_summary(message: Message) -> None:
             if not os.path.getsize(path):
                 raise RuntimeError("fichier vocal vide")
             await message.answer_voice(
-                FSInputFile(path, filename="resume-omni.mp3"),
-                caption="Résumé vocal OMNI, lecture seule.",
+                FSInputFile(path, filename="brief-omni.mp3"),
+                caption="🎙️ Brief OMNI — les chiffres détaillés sont dans /shadow.",
             )
         except Exception as exc:
-            log.warning("résumé vocal indisponible: %s", type(exc).__name__)
+            log.warning("brief vocal indisponible: %s", type(exc).__name__)
             await message.answer(
-                "Le son est temporairement indisponible. Voici le résumé en texte :\n\n" + summary
+                "Le son est temporairement indisponible. Voici le brief en texte :\n\n" + narrative
             )
         finally:
             try:

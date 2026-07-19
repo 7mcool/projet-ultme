@@ -1,13 +1,43 @@
-"""Vues LECTURE SEULE : tableau de bord, positions, historique, signaux, état système."""
+"""Vues LECTURE SEULE : tableau de bord, shadow, sources, positions, historique, signaux, système."""
 from __future__ import annotations
 
 from aiogram import F, Router
 from aiogram.types import CallbackQuery
 
 from .. import keyboards, texts, trading
+from ..voice import build_shadow_report
 from .common import safe_edit
 
 router = Router()
+
+SOURCE_LABELS = {
+    "tc": "Trading Central",
+    "tv": "TradingView",
+    "macro_risk": "Macro",
+    "ai_risk": "IA par paire",
+    "news": "News",
+    "dxy": "Dollar",
+}
+
+
+def render_sources(rows: list[dict]) -> str:
+    """Rendu partagé commande /sources + bouton menu (santé des flux par symbole)."""
+    if not rows:
+        return (
+            "Aucun état de source récent n'est encore capturé. "
+            "Les prochaines décisions Shadow rempliront cette vue."
+        )
+    lines = ["<b>🩺 Santé des sources par symbole</b>"]
+    for row in rows:
+        sources = row.get("sources") or {}
+        states = []
+        for key, label in SOURCE_LABELS.items():
+            value = sources.get(key) or {}
+            states.append(f"{label}: {value.get('status', 'absent')}")
+        lines.append(
+            f"\n<b>{texts.esc(row['symbol'])}</b> · {_fmt_dt(row.get('created_at'))}\n" + " · ".join(states)
+        )
+    return "\n".join(lines)
 
 NOT_CONNECTED = (
     "🔌 La base de trading n'est pas connectée.\n"
@@ -40,6 +70,28 @@ async def cb_dashboard(cq: CallbackQuery) -> None:
         "<i>Le solde exact et les positions en direct arrivent avec le pont MT5 (à venir).</i>"
     )
     await safe_edit(cq, txt, keyboards.back_menu())
+    await cq.answer()
+
+
+@router.callback_query(F.data == "view:shadow")
+async def cb_shadow(cq: CallbackQuery) -> None:
+    snapshot = await trading.shadow_snapshot()
+    if snapshot is None and not trading.available():
+        await safe_edit(cq, NOT_CONNECTED, keyboards.back_menu())
+        await cq.answer()
+        return
+    await safe_edit(cq, texts.esc(build_shadow_report(snapshot)), keyboards.back_menu())
+    await cq.answer()
+
+
+@router.callback_query(F.data == "view:sources")
+async def cb_sources(cq: CallbackQuery) -> None:
+    if not trading.available():
+        await safe_edit(cq, NOT_CONNECTED, keyboards.back_menu())
+        await cq.answer()
+        return
+    rows = await trading.source_health()
+    await safe_edit(cq, render_sources(rows), keyboards.back_menu())
     await cq.answer()
 
 

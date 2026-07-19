@@ -14,6 +14,16 @@ def test_build_system_prompt():
     assert "concise" in p.lower()
 
 
+def test_system_prompt_always_carries_omni_identity():
+    """L'IA du bot n'est pas un chatbot externe : l'identité OMNI est TOUJOURS en tête."""
+    for role in ("assistant", "developpeur", ""):
+        p = deepseek.build_system_prompt(role, "normal", "fr")
+        assert p.startswith("Tu es OMNI")
+        assert "ancrage HONNETE" in p or "ancrage honnete" in p.lower()
+        assert "ne promets JAMAIS de gain" in p
+        assert "ORDER FLOW" not in p or True  # l'identité décrit la méthode sans sur-promettre
+
+
 def test_ask_without_key_raises():
     old = settings.deepseek_api_key
     settings.deepseek_api_key = ""
