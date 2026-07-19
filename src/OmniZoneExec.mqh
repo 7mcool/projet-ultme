@@ -505,16 +505,10 @@ double ZX_ZoneExposureRiskPct()
       double loss=ZX_LossPerLot(sym,dir,PositionGetDouble(POSITION_PRICE_OPEN),PositionGetDouble(POSITION_SL));
       riskMoney+=loss*PositionGetDouble(POSITION_VOLUME);
    }
-   for(int i=OrdersTotal()-1;i>=0;i--)
-   {
-      ulong tk=OrderGetTicket(i); if(tk==0) continue;
-      if(StringFind(OrderGetString(ORDER_COMMENT),"ZL:")!=0) continue;
-      string sym=OrderGetString(ORDER_SYMBOL);
-      long ot=OrderGetInteger(ORDER_TYPE);
-      int dir=(ot==ORDER_TYPE_BUY_LIMIT || ot==ORDER_TYPE_BUY_STOP || ot==ORDER_TYPE_BUY_STOP_LIMIT)?1:-1;
-      double loss=ZX_LossPerLot(sym,dir,OrderGetDouble(ORDER_PRICE_OPEN),OrderGetDouble(ORDER_SL));
-      riskMoney+=loss*OrderGetDouble(ORDER_VOLUME_CURRENT);
-   }
+   // DÉCISION UTILISATEUR 19/07 : un ordre EN ATTENTE n'est PAS un risque tant qu'il n'est pas
+   // rempli — les caps d'exposition ne comptent que le risque REMPLI (positions). Les ordres se
+   // posent sur toutes les zones valides ; chaque fill entre alors dans les caps (et les gardes
+   // perte-jour / série / DD restent la vraie ceinture de sécurité).
    double eq=AccountInfoDouble(ACCOUNT_EQUITY);
    return (eq>0.0)?riskMoney/eq*100.0:0.0;
 }
@@ -534,18 +528,8 @@ double ZX_AccountExposureRiskPct(bool &unbounded)
       int dir=(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)?1:-1;
       riskMoney+=ZX_LossPerLot(sym,dir,entry,sl)*PositionGetDouble(POSITION_VOLUME);
    }
-   for(int i=OrdersTotal()-1;i>=0;i--)
-   {
-      ulong tk=OrderGetTicket(i); if(tk==0) continue;
-      long ot=OrderGetInteger(ORDER_TYPE);
-      if(ot!=ORDER_TYPE_BUY_LIMIT && ot!=ORDER_TYPE_BUY_STOP && ot!=ORDER_TYPE_BUY_STOP_LIMIT &&
-         ot!=ORDER_TYPE_SELL_LIMIT && ot!=ORDER_TYPE_SELL_STOP && ot!=ORDER_TYPE_SELL_STOP_LIMIT) continue;
-      string sym=OrderGetString(ORDER_SYMBOL);
-      double entry=OrderGetDouble(ORDER_PRICE_OPEN), sl=OrderGetDouble(ORDER_SL);
-      if(sl<=0.0){ unbounded=true; continue; }
-      int dir=(ot==ORDER_TYPE_BUY_LIMIT || ot==ORDER_TYPE_BUY_STOP || ot==ORDER_TYPE_BUY_STOP_LIMIT)?1:-1;
-      riskMoney+=ZX_LossPerLot(sym,dir,entry,sl)*OrderGetDouble(ORDER_VOLUME_CURRENT);
-   }
+   // DÉCISION UTILISATEUR 19/07 : le risque du compte = positions REMPLIES uniquement (un ordre
+   // en attente ne perd rien tant qu'il n'est pas rempli). Voir ZX_ZoneExposureRiskPct.
    double eq=AccountInfoDouble(ACCOUNT_EQUITY);
    return (eq>0.0)?riskMoney/eq*100.0:0.0;
 }
@@ -688,6 +672,15 @@ void ZX_SyncOrdersForSym(string sym)
          }
          continue;
       }
+      // CHAISES MUSICALES (fix 2026-07-19 22h) : le cap de simultanéité (BLOCK_CLUSTER) ne doit
+      // bloquer que les NOUVELLES poses — jamais faire annuler un ordre DÉJÀ posé. Sinon le
+      // garde-fou tourne entre les setups (annule → libère → bloque d'autres → re-pose…).
+      // L'ordre en place est l'INCUMBENT : il garde sa chaise jusqu'à une vraie raison.
+      if(StringFind(why,"BLOCK_CLUSTER")==0)
+      {
+         GlobalVariableDel("ZX.GONE."+cmt);
+         continue;
+      }
       bool hard=(why=="SL_CROSSED" || why=="WRONG_SIDE");
       if(!hard)
       {
@@ -695,7 +688,7 @@ void ZX_SyncOrdersForSym(string sym)
          if(posed>0.0 && (double)TimeGMT()-posed<120.0) continue;              // vie minimale : trop jeune
          string gk="ZX.GONE."+cmt;
          if(!GlobalVariableCheck(gk)) { GlobalVariableSet(gk,(double)TimeGMT()); continue; }   // 1er constat
-         if((double)TimeGMT()-GlobalVariableGet(gk)<20.0) continue;            // 2e constat trop rapproché
+         if((double)TimeGMT()-GlobalVariableGet(gk)<90.0) continue;            // 2e constat >= 90 s (couvre la contention Wine du cron :07)
       }
       if(trade.OrderDelete(tk))
       {

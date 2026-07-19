@@ -33,6 +33,7 @@ def test_write_feeds_skips_rewrite_when_useful_content_unchanged(tmp_path):
     from orderflow.strategy.types import Bias, Setup
 
     feeds._last_poi_sig.clear()
+    feeds._last_poi_write.clear()
     bias = Bias(symbol="BTCUSDm", d1="long", h4="long", direction="long")
 
     def make(entry: float, score: float) -> Setup:

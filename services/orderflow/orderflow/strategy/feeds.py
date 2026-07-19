@@ -32,7 +32,13 @@ def poi_line(s: Setup, generated_ts: int, expiry_ts: int, block: str = "") -> st
 # si le contenu qui GOUVERNE les ordres change (entry/sl/tp/armed/block…). Les champs volatils
 # (`generated`, `score` order-flow) changent à chaque cycle sans conséquence exécutoire — les
 # réécrire réveillait l'EA toutes les ~30 s pour rien.
+# MAIS `generated` est AUSSI le battement de fraîcheur de l'EA (ZoneFeedMaxAgeMinutes=15 : une
+# ligne plus vieille est PÉRIMÉE → annulation). Leçon du 19/07 23h07 : à force de ne plus écrire,
+# le feed a « vieilli » et l'EA a tout annulé. → On réécrit aussi quand le dernier écrit date de
+# plus de _HEARTBEAT_S (4 min, confortablement < 15 min).
+_HEARTBEAT_S = 240.0
 _last_poi_sig: dict[str, str] = {}
+_last_poi_write: dict[str, float] = {}
 
 
 def _poi_signature(lines: list[str]) -> str:
@@ -55,7 +61,10 @@ def write_feeds(bridge_dir: str, symbol: str, bias: Bias, setups: list[Setup],
     generated_ts = int(time.time() * 1000)
     lines = [poi_line(s, generated_ts, expiry_ts, block=block_reason) for s in uniq]
     sig = _poi_signature(lines)
-    if _last_poi_sig.get(symbol) == sig:
-        return                                             # contenu utile inchangé → pas de réécriture
+    now = time.time()
+    if (_last_poi_sig.get(symbol) == sig
+            and now - _last_poi_write.get(symbol, 0.0) < _HEARTBEAT_S):
+        return                       # contenu utile inchangé ET battement récent → pas de réécriture
     _last_poi_sig[symbol] = sig
+    _last_poi_write[symbol] = now
     _atomic_write(os.path.join(bridge_dir, f"POI_{symbol}.txt"), "\n".join(lines) + ("\n" if lines else ""))

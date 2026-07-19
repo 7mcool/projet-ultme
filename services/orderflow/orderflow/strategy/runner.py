@@ -278,7 +278,10 @@ def _block_reason(bridge_dir: str) -> str:
     blocked, reason = risk_guards_mod.evaluate_zone(
         _num("zday_loss"), _num("zday_profit"),
         int(zstreak) if zstreak is not None else None,
-        open_positions=int((_num("zpos") or 0) + (_num("zpending") or 0)),
+        # DÉCISION UTILISATEUR 19/07 : le cap de simultanéité compte les positions REMPLIES
+        # uniquement — un ordre en attente n'est pas un risque et se pose sur toute zone valide
+        # (« placer partout, seuls quelques-uns passeront »). Fin des chaises musicales.
+        open_positions=int(_num("zpos") or 0),
         aggregate_r=aggregate_r,
         daily_stop_pct=DAILY_LOSS_STOP, daily_target_pct=DAILY_TARGET_HALT, loss_streak_max=LOSS_STREAK_MAX,
         cluster_max_positions=settings.strategy_cluster_max_positions,
