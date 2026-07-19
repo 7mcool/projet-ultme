@@ -10,6 +10,7 @@ from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand
 
+from . import scheduler
 from .config import settings
 from .db import init_db
 from .handlers import register_all
@@ -67,9 +68,11 @@ async def main() -> None:
     await set_commands(bot)
 
     log.info("OMNI Telegram bot démarré (polling). Environnement=%s", settings.environment)
+    brief_task = asyncio.create_task(scheduler.run(bot))   # briefs vocaux planifiés
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        brief_task.cancel()
         await bot.session.close()
 
 

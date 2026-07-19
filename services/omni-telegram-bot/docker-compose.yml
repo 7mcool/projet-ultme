@@ -7,9 +7,10 @@ services:
     env_file: .env
     volumes:
       - ./data:/app/data
-      # Lecture SEULE du pont MT5 : calendrier éco (NEWS_CAL.csv) + état compte (ACCT.txt)
-      # pour enrichir le brief vocal. :ro = le bot ne peut RIEN écrire côté trading.
-      - mt5common:/mt5data:ro
+      # Pont MT5 : lecture (calendrier éco, ACCT, TG_POS) + ÉCRITURE LIMITÉE au canal de
+      # commande manuel TG_CMD.txt (signé, démo-only, double confirmation côté bot,
+      # re-validation complète côté EA). Le code du bot n'écrit AUCUN autre fichier.
+      - mt5common:/mt5data
     # Tableau de bord : le bot lit trading-pg-db-1 via le reseau Docker de la base.
     networks:
       - default

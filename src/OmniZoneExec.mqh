@@ -845,6 +845,202 @@ void ZX_PruneLatches()
    }
 }
 
+//=== PONT DE COMMANDE TELEGRAM (actions MANUELLES uniquement, démo) ============================
+// Le moteur automatique n'est PAS concerné : il continue d'exécuter seul ses setups.
+// Fichiers Common : TG_CMD_ON.txt (1=actif) · TG_CMD_SECRET.txt (secret partagé bot↔EA) ·
+// TG_CMD.txt (une commande signée) · TG_CMD_RES.txt (réponses id;statut;détail, append) ·
+// TG_POS.txt (photo positions/ordres réels, export ~15 s).
+// Sécurité (dans l'ordre) : pont actif → format v1 → anti-rejeu (id) → signature SHA-256
+// (secret;payload) → péremption ±120 s → VERROU DÉMO DUR → validation par action (risque ≤ 1 %,
+// SL obligatoire du bon côté, ticket/symbole cohérents). Magic manuel DISTINCT du magic zone :
+// les trades manuels ne polluent jamais la mesure du moteur automatique.
+
+string g_tg_lastId="";
+
+ulong TG_Magic(string sym)
+{
+   ulong h=5381;
+   for(int i=0;i<StringLen(sym);i++) h=((h<<5)+h)+(ulong)StringGetCharacter(sym,i);
+   return 2900000000 + (h % 100000000);   // plage séparée de ZX_Magic (3.0e9+)
+}
+
+string TG_ReadAll(string name)
+{
+   int h=FileOpen(name,FILE_READ|FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
+   if(h==INVALID_HANDLE) return "";
+   string s="";
+   while(!FileIsEnding(h)) s+=FileReadString(h)+"\n";
+   FileClose(h);
+   StringTrimLeft(s); StringTrimRight(s);
+   return s;
+}
+
+bool TG_BridgeOn() { return StringToInteger(TG_ReadAll("TG_CMD_ON.txt"))==1; }
+
+string TG_Sha256Hex(string data)
+{
+   uchar src[],key[],out[];
+   StringToCharArray(data,src,0,StringLen(data),CP_UTF8);
+   if(CryptEncode(CRYPT_HASH_SHA256,src,key,out)<=0) return "";
+   string hex="";
+   for(int i=0;i<ArraySize(out);i++) hex+=StringFormat("%02x",out[i]);
+   return hex;
+}
+
+void TG_Result(string id,string status,string detail)
+{
+   int h=FileOpen("TG_CMD_RES.txt",FILE_READ|FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI|FILE_SHARE_READ|FILE_SHARE_WRITE);
+   if(h!=INVALID_HANDLE)
+   {
+      FileSeek(h,0,SEEK_END);
+      FileWriteString(h,id+";"+status+";"+detail+"\n");
+      FileClose(h);
+   }
+   FileDelete("TG_CMD.txt",FILE_COMMON);   // commande consommée, succès OU échec (jamais rejouée)
+   PrintFormat("[TG_CMD] %s -> %s (%s)",id,status,detail);
+}
+
+void TG_DoClose(string id,string sym,string tk)
+{
+   CTrade t; t.SetDeviationInPoints(50);
+   if(tk=="ALL")
+   {
+      int closed=0;
+      for(int i=PositionsTotal()-1;i>=0;i--)
+      {
+         ulong ticket=PositionGetTicket(i);
+         if(ticket>0 && PositionGetString(POSITION_SYMBOL)==sym && t.PositionClose(ticket)) closed++;
+      }
+      TG_Result(id,"OK",StringFormat("%d position(s) fermee(s) sur %s",closed,sym));
+      return;
+   }
+   ulong ticket=(ulong)StringToInteger(tk);
+   if(ticket==0 || !PositionSelectByTicket(ticket)) { TG_Result(id,"ERR","position introuvable"); return; }
+   if(PositionGetString(POSITION_SYMBOL)!=sym)      { TG_Result(id,"REFUSE","ticket/symbole incoherents"); return; }
+   if(t.PositionClose(ticket)) TG_Result(id,"OK","position fermee");
+   else TG_Result(id,"ERR",StringFormat("echec fermeture retcode=%d",(int)t.ResultRetcode()));
+}
+
+void TG_DoCancel(string id,string sym,string tk)
+{
+   CTrade t;
+   if(tk=="ALL")
+   {
+      int n=0;
+      for(int i=OrdersTotal()-1;i>=0;i--)
+      {
+         ulong ticket=OrderGetTicket(i);
+         if(ticket>0 && OrderGetString(ORDER_SYMBOL)==sym && t.OrderDelete(ticket)) n++;
+      }
+      TG_Result(id,"OK",StringFormat("%d ordre(s) annule(s) sur %s",n,sym));
+      return;
+   }
+   ulong ticket=(ulong)StringToInteger(tk);
+   if(ticket==0 || !OrderSelect(ticket))       { TG_Result(id,"ERR","ordre introuvable"); return; }
+   if(OrderGetString(ORDER_SYMBOL)!=sym)       { TG_Result(id,"REFUSE","ticket/symbole incoherents"); return; }
+   if(t.OrderDelete(ticket)) TG_Result(id,"OK","ordre annule");
+   else TG_Result(id,"ERR",StringFormat("echec annulation retcode=%d",(int)t.ResultRetcode()));
+}
+
+void TG_DoModify(string id,string sym,string tk,string slS,string tpS)
+{
+   ulong ticket=(ulong)StringToInteger(tk);
+   if(ticket==0 || !PositionSelectByTicket(ticket)) { TG_Result(id,"ERR","position introuvable"); return; }
+   if(PositionGetString(POSITION_SYMBOL)!=sym)      { TG_Result(id,"REFUSE","ticket/symbole incoherents"); return; }
+   double sl=StringToDouble(slS), tp=StringToDouble(tpS);
+   if(sl<=0.0) sl=PositionGetDouble(POSITION_SL);    // 0 = conserver la valeur actuelle
+   if(tp<=0.0) tp=PositionGetDouble(POSITION_TP);
+   bool isBuy=((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY);
+   double cur=isBuy?SymbolInfoDouble(sym,SYMBOL_BID):SymbolInfoDouble(sym,SYMBOL_ASK);
+   if(sl>0.0 && (( isBuy && sl>=cur) || (!isBuy && sl<=cur)))
+      { TG_Result(id,"REFUSE","SL du mauvais cote du prix"); return; }
+   CTrade t;
+   if(t.PositionModify(ticket,sl,tp)) TG_Result(id,"OK","SL/TP modifies");
+   else TG_Result(id,"ERR",StringFormat("echec modification retcode=%d",(int)t.ResultRetcode()));
+}
+
+void TG_DoOpen(string id,string sym,string dirS,string riskS,string slS)
+{
+   int dir=(dirS=="BUY")?1:((dirS=="SELL")?-1:0);
+   if(dir==0)                       { TG_Result(id,"REFUSE","sens invalide"); return; }
+   double risk=StringToDouble(riskS);
+   if(risk<=0.0 || risk>1.0)        { TG_Result(id,"REFUSE","risque hors limite (0<r<=1%)"); return; }
+   double slp=StringToDouble(slS);
+   if(slp<=0.0)                     { TG_Result(id,"REFUSE","SL obligatoire"); return; }
+   if(!SymbolSelect(sym,true))      { TG_Result(id,"ERR","symbole inconnu"); return; }
+   double price=(dir>0)?SymbolInfoDouble(sym,SYMBOL_ASK):SymbolInfoDouble(sym,SYMBOL_BID);
+   if(price<=0.0)                   { TG_Result(id,"ERR","pas de prix (marche ferme ?)"); return; }
+   if((dir>0 && slp>=price) || (dir<0 && slp<=price))
+                                    { TG_Result(id,"REFUSE","SL du mauvais cote du prix"); return; }
+   double lot=ZX_FlatLotSym(sym,dir,price,slp,risk);
+   if(lot<=0.0)                     { TG_Result(id,"ERR","lot incalculable (risque trop petit pour le lot minimum, ou marge)"); return; }
+   int d=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+   double tp=NormalizeDouble(price+dir*MathAbs(price-slp),d);   // TP FIX 1R (regle mesuree)
+   CTrade t; t.SetExpertMagicNumber(TG_Magic(sym)); t.SetDeviationInPoints(50);
+   bool ok=(dir>0)?t.Buy(lot,sym,0.0,slp,tp,"TG:"+id):t.Sell(lot,sym,0.0,slp,tp,"TG:"+id);
+   if(ok) TG_Result(id,"OK",StringFormat("%s %s %.2f lot @ marche, SL %s, TP 1R %s",
+            dirS,sym,lot,DoubleToString(slp,d),DoubleToString(tp,d)));
+   else   TG_Result(id,"ERR",StringFormat("echec ouverture retcode=%d",(int)t.ResultRetcode()));
+}
+
+void TG_ProcessCommand()
+{
+   if(!FileIsExist("TG_CMD.txt",FILE_COMMON)) return;
+   string raw=TG_ReadAll("TG_CMD.txt");
+   if(raw=="") { FileDelete("TG_CMD.txt",FILE_COMMON); return; }
+   if(!TG_BridgeOn()) { TG_Result("off","REFUSE","pont desactive (TG_CMD_ON != 1)"); return; }
+   string parts[];
+   if(StringSplit(raw,';',parts)<10) { TG_Result("fmt","ERR","format invalide"); return; }
+   string ver=parts[0], id=parts[1], tss=parts[2], uid=parts[3], action=parts[4], sym=parts[5];
+   string p1=parts[6], p2=parts[7], p3=parts[8], sig=parts[9];
+   if(ver!="v1")        { TG_Result(id,"ERR","version inconnue"); return; }
+   if(id==g_tg_lastId)  { FileDelete("TG_CMD.txt",FILE_COMMON); return; }   // anti-rejeu
+   string secret=TG_ReadAll("TG_CMD_SECRET.txt");
+   if(secret=="")       { TG_Result(id,"ERR","secret absent cote EA"); return; }
+   string payload=ver+";"+id+";"+tss+";"+uid+";"+action+";"+sym+";"+p1+";"+p2+";"+p3;
+   if(TG_Sha256Hex(secret+";"+payload)!=sig) { TG_Result(id,"REFUSE","signature invalide"); return; }
+   long ts=StringToInteger(tss);
+   if(MathAbs((long)TimeGMT()-ts)>120)       { TG_Result(id,"REFUSE","commande perimee (>2 min)"); return; }
+   g_tg_lastId=id;
+   if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO)
+                                             { TG_Result(id,"REFUSE","compte NON demo : pont verrouille"); return; }
+   if(action=="CLOSE")  { TG_DoClose(id,sym,p1);          return; }
+   if(action=="CANCEL") { TG_DoCancel(id,sym,p1);         return; }
+   if(action=="MODIFY") { TG_DoModify(id,sym,p1,p2,p3);   return; }
+   if(action=="OPEN")   { TG_DoOpen(id,sym,p1,p2,p3);     return; }
+   TG_Result(id,"ERR","action inconnue");
+}
+
+void TG_ExportPositions()
+{
+   int h=FileOpen("TG_POS.txt",FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
+   if(h==INVALID_HANDLE) return;
+   FileWriteString(h,StringFormat("T;%I64d\n",(long)TimeGMT()));
+   for(int i=PositionsTotal()-1;i>=0;i--)
+   {
+      ulong tk=PositionGetTicket(i); if(tk==0) continue;
+      string sym=PositionGetString(POSITION_SYMBOL);
+      int d=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+      bool isBuy=((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY);
+      FileWriteString(h,StringFormat("P;%I64u;%s;%s;%.2f;%s;%s;%s;%.2f\n",tk,sym,isBuy?"BUY":"SELL",
+         PositionGetDouble(POSITION_VOLUME),DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN),d),
+         DoubleToString(PositionGetDouble(POSITION_SL),d),DoubleToString(PositionGetDouble(POSITION_TP),d),
+         PositionGetDouble(POSITION_PROFIT)));
+   }
+   for(int i=OrdersTotal()-1;i>=0;i--)
+   {
+      ulong tk=OrderGetTicket(i); if(tk==0) continue;
+      string sym=OrderGetString(ORDER_SYMBOL);
+      int d=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+      string typ=EnumToString((ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE));
+      StringReplace(typ,"ORDER_TYPE_","");
+      FileWriteString(h,StringFormat("O;%I64u;%s;%s;%.2f;%s;%s;%s\n",tk,sym,typ,
+         OrderGetDouble(ORDER_VOLUME_CURRENT),DoubleToString(OrderGetDouble(ORDER_PRICE_OPEN),d),
+         DoubleToString(OrderGetDouble(ORDER_SL),d),DoubleToString(OrderGetDouble(ORDER_TP),d)));
+   }
+   FileClose(h);
+}
+
 //--- point d'entrée appelé depuis OnTick quand UseZoneFeed=true ---
 void OmniZoneExec_OnTick()
 {
@@ -853,6 +1049,7 @@ void OmniZoneExec_OnTick()
    if(owner) ZX_ExportBars();             // le master exporte la couverture ; un symbole hors registre exporte son chart
    ZX_SyncOrders();                       // le propriétaire unique synchronise ; les autres charts restent passifs
    if(owner) ZX_LogFills();               // une seule instance journalise chaque symbole
+   if(ZX_IsMasterChart()) TG_ProcessCommand();   // pont Telegram MANUEL (démo) : un seul exécuteur
    // Scans HistorySelect lourds (ACCT zone-only + capture des clôtures) : au plus 1×/15s (perf 24/7).
    if(owner && TimeCurrent()-g_zx_lastHeavy>=15)
    {
@@ -860,6 +1057,7 @@ void OmniZoneExec_OnTick()
       ZX_ExportAcct();
       ZX_LogCloses();
       ZX_PruneLatches();
+      if(ZX_IsMasterChart()) TG_ExportPositions();   // photo positions/ordres pour le menu Telegram
    }
 }
 

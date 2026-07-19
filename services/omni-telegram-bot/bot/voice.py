@@ -221,6 +221,8 @@ async def ai_narrative(snapshot: dict | None, ctx: dict | None = None) -> str | 
 # ---------------------------------------------------------------------------
 
 def build_shadow_report(snapshot: dict | None) -> str:
+    """Rapport /shadow en FRANÇAIS HUMAIN (demande utilisateur : « je comprends rien ») :
+    chaque notion est expliquée dans la ligne même, pas de jargon nu."""
     if not snapshot:
         return (
             "La base de mesure n'est pas joignable pour le moment. "
@@ -228,33 +230,62 @@ def build_shadow_report(snapshot: dict | None) -> str:
         )
     s = snapshot
     finals = int(s.get("final") or 0)
+    tp, sl_, exp = int(s.get("tp_hit") or 0), int(s.get("sl_hit") or 0), int(s.get("expired") or 0)
+    sum_r = s.get("sum_r", 0)
     lines = [
-        "🌑 Bilan Shadow du moteur zone (mesure honnête)",
+        "🌑 LE CARNET DE MESURE — en clair",
         "",
-        f"Nouveaux scénarios (24 h) : {s.get('new_24h', 0)}  ·  Total série : {s.get('total', 0)}",
-        f"⏳ Attendent leur prix d'entrée : {s.get('waiting_entry', 0)}",
-        f"👁️ Remplis, en observation : {s.get('observing', 0)} (remplis au total : {s.get('filled', 0)})",
+        "Une « idée de trade » = le système a repéré une zone intéressante et note ce que",
+        "donnerait le trade, pour apprendre. Voici où en sont ces idées :",
         "",
-        f"✅ Résultats définitifs : {finals}"
-        + (
-            f" — objectifs atteints {s.get('tp_hit', 0)} · stops {s.get('sl_hit', 0)}"
-            f" · expirés {s.get('expired', 0)} · somme {s.get('sum_r', 0)} R"
-            if finals else ""
-        ),
-        f"🚫 Jamais remplis (annulés) : {s.get('cancelled', 0)}",
-        f"⚠️ Ambigus exclus de la mesure : {s.get('ambiguous', 0)}",
-        f"🤖 Avis IA de sizing rendus : {s.get('ai_reviewed', 0)}",
-        f"🕐 Résolutions (24 h) : {s.get('resolved_24h', 0)}"
-        + (f" · dernière : {s.get('last_resolved'):%d/%m %H:%M}" if s.get("last_resolved") else ""),
+        f"🆕 Nouvelles idées depuis hier : {s.get('new_24h', 0)}   (total suivi : {s.get('total', 0)})",
+        "",
+        f"⏳ {s.get('waiting_entry', 0)} attendent le prix — l'ordre est posé DANS la zone ;",
+        "    tant que le prix ne vient pas nous chercher, il ne se passe rien (c'est la méthode).",
+        "",
+        f"👁️ {s.get('observing', 0)} sont en cours — le prix est venu, le trade est ouvert,",
+        "    on attend la fin : gagné (objectif touché), perdu (stop touché) ou expiré.",
+        "",
     ]
-    pf = s.get("profit_factor")
-    resolved = s.get("resolved")
+    if finals:
+        verdict = "positif" if float(sum_r or 0) > 0 else ("négatif" if float(sum_r or 0) < 0 else "neutre")
+        lines += [
+            f"✅ {finals} idées sont TERMINÉES : {tp} gagnée(s) · {sl_} perdue(s) · {exp} expirée(s)",
+            f"    Bilan de ces idées : {sum_r} R ({verdict}).",
+            "    → 1 R = ta mise de risque. Gagner 1 R = gagner ce que tu risquais.",
+        ]
+    else:
+        lines += [
+            "✅ Aucune idée terminée pour l'instant sur cette série — la mesure prend son temps,",
+            "    c'est normal et c'est voulu.",
+        ]
     lines += [
         "",
-        f"📜 Historique legacy : {resolved or 0} signaux résolus"
-        + (f" · facteur de profit {float(pf):.2f}" if pf is not None else " · PF pas encore calculable"),
+        f"🚫 {s.get('cancelled', 0)} annulée(s) : le prix n'est jamais venu dans la zone.",
+        "    On ne court pas après le prix — l'idée est simplement jetée, sans perte.",
+        f"⚠️ {s.get('ambiguous', 0)} écartée(s) : impossible à mesurer proprement",
+        "    (le gain ET la perte étaient possibles dans la même bougie) — on préfère",
+        "    l'écarter que tricher sur le résultat.",
         "",
-        "Ces chiffres servent à mesurer, pas à promettre un gain.",
+        f"🤖 Avis de dosage rendus par l'IA : {s.get('ai_reviewed', 0)}",
+        "    (l'IA propose seulement de RÉDUIRE la taille, jamais de choisir un trade).",
+    ]
+    if s.get("last_resolved"):
+        lines.append(f"🕐 Dernier pointage de la mesure : {s.get('last_resolved'):%d/%m %H:%M} UTC.")
+    pf = s.get("profit_factor")
+    resolved = s.get("resolved") or 0
+    if pf is not None:
+        lines += [
+            "",
+            f"📜 L'ancien système, mesuré sur {resolved} trades : facteur de profit {float(pf):.2f}.",
+            "    → au-dessus de 1.00 = gagnant, en dessous = perdant. C'est POUR ÇA qu'on a",
+            "    reconstruit sur la méthode des zones : l'ancien flux perdait, la mesure l'a dit.",
+        ]
+    lines += [
+        "",
+        "💡 Pourquoi tout mesurer ? Pour ne garder que ce qui marche VRAIMENT, preuve à",
+        "l'appui — jamais sur une impression. Ces chiffres mesurent, ils ne promettent rien.",
+        "👉 Tape sur « 🧠 Explique-moi » si tu veux que je te commente ce rapport.",
     ]
     return "\n".join(lines)
 
@@ -263,12 +294,20 @@ def build_shadow_report(snapshot: dict | None) -> str:
 # Envoi du brief vocal
 # ---------------------------------------------------------------------------
 
-async def send_summary(message: Message) -> None:
+async def make_narrative() -> str:
+    """Assemble le brief du moment (IA si possible, sinon template garanti sans chiffres)."""
     snapshot = await trading.shadow_snapshot()
     ctx = market_context.load_context(settings.mt5_files_dir)
-    narrative = await ai_narrative(snapshot, ctx) or build_narrative(snapshot, ctx)
+    return await ai_narrative(snapshot, ctx) or build_narrative(snapshot, ctx)
+
+
+async def deliver_brief(bot, chat_id: int, caption: str = "🎙️ Brief OMNI — les chiffres détaillés sont dans /shadow.") -> None:
+    """Génère et envoie le brief vocal à un chat donné (à la demande OU planifié).
+
+    Repli honnête : si la synthèse vocale échoue, le texte du brief part quand même."""
+    narrative = await make_narrative()
     if not settings.voice_tts_enabled:
-        await message.answer(narrative)
+        await bot.send_message(chat_id, narrative)
         return
 
     async with _voice_lock:
@@ -277,7 +316,7 @@ async def send_summary(message: Message) -> None:
         try:
             import edge_tts
 
-            await message.bot.send_chat_action(message.chat.id, "record_voice")
+            await bot.send_chat_action(chat_id, "record_voice")
             speech = edge_tts.Communicate(
                 narrative,
                 voice=settings.voice_tts_voice,
@@ -286,17 +325,23 @@ async def send_summary(message: Message) -> None:
             await speech.save(path)
             if not os.path.getsize(path):
                 raise RuntimeError("fichier vocal vide")
-            await message.answer_voice(
+            await bot.send_voice(
+                chat_id,
                 FSInputFile(path, filename="brief-omni.mp3"),
-                caption="🎙️ Brief OMNI — les chiffres détaillés sont dans /shadow.",
+                caption=caption,
             )
         except Exception as exc:
             log.warning("brief vocal indisponible: %s", type(exc).__name__)
-            await message.answer(
-                "Le son est temporairement indisponible. Voici le brief en texte :\n\n" + narrative
+            await bot.send_message(
+                chat_id,
+                "Le son est temporairement indisponible. Voici le brief en texte :\n\n" + narrative,
             )
         finally:
             try:
                 os.remove(path)
             except OSError:
                 pass
+
+
+async def send_summary(message: Message) -> None:
+    await deliver_brief(message.bot, message.chat.id)

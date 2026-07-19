@@ -5,6 +5,7 @@ position, changer le risque) viendront plus tard, via un pont de commande vers l
 """
 from __future__ import annotations
 
+import os
 import time
 
 from sqlalchemy import text
@@ -261,6 +262,25 @@ async def _build_snapshot() -> str:
 
     lines: list[str] = [f"ETAT LIVE OMNI (compte {env}, lecture seule) :"]
 
+    # COMPTE EN DIRECT : ACCT.txt est ecrit par l'EA en continu et monte en lecture seule
+    # dans ce conteneur — c'est le canal LE PLUS FRAIS, il fait foi sur l'etat du compte.
+    from . import market_context  # import local : aucun cycle au chargement du module
+    acct_path = os.path.join(settings.mt5_files_dir, "ACCT.txt")
+    acct = market_context.parse_acct(market_context.read_file(acct_path))
+    if acct.get("equity"):
+        try:
+            age_min = max(0, int((time.time() - os.path.getmtime(acct_path)) // 60))
+            age_txt = f"il y a {age_min} min" if age_min < 90 else f"il y a {age_min // 60} h"
+        except OSError:
+            age_txt = "age inconnu"
+        lines.append(
+            f"- COMPTE EN DIRECT (source EA, {age_txt} — CE canal fait foi) : "
+            f"equite {acct.get('equity')}$, solde {acct.get('balance')}$, "
+            f"positions zone ouvertes {acct.get('zpos', '0')}, ordres zone en attente "
+            f"{acct.get('zpending', '0')}, risque engage {acct.get('zrisk', '0')}%, "
+            f"resultat du jour {acct.get('zday_profit', '0')}%/-{acct.get('zday_loss', '0')}%."
+        )
+
     if d:
         wr = f"{round(100 * d['wins'] / d['closed'])}%" if d.get("closed") else "n/a"
         lines.append(
@@ -268,7 +288,14 @@ async def _build_snapshot() -> str:
             f"resultat cumule (toutes strategies) {d['cumulative']}$."
         )
     if sysd:
-        lines.append(f"- Fraicheur du flux : {_freshness(sysd.get('last_ingest'))}.")
+        lines.append(
+            f"- Fraicheur du JOURNAL LEGACY forward_trades (pas du systeme entier) : "
+            f"{_freshness(sysd.get('last_ingest'))}. Un journal legacy en retard est NORMAL "
+            f"le week-end ou depuis la refonte zone — ne dis pas que tu n'as pas d'acces live "
+            f"tant que le COMPTE EN DIRECT ci-dessus est frais."
+        )
+    if zone and zone.get("latest"):
+        lines.append(f"- Dernier scenario zone cree : {zone['latest']:%d/%m %H:%M} UTC.")
     if zone:
         lines.append(
             "- Moteur ZONE (mesure shadow) : "

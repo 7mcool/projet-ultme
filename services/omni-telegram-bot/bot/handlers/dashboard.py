@@ -80,7 +80,7 @@ async def cb_shadow(cq: CallbackQuery) -> None:
         await safe_edit(cq, NOT_CONNECTED, keyboards.back_menu())
         await cq.answer()
         return
-    await safe_edit(cq, texts.esc(build_shadow_report(snapshot)), keyboards.back_menu())
+    await safe_edit(cq, texts.esc(build_shadow_report(snapshot)), keyboards.shadow_menu())
     await cq.answer()
 
 

@@ -38,7 +38,7 @@ async def cmd_status(message: Message) -> None:
 async def cmd_shadow(message: Message) -> None:
     await message.answer(
         texts.esc(build_shadow_report(await trading.shadow_snapshot())),
-        reply_markup=keyboards.back_menu(),
+        reply_markup=keyboards.shadow_menu(),
     )
 
 
@@ -93,17 +93,5 @@ async def cmd_history_trades(message: Message) -> None:
     await message.answer("\n".join(lines), reply_markup=keyboards.back_menu())
 
 
-@router.message(Command("trading"))
-async def cmd_trading(message: Message, is_admin: bool = False) -> None:
-    if not is_admin:
-        await message.answer("Commande réservée aux administrateurs.")
-        return
-    await message.answer(
-        "<b>Contrôle des trades</b>\n\n"
-        "Options prévues : ouvrir, fermer et modifier une position.\n"
-        "État actuel : <b>verrouillé en mode Shadow</b>.\n\n"
-        "Aucune commande n'est envoyée à MT5 tant que le pont signé, la limitation au compte démo "
-        "et la double confirmation ne sont pas installés. Ce verrou évite qu'un message incomplet "
-        "ou usurpé devienne un ordre.",
-        reply_markup=keyboards.back_menu(),
-    )
+# NOTE : /trading est désormais géré par handlers/trading_ctl.py (pont signé + double
+# confirmation + rôle trader). L'ancien écran « verrouillé en mode Shadow » est retiré.

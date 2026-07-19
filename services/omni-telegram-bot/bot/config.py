@@ -21,6 +21,12 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_admin_ids: str = ""
     telegram_readonly_ids: str = ""
+    # IDs autorisés à TRADER depuis Telegram (actions manuelles : ouvrir/fermer/modifier).
+    # Les admins sont implicitement traders. L'oncle doit être listé ici pour trader.
+    telegram_trader_ids: str = ""
+    # Secret du pont de commande bot→EA (hex aléatoire, MÊME valeur que TG_CMD_SECRET.txt
+    # côté MT5). Vide = pont désactivé.
+    tg_cmd_secret: str = ""
 
     deepseek_api_key: str = ""
     deepseek_model: str = "deepseek-chat"
@@ -43,6 +49,10 @@ class Settings(BaseSettings):
     # Brief vocal rédigé par l'IA (texte raconté, jamais de chiffres — garde stricte +
     # repli template si l'IA est indisponible ou laisse passer un chiffre).
     voice_ai_narrative: bool = True
+    # Briefs AUTOMATIQUES (heure locale Bénin UTC+1) envoyés à tous les IDs autorisés.
+    voice_brief_enabled: bool = True
+    voice_brief_hours: str = "07:00,13:00,20:00"
+    voice_brief_utc_offset: int = 1
 
     @property
     def admin_ids(self) -> set[int]:
@@ -52,6 +62,11 @@ class Settings(BaseSettings):
     def readonly_ids(self) -> set[int]:
         # Les admins sont implicitement autorises en lecture.
         return _parse_ids(self.telegram_readonly_ids) | self.admin_ids
+
+    @property
+    def trader_ids(self) -> set[int]:
+        # Les admins tradent toujours ; les autres doivent être listés explicitement.
+        return _parse_ids(self.telegram_trader_ids) | self.admin_ids
 
     @property
     def allowed_ids(self) -> set[int]:

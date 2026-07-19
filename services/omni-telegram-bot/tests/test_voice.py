@@ -49,16 +49,18 @@ def test_count_phrase_grammar():
     assert not has_digits(count_phrase(1234, "ordre", "ordres"))
 
 
-def test_shadow_report_is_complete_with_numbers():
+def test_shadow_report_is_complete_and_human_readable():
     text = build_shadow_report(SNAPSHOT)
-    # tous les statuts sont visibles, y compris ceux qu'on exclut des stats
-    assert "Attendent leur prix" in text and "6" in text
-    assert "en observation" in text and "7" in text
-    assert "Jamais remplis" in text and "2" in text
-    assert "Ambigus exclus" in text and "1" in text
-    assert "objectifs atteints 1" in text
-    assert "915" in text and "0.88" in text
-    assert "pas à promettre un gain" in text
+    # tous les statuts sont visibles ET expliqués en français humain (refonte 19/07)
+    assert "idée de trade" in text                      # la notion est définie dans le rapport
+    assert "6 attendent le prix" in text
+    assert "7 sont en cours" in text
+    assert "1 gagnée(s) · 1 perdue(s) · 1 expirée(s)" in text
+    assert "2 annulée(s)" in text and "jamais venu" in text
+    assert "1 écartée(s)" in text                       # les ambigus restent visibles
+    assert "1 R = ta mise de risque" in text            # le R est expliqué
+    assert "915" in text and "0.88" in text             # l'historique legacy chiffré reste là
+    assert "ne promettent rien" in text
 
 
 def test_shadow_report_safe_fallback():

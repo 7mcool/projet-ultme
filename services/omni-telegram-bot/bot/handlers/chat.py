@@ -136,6 +136,22 @@ async def chat_analyze(cq: CallbackQuery, state: FSMContext) -> None:
     )
 
 
+@router.callback_query(F.data == "chat:explain_shadow")
+async def chat_explain_shadow(cq: CallbackQuery, state: FSMContext) -> None:
+    await cq.answer("Je regarde le rapport…")
+    await state.set_state(Chat.active)
+    from ..voice import build_shadow_report  # import local : évite le cycle chat↔voice
+    report = build_shadow_report(await trading.shadow_snapshot())
+    await _run_ai(
+        cq.message,
+        "Voici mon rapport de mesure Shadow. Commente-le pour moi comme un coach patient : "
+        "qu'est-ce qui compte vraiment là-dedans, qu'est-ce qui est bon signe ou mauvais signe, "
+        "et qu'est-ce que je dois simplement laisser tourner ? Français simple, pas de jargon, "
+        "aucune promesse de gain.\n\n" + report,
+        remember=False,
+    )
+
+
 @router.callback_query(F.data == "chat:explain_trade")
 async def chat_explain_trade(cq: CallbackQuery, state: FSMContext) -> None:
     await cq.answer()
