@@ -1,5 +1,20 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-19 (~11h25 UTC) : « ✋ PRENDRE CE PLAN » — un signal étudié se prend en UN bouton (ordre limite exact), et ✏️ SL/TP modifiable.** (commit `ebe0c4e`, déployé)
+> - Chaque message **📡 SIGNAL** porte désormais le bouton **« ✋ Prendre CE plan (ordre limite) »** :
+>   tu choisis le risque (un quart / un demi / un pourcent), et l'ordre LIMITE part à l'ENTRÉE EXACTE
+>   du plan avec son SL et le TP fixe 1R — fidèle à la méthode (le prix vient te chercher, pas
+>   d'entrée marché approximative). L'EA refuse net si le prix a déjà dépassé l'entrée (« plan
+>   dépassé »). Mêmes protections que tout le pont (signature, démo, garde-fous, plafond manuel).
+> - **✏️ Modifier SL/TP** d'une position depuis 🎮 /trading (zéro = garder la valeur), double
+>   confirmation, péremption cinq minutes.
+> - **Trouvaille du test réel** : la commande a traversé toute la chaîne et s'est fait refuser par
+>   `BLOCK_ACCOUNT_EXPOSURE` — les garde-fous s'appliquent bien au manuel, ET tes **seize positions
+>   héritées saturent le plafond de risque du compte (quatre pourcents)**. Tant qu'elles sont là,
+>   les NOUVELLES entrées (manuelles comme automatiques) seront refusées par l'EA. **Décision à
+>   toi** : fermer du legacy depuis 🎮 (boutons ❌) pour libérer la place — ou assumer de garder
+>   ces positions et le blocage des nouvelles entrées.
+
 > **>>> 2026-07-19 (~11h15 UTC) : TELEGRAM NIVEAU 2 — trading manuel pour toi + ton oncle, /shadow compréhensible, briefs auto, le tout passé en revue adversariale et durci.** (commits `0b53ce0` → `726b559`, déployé, 25/25 tests conteneur)
 >
 > **🎮 TRADING MANUEL depuis Telegram (la grande nouveauté)** — toi ET ton oncle (rôle trader) :
