@@ -1,6 +1,22 @@
 # Audit securite/coherence - rapport unique
 
-> **>>> 2026-07-19 (~03h35 UTC) : EXÉCUTION DÉMO ARMÉE sur feu vert utilisateur — premiers ordres zone posés.**
+> **>>> 2026-07-19 (~04h55 UTC) : TELEGRAM REFONDU ET DÉPLOYÉ — voix féminine, brief raconté sans chiffres, shadow complet, IA qui connaît OMNI.**
+> Sur demande utilisateur (« va plus profond avec telegram ») — commit `c20a210`, déployé VPS,
+> **20/20 tests passés DANS le conteneur** (aiogram réel), bot en polling :
+> - **🎙️ Brief vocal** : voix **féminine** (fr-FR-DeniseNeural) ; fini le tableau de bord lu à voix
+>   haute — un texte raconté, informatif, **zéro chiffre garanti** (rédigé par DeepSeek avec garde
+>   stricte anti-chiffres ; repli template qualitatif « aucun/quelques/plusieurs » si l'IA fuite un
+>   chiffre ou est down). Les chiffres exacts restent dans /shadow.
+> - **🌑 /shadow COMPLET** (l'ancien résumé était incomplet) : tous les statuts visibles — attente de
+>   prix, en observation, TP/SL/expirés + somme R, **jamais remplis (annulés)** et **ambigus exclus**
+>   (les catégories qu'on cachait), fills, résolutions 24 h + dernière, avis IA, PF legacy.
+> - **🧠 IA intégrée** : la branche bot-ai-context est absorbée (conflit trading.py réconcilié à la
+>   main) — l'IA du chat porte l'identité OMNI (méthode zones, charte ancrage honnête, 16 instruments,
+>   démo armée, limite-only) et voit l'**état live** (24 h, moteur zone, garde-fous, fraîcheur flux,
+>   verdict sizing) **à chaque message** (cache 45 s, timeout 5 s, jamais bloquant).
+> - **☰ Menus** : + « Bilan Shadow » et « Santé des sources » au menu principal.
+> À toi de tester : `/vocal` (la voix), `/shadow` (le rapport), et pose une question au chat — l'IA
+> doit répondre en connaissant ton système, pas comme un chatbot externe.
 > `ZONE_LIVE.txt` passé à **1** (annoté). Réaction en 21 s : l'EA a posé **2 BUY LIMIT crypto** —
 > BTCUSDm 0.05 lot @ 64221.25 (SL 63670.90 / TP 64771.60) et ETHUSDm 1.49 @ 1835.57 (SL 1815.45 /
 > TP 1855.70), `zpending=2`, risque engagé 0.575 % (~0.29 %/trade : fail-safe IA défensif actif).
