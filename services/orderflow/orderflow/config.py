@@ -106,6 +106,14 @@ class Settings(BaseSettings):
     strategy_digest_hour_utc: int = -1         # heure UTC d'émission du digest quotidien (-1 = off).
     strategy_digest_days: int = 1              # fenêtre (jours) du digest.
 
+    # --- Boucle MESURE→GATE (B1) : la mesure gouverne enfin. En OBSERVATION par défaut (journalise les
+    #     briques mesurées perdantes SANS agir) ; strategy_gate_enabled=True passe leurs tags en SHADOW
+    #     (cessent de piloter un ordre, restent mesurés). Fidèle à « nouvel outil → observation d'abord ». ---
+    strategy_gate_enabled: bool = False        # False = observe/log seulement ; True = shadow des briques perdantes.
+    strategy_gate_days: int = 90               # fenêtre d'issues RÉSOLUES pour juger une brique (par tag).
+    strategy_gate_min_n: int = 30              # sous ce n : on MESURE, aucun retrait a priori.
+    strategy_gate_pf_floor: float = 1.0        # PF plancher ; sous ce seuil (n>=min_n) → brique en shadow.
+
     # --- Futures crypto : OBSERVATION shadow (OI / funding / liquidations). Requiert crypto_market=futures_usdt ---
     crypto_futures_observe: bool = False       # True = souscrit @forceOrder + @markPrice et poll openInterest (shadow).
     crypto_oi_poll_seconds: int = 60           # cadence de sondage REST de l'open interest.

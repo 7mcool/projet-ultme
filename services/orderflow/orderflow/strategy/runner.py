@@ -24,6 +24,7 @@ from ..storage import Storage
 from . import bars as bars_mod
 from . import dxy_synth as dxy_synth_mod
 from . import feeds as feeds_mod
+from . import gate as gate_mod
 from . import lifecycle as lifecycle_mod
 from . import notify as notify_mod
 from . import ai as ai_mod
@@ -43,6 +44,8 @@ _news_held: set[str] = set()          # symboles dont un trade est actuellement 
 _setup_cache: dict[str, dict] = {}    # symbole → {zone_id: Setup} : STABILISE le POI (ordres non re-posés à chaque clignotement)
 _placed_notified: set[str] = set()    # zone_ids déjà notifiés « ORDRE PLACÉ » (PERSISTÉ → pas de doublon au redémarrage)
 _lot_warned: set[str] = set()         # zone_ids déjà notifiés « ordre non dimensionné » (LOT_OR_MARGIN, 1×/setup)
+_gate_shadow_tags: set[str] = set()   # briques (tags) mesurées perdantes → SHADOW (rempli SEULEMENT si strategy_gate_enabled)
+_gate_logged_reasons: dict[str, str] = {}   # dernier verdict journalisé par tag (anti-spam de log du gate)
 
 
 def _load_placed(path: str) -> set[str]:
@@ -177,27 +180,31 @@ def _block_reason(bridge_dir: str) -> str:
     """Double-garde côté Python (le feed porte block=<raison>, l'EA annule/skip les pending).
     Source UNIQUE des portes compte (zone) = risk_guards.evaluate_zone : loss/target/streak + cluster/exposition."""
     # NEWS KILL-SWITCH (mesuré +13-15R) : AI_NEWS<=seuil = news HIGH ±90min → rester DEHORS (pas sizer).
-    if settings.strategy_news_kill_below > 0:
+    # Le FAIL-SAFE (feed exigé → bloquer si absent/vide/illisible/figé) ne dépend PAS du seuil : désactiver
+    # le seuil (kill_below=0) ne doit JAMAIS désactiver le fail-safe en silence (finding #12).
+    require_feed = settings.strategy_news_require_feed
+    if settings.strategy_news_kill_below > 0 or require_feed:
         path = os.path.join(bridge_dir, "AI_NEWS.txt")
         # AI_NEWS est une valeur simple ("0.6") ; on relit brut.
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                nv = float(f.read().strip().split("|")[0] or 1.0)
-            if nv <= settings.strategy_news_kill_below:
+                raw = f.read().strip()
+            if not raw:                                 # fichier PRÉSENT mais VIDE/blanc = illisible, pas "safe" (finding #4)
+                raise ValueError("AI_NEWS vide")
+            nv = float(raw.split("|")[0])
+            if settings.strategy_news_kill_below > 0 and nv <= settings.strategy_news_kill_below:
                 return "BLOCK_NEWS"
-        except (OSError, ValueError):
-            # FAIL-SAFE : si on EXIGE le feed news (live) et qu'il est absent/illisible → BLOQUER plutôt
-            # que trader à l'aveugle. Le kill-switch ne doit JAMAIS s'effacer en silence.
-            if settings.strategy_news_require_feed:
-                return "BLOCK_NEWS_STALE"
-        else:
             # feed lu correctement : en mode "feed exigé", vérifier aussi sa FRAÎCHEUR (feed figé = protection illusoire).
-            if settings.strategy_news_require_feed:
+            if require_feed:
                 try:
                     if (time.time() - os.path.getmtime(path)) / 60.0 > settings.strategy_news_max_age_min:
                         return "BLOCK_NEWS_STALE"
                 except OSError:
                     return "BLOCK_NEWS_STALE"
+        except (OSError, ValueError):
+            # FAIL-SAFE : feed absent/vide/illisible ET exigé (live) → BLOQUER plutôt que trader à l'aveugle.
+            if require_feed:
+                return "BLOCK_NEWS_STALE"
 
     # Portes compte sur les métriques ZONE-ONLY écrites par l'EA dans ACCT.txt (indépendantes du legacy).
     acct = _read_kv(bridge_dir, "ACCT.txt")
@@ -247,6 +254,33 @@ async def _ai_followup(s) -> None:
             await notify_mod.send(f"{tag} · <b>{s.symbol}</b>\n{comment}")
     except Exception as e:  # noqa: BLE001
         log.warning("ai followup %s: %s", s.symbol, type(e).__name__)
+
+
+async def _refresh_gate(storage: Storage) -> None:
+    """Boucle MESURE→GATE (B1) : rend VRAI « la mesure gouverne ».
+
+    Lit les issues RÉSOLUES par brique (tag) et calcule un verdict par brique (gate.gate_map). Journalise
+    chaque bascule. En OBSERVATION (défaut) `_gate_shadow_tags` reste VIDE → aucun effet sur les ordres ;
+    si strategy_gate_enabled, les tags mesurés perdants (n>=min_n, PF<plancher) y entrent et process_symbol
+    les passe en SHADOW dans le feed (cessent de piloter un ordre, restent écrits/mesurés). Ne tue jamais la boucle."""
+    try:
+        by_tag = await storage.resolved_outcomes_by_tag(settings.strategy_gate_days)
+    except Exception as e:  # noqa: BLE001 — le gate ne doit jamais tuer la boucle
+        log.warning("gate: %s", type(e).__name__)
+        return
+    if not by_tag:
+        return
+    verdicts = gate_mod.gate_map(by_tag, min_n=settings.strategy_gate_min_n,
+                                 pf_floor=settings.strategy_gate_pf_floor)
+    for tag, v in verdicts.items():
+        if not v.enabled and _gate_logged_reasons.get(tag) != v.reason:
+            log.warning("GATE %s brique '%s' : %s (n=%d PF=%.2f exp=%+.3f)",
+                        "SHADOW" if settings.strategy_gate_enabled else "OBSERVE→would-shadow",
+                        tag, v.reason, v.n, v.pf, v.expectancy_r)
+        _gate_logged_reasons[tag] = v.reason
+    _gate_shadow_tags.clear()
+    if settings.strategy_gate_enabled:
+        _gate_shadow_tags.update(t for t, v in verdicts.items() if not v.enabled)
 
 
 async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: float) -> None:
@@ -301,7 +335,8 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     momentary_ids = {s.zone_id for s in setups}
     poi_setups = list(setups) + [cache[zid] for zid in list(cache)
                                  if zid in state and zid not in momentary_ids]
-    feeds_mod.write_feeds(settings.crypto_bridge_dir, symbol, bias, poi_setups, expiry_ts, block_reason=block_reason)
+    feeds_mod.write_feeds(settings.crypto_bridge_dir, symbol, bias, poi_setups, expiry_ts,
+                          block_reason=block_reason, shadow_tags=_gate_shadow_tags)
 
     # TRANSPARENCE : si un setup armé est RETENU par le kill-switch news, on AVERTIT dans Telegram (1× par fenêtre)
     # au lieu de laisser l'utilisateur face à un silence. Reprise notifiée quand la fenêtre passe.
@@ -377,6 +412,7 @@ async def main() -> None:
     lot_path = os.path.join(bd, "lot_warned.json")
     cache_path = os.path.join(bd, "setup_cache.json")
     cursor_path = os.path.join(bd, "ev_cursor.json")
+    digest_day_path = os.path.join(bd, "digest_day.json")   # jour (ordinal UTC) du dernier digest émis (persisté, finding #1)
     state = lifecycle_mod.load(state_path)
     _placed_notified.update(_load_placed(placed_path))   # PERSISTÉ → pas de « ORDRE PLACÉ » en double au redémarrage
     _lot_warned.update(_load_placed(lot_path))           # idem « ordre non dimensionné » (finding #8)
@@ -389,11 +425,13 @@ async def main() -> None:
     log.info("Cerveau stratégie zone-based démarré : %s (ZONE_EVENTS baseline=%d, suivis=%d)",
              ", ".join(symbols), ev_cursor, len(state))
     last_refresh = 0.0
-    last_digest_day = None                             # jour UTC du dernier digest v2 émis (anti-doublon)
+    last_digest_day = _load_int(digest_day_path, 0)    # jour (ordinal UTC) du dernier digest émis — PERSISTÉ (survit au redémarrage, finding #1)
     last_health = 0.0
     while True:
         now = time.time()
         do_refresh = (now - last_refresh) >= settings.strategy_refresh_seconds
+        if do_refresh:
+            await _refresh_gate(storage)               # MESURE→GATE (B1) : verdicts par brique AVANT de (ré)écrire les feeds
         for sym in symbols:
             ins = get(sym)
             # crypto : ré-arme à chaque tour (order flow) ; forex/métaux : seulement au refresh
@@ -510,13 +548,23 @@ async def main() -> None:
         # DIGEST v2 quotidien (mesure honnête) émis PAR LE RUNNER : 1×/jour à l'heure UTC choisie, sans cron externe.
         if settings.strategy_digest_hour_utc >= 0:
             _u = dt.datetime.now(dt.timezone.utc)
-            if _u.hour == settings.strategy_digest_hour_utc and last_digest_day != _u.date():
-                last_digest_day = _u.date()
+            _today = _u.date().toordinal()
+            if _u.hour == settings.strategy_digest_hour_utc and last_digest_day != _today:
                 try:
                     _st = await storage.digest_stats(settings.strategy_digest_days)
-                    if _st is not None:
+                    if _st is not None and _st.get("schema_error"):
+                        # SCHÉMA DÉGRADÉ : NE PAS publier un « aucun trade » rassurant (mesure fausse) — alerter (finding #3/#11).
+                        log.critical("digest quotidien: schéma dégradé → digest supprimé (mesure indisponible)")
+                        await notify_mod.send("⚠️ <b>Digest OMNI v2 supprimé</b> — schéma base dégradé, "
+                                              "mesure indisponible. À corriger avant de se fier aux chiffres.")
+                        last_digest_day = _today                       # alerte envoyée 1×/jour (pas de martèlement)
+                        _save_int(digest_day_path, last_digest_day)
+                    elif _st is not None:
                         await notify_mod.send(notify_mod.format_digest(_st, settings.strategy_digest_days))
+                        last_digest_day = _today                       # marqué SEULEMENT après envoi réussi (finding #2)
+                        _save_int(digest_day_path, last_digest_day)    # persisté → pas de doublon au redémarrage (finding #1)
                         log.info("digest quotidien v2 émis (n=%s)", _st.get("n"))
+                    # _st is None (pool momentanément absent) → NON marqué : nouvel essai au tour suivant (finding #2)
                 except Exception as e:  # noqa: BLE001 — le digest ne doit jamais tuer la boucle
                     log.warning("digest quotidien: %s", type(e).__name__)
         if now - last_health >= 30:

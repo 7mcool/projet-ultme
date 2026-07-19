@@ -28,7 +28,7 @@ def poi_line(s: Setup, generated_ts: int, expiry_ts: int, block: str = "") -> st
 
 
 def write_feeds(bridge_dir: str, symbol: str, bias: Bias, setups: list[Setup],
-                expiry_ts: int, block_reason: str = "") -> None:
+                expiry_ts: int, block_reason: str = "", shadow_tags: set[str] | None = None) -> None:
     if not bridge_dir:
         return
     bias_txt = f"d1={bias.d1}|h4={bias.h4}|dir={bias.direction}|veto={1 if bias.veto else 0}|note={bias.note}"
@@ -37,5 +37,15 @@ def write_feeds(bridge_dir: str, symbol: str, bias: Bias, setups: list[Setup],
     seen: set[str] = set()
     uniq = [s for s in setups if not (s.zone_id in seen or seen.add(s.zone_id))]   # dedup défensif par setup_id
     generated_ts = int(time.time() * 1000)
-    lines = [poi_line(s, generated_ts, expiry_ts, block=block_reason) for s in uniq]
+
+    def _blk(s: Setup) -> str:
+        # blocage compte (par symbole) prioritaire ; sinon SHADOW par brique si la mesure l'a désactivée (gate B1) :
+        # l'ordre n'est PAS posé mais le setup reste écrit/mesuré. shadow_tags vide (défaut/observation) = aucun effet.
+        if block_reason:
+            return block_reason
+        if shadow_tags and s.tag in shadow_tags:
+            return "SHADOW_GATE"
+        return ""
+
+    lines = [poi_line(s, generated_ts, expiry_ts, block=_blk(s)) for s in uniq]
     _atomic_write(os.path.join(bridge_dir, f"POI_{symbol}.txt"), "\n".join(lines) + ("\n" if lines else ""))
