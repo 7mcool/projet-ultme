@@ -226,12 +226,15 @@ async def cb_take_signal(cq: CallbackQuery) -> None:
     b.button(text="🚫 Laisser passer", callback_data="tg:refresh")
     b.adjust(1)
     await cq.message.answer(
-        "✋ <b>Prendre CE plan (ordre limite, démo)</b>\n\n"
+        "✋ <b>Prendre CE plan (démo)</b>\n\n"
         f"• {texts.esc(symbol)} <b>{side}</b>\n"
-        f"• Entrée limite : <b>{texts.esc(entry)}</b> (le prix doit venir te chercher)\n"
+        f"• Entrée du plan : <b>{texts.esc(entry)}</b>\n"
         f"• Stop (SL) : <b>{texts.esc(sl)}</b>\n"
         f"• TP : 1R automatique (règle mesurée)\n\n"
-        "Choisis ton risque — l'EA re-validera tout (démo, garde-fous, prix pas déjà dépassé) :",
+        "L'EA choisira le TYPE d'ordre selon où est le prix : <b>LIMITE</b> si le prix doit "
+        "revenir à l'entrée (repli), <b>STOP</b> s'il ne l'a pas encore atteinte (cassure) — "
+        "le verdict te dira lequel a été posé.\n"
+        "Choisis ton risque — l'EA re-validera tout (démo, garde-fous compte) :",
         reply_markup=b.as_markup(),
     )
     await cq.answer()

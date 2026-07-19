@@ -407,5 +407,5 @@ def signal_keyboard(s) -> dict | None:
     if len(data.encode()) > 64:
         return None
     return {"inline_keyboard": [[
-        {"text": "✋ Prendre CE plan (ordre limite)", "callback_data": data},
+        {"text": "✋ Prendre CE plan (limite/stop auto)", "callback_data": data},
     ]]}

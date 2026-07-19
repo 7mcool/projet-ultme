@@ -1035,19 +1035,32 @@ void TG_DoLimit(string id,string sym,string dirS,string riskS,string p3)
    if(!SymbolSelect(sym,true))   { TG_Result(id,"ERR","symbole inconnu"); return; }
    double ask=SymbolInfoDouble(sym,SYMBOL_ASK), bid=SymbolInfoDouble(sym,SYMBOL_BID);
    if(ask<=0.0 || bid<=0.0)      { TG_Result(id,"ERR","pas de prix (marche ferme ?)"); return; }
-   // Un LIMITE doit etre du bon cote du prix courant ; sinon le plan est deja depasse.
-   if((dir>0 && entry>=ask) || (dir<0 && entry<=bid))
-                                 { TG_Result(id,"REFUSE","prix deja au-dela de l'entree du plan : limite impossible (plan depasse)"); return; }
+   // Choix AUTO du type d'ordre selon la position du prix vs l'entree du plan (prise MANUELLE
+   // d'un signal etudie par l'humain — decision utilisateur 19/07 : limite ET stop possibles) :
+   //   ACHAT  : prix AU-DESSUS de l'entree -> LIMITE (repli) ; prix EN-DESSOUS -> STOP (cassure).
+   //   VENTE  : symetrique. Le verdict indique le type reellement pose.
+   bool useStop=(dir>0 && entry>ask) || (dir<0 && entry<bid);
    double lot=ZX_FlatLotSym(sym,dir,entry,slp,risk);
    if(lot<=0.0)                  { TG_Result(id,"ERR","lot incalculable (risque trop petit pour le lot minimum, ou marge)"); return; }
    int d=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
    double tp=NormalizeDouble(entry+dir*MathAbs(entry-slp),d);   // TP FIX 1R (regle mesuree)
    CTrade t; t.SetExpertMagicNumber(TG_Magic(sym)); t.SetDeviationInPoints(50);
-   bool ok=(dir>0)?t.BuyLimit(lot,entry,sym,slp,tp,ORDER_TIME_GTC,0,"TG:"+id)
-                  :t.SellLimit(lot,entry,sym,slp,tp,ORDER_TIME_GTC,0,"TG:"+id);
-   if(ok) TG_Result(id,"OK",StringFormat("%s LIMIT %s %.2f lot @ %s, SL %s, TP 1R %s",
-            dirS,sym,lot,DoubleToString(entry,d),DoubleToString(slp,d),DoubleToString(tp,d)));
-   else   TG_Result(id,"ERR",StringFormat("echec pose limite retcode=%d",(int)t.ResultRetcode()));
+   bool ok; string typ;
+   if(useStop)
+   {
+      ok=(dir>0)?t.BuyStop(lot,entry,sym,slp,tp,ORDER_TIME_GTC,0,"TG:"+id)
+                :t.SellStop(lot,entry,sym,slp,tp,ORDER_TIME_GTC,0,"TG:"+id);
+      typ="STOP (cassure : le prix n'a pas encore atteint l'entree)";
+   }
+   else
+   {
+      ok=(dir>0)?t.BuyLimit(lot,entry,sym,slp,tp,ORDER_TIME_GTC,0,"TG:"+id)
+                :t.SellLimit(lot,entry,sym,slp,tp,ORDER_TIME_GTC,0,"TG:"+id);
+      typ="LIMITE (repli : le prix doit revenir a l'entree)";
+   }
+   if(ok) TG_Result(id,"OK",StringFormat("%s %s %.2f lot @ %s, SL %s, TP 1R %s — type %s",
+            dirS,sym,lot,DoubleToString(entry,d),DoubleToString(slp,d),DoubleToString(tp,d),typ));
+   else   TG_Result(id,"ERR",StringFormat("echec pose ordre retcode=%d (trop proche du prix ?)",(int)t.ResultRetcode()));
 }
 
 void TG_ProcessCommand()
