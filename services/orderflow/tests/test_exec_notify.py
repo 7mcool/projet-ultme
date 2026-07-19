@@ -1,6 +1,58 @@
 """Tests du flux EXÉCUTÉ : notifs ordre placé / non-dimensionné / trade clôturé / digest + result_r + persist placed."""
+import asyncio
+
+from orderflow.config import settings
 from orderflow.strategy import notify
 from orderflow.strategy import runner
+
+
+class _Resp:
+    def __init__(self, status_code):
+        self.status_code = status_code
+        self.text = "Bad Request" if status_code != 200 else "ok"
+
+
+class _FakeClient:
+    """Client httpx factice : enregistre chaque POST ; statut piloté par la sequence de classe."""
+    calls: list = []
+    statuses: list = [200]
+
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, url, data=None):
+        _FakeClient.calls.append(data)
+        i = len(_FakeClient.calls) - 1
+        return _Resp(_FakeClient.statuses[i] if i < len(_FakeClient.statuses) else 200)
+
+
+def _arm(monkeypatch, statuses):
+    monkeypatch.setattr(settings, "strategy_telegram_bot_token", "TESTTOKEN")
+    monkeypatch.setattr(settings, "strategy_telegram_chat_ids", "123")
+    _FakeClient.calls = []
+    _FakeClient.statuses = statuses
+    monkeypatch.setattr(notify.httpx, "AsyncClient", _FakeClient)
+
+
+def test_send_falls_back_to_plain_text_on_400(monkeypatch):
+    # HTML malforme → Telegram 400 : le message ne doit PAS etre perdu, mais renvoye SANS parse_mode.
+    _arm(monkeypatch, [400, 200])
+    asyncio.run(notify.send("<b>mauvais & html"))
+    assert len(_FakeClient.calls) == 2
+    assert _FakeClient.calls[0].get("parse_mode") == "HTML"
+    assert "parse_mode" not in _FakeClient.calls[1]        # repli = texte brut
+
+
+def test_send_no_retry_on_success(monkeypatch):
+    _arm(monkeypatch, [200])
+    asyncio.run(notify.send("<b>ok</b>"))
+    assert len(_FakeClient.calls) == 1                      # 200 → un seul envoi, pas de repli
 
 
 def test_order_unsized_transparency():
