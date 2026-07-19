@@ -1,5 +1,21 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-19 (~10h10 UTC) : BRIEF VOCAL v2 façon ROMÉO — voix haut de gamme + actualité + agenda éco + compte, toujours zéro chiffre.** (commit `e5d8279`, déployé, 25/25 tests conteneur)
+> - **Voix** : `fr-FR-VivienneMultilingualNeural` (dernière génération, féminine, plus naturelle que
+>   Denise — et meilleure que le Google-TTS de ROMÉO). Échantillon MP3 validé dans le conteneur.
+> - **Le brief raconte maintenant bien plus** (inspiration ROMÉO « pourquoi c'est important / ce que
+>   ça change pour toi », sans copier) : état système ET compte (une phrase qualitative lue depuis
+>   `ACCT.txt`), ordres/trades en cours, **agenda économique des prochaines quarante-huit heures**
+>   (devises en français, jours en toutes lettres, lien avec le kill-switch news), **un fait
+>   d'actualité** des titres capturés en base (traduit et relié au trading), une leçon de la méthode
+>   qui varie chaque jour, et l'ancrage honnête en conclusion.
+> - **Plomberie** : pont MT5 monté EN LECTURE SEULE dans le conteneur du bot (`mt5common:ro`) —
+>   le bot voit NEWS_CAL.csv et ACCT.txt sans pouvoir rien toucher ; nouveaux parseurs purs
+>   (`bot/market_context.py`) testés ; titres via la table `fh_news`. Garde anti-chiffres intacte :
+>   si l'IA laisse fuiter un seul chiffre, le repli template (lui-même enrichi agenda+compte) part
+>   à la place. Vérifié en prod : onze événements éco vus sur les prochaines quarante-huit heures.
+> - Re-teste `/vocal` : tu devrais entendre la différence — et apprendre des choses.
+
 > **>>> 2026-07-19 (~09h55 UTC) : TP TECHNIQUES (R1/R2/R3 · S1/S2/S3) + silence des fausses alertes week-end.** (commit `99a27ca`, déployé, cerveau redémarré 09:51)
 > - **TP corrigés** (ta demande) : les objectifs des messages sont maintenant PUREMENT techniques —
 >   achat → TP1=R1, TP2=R2, TP3=R3 ; vente → TP1=S1, TP2=S2, TP3=S3 (niveaux déjà dépassés exclus,
