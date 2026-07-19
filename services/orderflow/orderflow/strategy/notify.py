@@ -150,9 +150,14 @@ def _pivots_block(pv: dict | None) -> str:
 
 
 def _tp_block(scenarios: list | None, fallback_tp) -> str:
+    """Objectifs TECHNIQUES (achat → R1/R2/R3, vente → S1/S2/S3) + le TP réel de l'ordre à part.
+
+    Le ratio R n'est plus un objectif : c'est une INFO de contrôle sur chaque niveau technique
+    (décision utilisateur 2026-07-19)."""
+    order_line = f"   • TP de l'ordre exécuté : <b>{_fmt(fallback_tp)}</b> (1R fixe — règle mesurée)"
     if not scenarios:
-        return f"🎯 Objectif TP : {_fmt(fallback_tp)}"
-    lines = ["🎯 Objectifs (du plus proche au plus loin — R = combien de fois le risque) :"]
+        return f"🎯 Objectifs :\n{order_line}"
+    lines = ["🎯 Objectifs techniques (niveaux support/résistance du jour) :"]
     for s in scenarios:
         k = s.get("kind", "")
         if k == "1R":
@@ -166,8 +171,9 @@ def _tp_block(scenarios: list | None, fallback_tp) -> str:
         else:
             note = k
         r = s.get("r")
-        r_txt = f"  →  <b>{r}R</b> (tu gagnes {r}× ton risque)" if r is not None else ""
+        r_txt = f"  →  ≈<b>{r}R</b> (info : {r}× le risque)" if r is not None else ""
         lines.append(f"   • <b>{s['name']}</b> : {_fmt(s['price'])}  ({note}){r_txt}")
+    lines.append(order_line)
     return "\n".join(lines)
 
 

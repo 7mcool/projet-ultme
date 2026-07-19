@@ -33,26 +33,30 @@ def make_zone_id(z: Zone, digits: int) -> str:
 
 
 def _tp_scenarios(entry: float, tp1: float, sl: float, direction: int, pivots: dict | None) -> list[dict]:
-    """Échelle de TP CLAIRE : niveaux (1R de l'ordre réel + pivots S/R au-delà de l'entrée) triés du PLUS
-    PROCHE au plus loin, numérotés TP1/TP2/TP3, chacun avec son type (`kind`) ET son `r` (× le risque)."""
+    """Objectifs TECHNIQUES (décision utilisateur 2026-07-19) : ACHAT → R1/R2/R3, VENTE → S1/S2/S3.
+
+    Les TP affichés/mesurés sont les niveaux de structure (pivots support/résistance), PAS des
+    multiples du risque : l'ancien tri par proximité mélangeait 1R/PP/R1 et faisait souvent du
+    3e TP un simple R1 — plafond artificiel dans une tendance fluide. Le `r` (× le risque) est
+    conservé sur chaque niveau à titre d'INFORMATION et de contrôle uniquement.
+    Le TP de l'ORDRE exécuté reste le FIX 1R (charte, mesuré) — affiché à part par notify ;
+    il ne sert ici de repli que si aucun pivot n'est exploitable."""
     risk = abs(entry - sl) or 1e-9
-    levels = [{"price": round(tp1, 8), "kind": "1R"}]      # l'objectif de l'ordre réellement exécuté
-    if pivots:
-        for n, v in pivots.items():
-            # ACHAT → viser des RÉSISTANCES (R*/PP) au-dessus ; VENTE → des SUPPORTS (S*/PP) en dessous
-            good_type = n.startswith("R") or n == "PP" if direction > 0 else (n.startswith("S") or n == "PP")
-            if good_type and ((direction > 0 and v > entry) or (direction < 0 and v < entry)):
-                levels.append({"price": round(v, 8), "kind": n})
-    levels.sort(key=lambda l: abs(l["price"] - entry))    # du plus proche au plus loin (sens du trade)
-    out, seen = [], set()
-    for l in levels:
-        if l["price"] in seen:                            # évite deux TP au même prix (1R == un pivot)
+    wanted = ("R1", "R2", "R3") if direction > 0 else ("S1", "S2", "S3")
+    out: list[dict] = []
+    for name in wanted:
+        v = (pivots or {}).get(name)
+        if v is None:
             continue
-        seen.add(l["price"])
-        l["r"] = round(abs(l["price"] - entry) / risk, 1)  # combien de fois le risque (R:R)
-        out.append(l)
-        if len(out) >= 3:
-            break
+        # Un niveau DERRIÈRE l'entrée ne peut pas être un objectif (le prix l'a déjà dépassé).
+        if (direction > 0 and v <= entry) or (direction < 0 and v >= entry):
+            continue
+        out.append({"price": round(v, 8), "kind": name,
+                    "r": round(abs(v - entry) / risk, 1)})
+    if not out:
+        # Pivots absents, ou prix déjà au-delà de R3/S3 : on retombe sur l'objectif de
+        # l'ordre réel (1R) pour garder un TP1 de suivi (alerte lifecycle comprise).
+        out.append({"price": round(tp1, 8), "kind": "1R", "r": 1.0})
     for i, l in enumerate(out, 1):                        # numérotation claire TP1/TP2/TP3
         l["name"] = f"TP{i}"
     return out
