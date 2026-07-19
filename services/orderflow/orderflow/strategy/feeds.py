@@ -28,6 +28,21 @@ def poi_line(s: Setup, generated_ts: int, expiry_ts: int, block: str = "") -> st
             f"|generated={generated_ts}|expiry={stable_expiry}")
 
 
+# Dernière empreinte UTILE écrite par symbole (anti-churn 2026-07-19) : on ne réécrit le POI que
+# si le contenu qui GOUVERNE les ordres change (entry/sl/tp/armed/block…). Les champs volatils
+# (`generated`, `score` order-flow) changent à chaque cycle sans conséquence exécutoire — les
+# réécrire réveillait l'EA toutes les ~30 s pour rien.
+_last_poi_sig: dict[str, str] = {}
+
+
+def _poi_signature(lines: list[str]) -> str:
+    stable = []
+    for line in lines:
+        stable.append("|".join(p for p in line.split("|")
+                               if not p.startswith(("generated=", "score="))))
+    return "\n".join(stable)
+
+
 def write_feeds(bridge_dir: str, symbol: str, bias: Bias, setups: list[Setup],
                 expiry_ts: int, block_reason: str = "") -> None:
     if not bridge_dir:
@@ -39,4 +54,8 @@ def write_feeds(bridge_dir: str, symbol: str, bias: Bias, setups: list[Setup],
     uniq = [s for s in setups if not (s.zone_id in seen or seen.add(s.zone_id))]   # dedup défensif par setup_id
     generated_ts = int(time.time() * 1000)
     lines = [poi_line(s, generated_ts, expiry_ts, block=block_reason) for s in uniq]
+    sig = _poi_signature(lines)
+    if _last_poi_sig.get(symbol) == sig:
+        return                                             # contenu utile inchangé → pas de réécriture
+    _last_poi_sig[symbol] = sig
     _atomic_write(os.path.join(bridge_dir, f"POI_{symbol}.txt"), "\n".join(lines) + ("\n" if lines else ""))

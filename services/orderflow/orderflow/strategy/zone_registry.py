@@ -62,24 +62,39 @@ def _tp_scenarios(entry: float, tp1: float, sl: float, direction: int, pivots: d
     return out
 
 
-def _quality_stars(confirm_score: float, synergy_conf: float, swept: bool, pd_side: str, has_fvg: bool) -> int:
-    """Note de RARETÉ 0..5. 0 = signal standard SANS étoile (la majorité) — les étoiles se MÉRITENT.
-    But psychologique/tri : ne pas diluer la rareté. Un ⭐⭐⭐⭐⭐ ne sort que si TOUT s'aligne
-    (confirmation forte + synergie TC/TV + sweep + discount + FVG) → il redevient visible et rare.
+def _quality_raw(confirm_score: float, synergy_conf: float, swept: bool, pd_side: str,
+                 has_fvg: bool, direction: str = "long") -> float:
+    """Somme brute 0..5 des confluences — base commune des étoiles ET du score /100.
     Barème (plancher 0, pas 1) :
-      - confirmation : ne compte qu'AU-DESSUS de 0.5 (une confirmation molle ne donne pas d'étoile).
+      - confirmation : ne compte qu'AU-DESSUS de 0.5 (une confirmation molle ne rapporte rien).
       - synergie TC/TV alignée : gros bonus (c'est ce qui est mesuré porteur, et c'est rare).
-      - sweep / discount / FVG : confluences additionnelles."""
+      - sweep / bon côté premium-discount / FVG : confluences additionnelles.
+    Fix 19/07 : le « bon côté » dépend du SENS — achat en discount OU vente en premium
+    (l'ancien barème ne récompensait que le discount → biais contre les ventes)."""
     s = 0.0
     s += min(1.5, max(0.0, confirm_score - 0.5) * 3.0)   # confirmation seulement si franche (>0.5)
     s += min(1.5, max(0.0, synergy_conf) * 2.5)          # synergie TC/TV alignée = le gros levier (rare)
     if swept:
         s += 1.0   # sweep : hypothèse des COURS, EN MESURE shadow (jamais loggé avant — pas encore mesuré)
-    if pd_side == "discount":
-        s += 0.5                                          # bon côté premium/discount
+    if (direction == "long" and pd_side == "discount") or (direction == "short" and pd_side == "premium"):
+        s += 0.5                                          # bon côté premium/discount SELON le sens
     if has_fvg:
         s += 0.5                                          # imbalance présent
-    return max(0, min(5, round(s)))
+    return s
+
+
+def _quality_stars(confirm_score: float, synergy_conf: float, swept: bool, pd_side: str,
+                   has_fvg: bool, direction: str = "long") -> int:
+    """Note de RARETÉ 0..5. 0 = signal standard SANS étoile (la majorité) — les étoiles se MÉRITENT."""
+    return max(0, min(5, round(_quality_raw(confirm_score, synergy_conf, swept, pd_side, has_fvg, direction))))
+
+
+def _quality_score100(confirm_score: float, synergy_conf: float, swept: bool, pd_side: str,
+                      has_fvg: bool, direction: str = "long") -> int:
+    """Score /100 (même mécanique que les étoiles, échelle fine pour le message court).
+    Bandes affichées : 🟢 ≥90 A+ · 🟡 75-89 bon · 🟠 60-74 prudence · 🔴 <60 faible.
+    Honnêteté : c'est une note de CONFLUENCE (ce qui s'aligne), pas une probabilité de gain."""
+    return max(0, min(100, round(_quality_raw(confirm_score, synergy_conf, swept, pd_side, has_fvg, direction) * 20)))
 
 
 def _status(dist_atr: float) -> str:
@@ -278,8 +293,12 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         entry_dist_atr = abs(cur_price - e["entry"]) / atr_val if atr_val > 0 else 0.0
         order_kind = ("limit" if ((dirn > 0 and e["entry"] <= cur_price) or
                                   (dirn < 0 and e["entry"] >= cur_price)) else "stop")
-        stars = _quality_stars(z.confirm_score, syn["confidence"], z.swept, z.pd_side, z.has_fvg)
+        stars = _quality_stars(z.confirm_score, syn["confidence"], z.swept, z.pd_side, z.has_fvg,
+                               e["direction"])
+        score100 = _quality_score100(z.confirm_score, syn["confidence"], z.swept, z.pd_side,
+                                     z.has_fvg, e["direction"])
         meta = {
+            "score100": score100,
             "ichimoku_bias": ichi.get("bias"),
             "block_type": z.block_type,
             "dist_atr": round(entry_dist_atr, 2),

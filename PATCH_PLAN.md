@@ -1,5 +1,30 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-19 (~22h25 UTC) : V1 ARCHIVÉE ✔ · V2 VALIDÉE MARCHÉ OUVERT ✔ · le « désordre des ordres » est mort — c'était le WATCHDOG.**
+> **La cause du désordre** (ordres BTC/ETH qui valsaient sans cesse) : la sonde de vie
+> (`shadow_liveness` + `mt5_watchdog`) mesurait le pouls de MT5 sur… le journal de la **v1**. La v1
+> devenue silencieuse, elle croyait le terminal mort et le **redémarrait toutes les 20-30 min**
+> (rafales INIT 15:13 / 21:01 / 21:25) — chaque redémarrage faisait annuler/re-poser tous les ordres.
+> **Correctifs (déployés, validés en live)** :
+> ① sondes re-branchées sur le **pouls v2** (`ACCT.txt`, battu toutes les ~15 s) — plus un seul
+> redémarrage intempestif depuis ; le journal v1 reste en simple INFO ;
+> ② **amortisseur EA** : vie minimale 120 s par ordre, annulation « molle » seulement après 2 constats
+> espacés de 20 s, `OrderModify` (déplacement) au lieu d'annuler+re-poser quand le plan dérive (ATR),
+> backoff 60 s après échec de pose, et **chaque annulation est désormais journalisée avec sa raison**
+> (`ZONE_CANCEL_<POURQUOI>`) — plus jamais de mystère ;
+> ③ **feed idempotent** : le cerveau ne réécrit le fichier POI que si le PLAN change vraiment (les
+> champs volatils n'existent plus comme source de bruit). Tests : 214/214.
+> **Validation marché ouvert (22:01-22:17)** : ordres stables (BTC + ETH + **JP225 posé à la
+> réouverture** — la v2 trade), `zpending=3`, aucune rafale INIT, liveness OK ; seules annulations =
+> `BLOCK_CLUSTER` à la réouverture (garde-fou de simultanéité qui fait le tri — voulu et sain).
+> **V1 ARCHIVÉE** : `LEGACY_OFF` actif (observation pure : les signaux v1 restent JOURNALISÉS pour la
+> mesure, zéro ordre), **0 trade legacy depuis 21:33**, et TU as fermé les 10 dernières positions
+> héritées (compte : 0 position, risque engagé 1,8 %).
+> **Sources** : TC 16/16 frais (20:56) · TV 14 min · macro 11 min · news 2 min · DXY 4 min — ⚠️ un
+> ré-essai TC local a raté à 21:49 (rc=2), à surveiller au prochain créneau.
+> Inclus aussi dans ce commit : score de qualité **/100** + **format court** des signaux (ta demande),
+> plafond d'exposition **10 %** (à réduire progressivement), baisse `RiskPercentMax` 20→10 (Codex).
+
 > **>>> 2026-07-19 (~11h30 UTC) : prise d'un signal étudié en LIMITE **ou** STOP (auto) + ALERTE : le legacy étouffe le moteur (risque 5,53 % > plafond 4 %).** (commit `1efac6a`, déployé)
 > - **Limite/stop auto** : sur « ✋ Prendre CE plan », l'EA choisit le type selon le prix — repli
 >   pas encore fait → **STOP de cassure** ; prix au-delà de l'entrée → **LIMITE de repli** — et le
@@ -5202,3 +5227,98 @@ Fichier: `infra/vps/mt5-monitor/digest_shadow.sh`.
 4. Script deploye sur le VPS et valide par `bash -n`.
 5. Sauvegarde VPS:
    `/opt/mt5-monitor/backups/digest_shadow.sh.20260719Ttvhealth`.
+
+## NOTIFICATIONS CLAIRES ET PLAFOND 10% - 19/07/2026
+
+### Nouveau message "Signal a etudier"
+
+Le format concis est deploye sur `omni-strategy`. Il affiche maintenant en premier:
+
+- actif, direction et timeframe;
+- entree et type d'ordre;
+- stop;
+- TP1, TP2 et TP3 disponibles;
+- ratio risque/rendement;
+- biais D1 et H4;
+- prix actuel et distance de l'entree;
+- news ou avertissement seulement lorsqu'ils sont utiles;
+- etat d'execution: bloque, demo demandee ou Shadow.
+
+Un score de **qualite de confluence**, et non une probabilite garantie de gain, est calcule sur 100:
+
+| Score | Affichage |
+|---:|---|
+| 90-100 | Signal A+ - etude prioritaire |
+| 75-89 | Bon scenario a etudier |
+| 60-74 | Prudence |
+| moins de 60 | Pas de trade propose - observation seulement |
+
+Le score combine confirmation technique, alignement TC/TradingView, sweep, emplacement
+premium/discount et presence d'un FVG. Le contexte scientifique complet reste en base; il n'encombre
+plus la notification principale.
+
+Clarification utilisateur: ce sont simplement des **idees de trade envoyees par Telegram pour etre
+etudiees**. Ce ne sont pas des trades executes par `EA_OMNI`; elles ne les bloquent pas et ne
+modifient pas leurs decisions. Le message indique maintenant:
+`IDEE DE TRADE TELEGRAM A ETUDIER - Ce message n'est pas un trade execute par EA_OMNI`.
+
+Fichiers deployes:
+
+- `services/orderflow/orderflow/strategy/notify.py`;
+- `services/orderflow/orderflow/strategy/zone_registry.py`.
+
+Services `orderflow` et `omni-strategy`: `running/healthy` apres reconstruction.
+Verification locale apres modification: **213 tests passes**.
+
+### Plafond final demande a 10%
+
+Le plafond natif `RiskPercentMax` est prepare a **10%** dans la source et les profils actifs
+avances. Le calcul conserve l'ordre obligatoire:
+
+`risque brut -> multiplicateurs -> reductions defensives -> min(risque obtenu, 10%)`.
+
+Fichiers ajustes:
+
+- `src/EA_OMNI.mq5`;
+- `sets/EA_OMNI_ALL.set`;
+- `sets/EA_OMNI_AUTO.set`;
+- `sets/EA_OMNI_XAU.set`;
+- `sets/USER_ACCEPTED_ADVANCED/EA_OMNI_USER_ACCEPTED_ADVANCED.set`;
+- `sets/USER_ACCEPTED_ADVANCED/EA_OMNI_VPS_FREQ_H1.set`.
+
+Compilation MetaEditor: **0 erreur, 0 avertissement**. Les instances deja attachees conservent
+toutefois leur ancienne valeur `8%` jusqu'a leur prochaine reinitialisation. Elles ne sont pas
+reinitialisees pendant que des positions sont ouvertes.
+
+Point important: les journaux montrent que le plafond 8% ne bloquait pas les derniers signaux
+(`max_cap=N`, risque final observe entre environ 0.24% et 1.36%). Le blocage crypto vu le 19/07 est
+`BLOCK_ACCOUNT_EXPOSURE`: il vient de l'exposition des positions deja ouvertes. Monter le plafond
+par trade ne contourne pas cette garde de compte.
+
+### Pourquoi les cryptos ne tradent pas automatiquement
+
+Le marche ouvert rend BTCUSD et ETHUSD **eligibles**, mais ne force jamais un ordre. Il faut encore
+un setup valide, des donnees fraiches, une marge suffisante et toutes les gardes au vert.
+
+- Le moteur natif OMNI est actuellement initialise sur `PERIOD_D1`: frequence naturellement faible.
+- Le moteur Orderflow/Zone reste en Shadow avec `ZONE_LIVE=0`.
+- BTCUSD disposait de donnees H4 exploitables au controle.
+- ETHUSD etait temporairement bloque par `H4=STALE`; ses donnees M15 continuaient a arriver.
+- L'exposition du compte bloquait egalement toute nouvelle entree Zone.
+
+Apres la cloture des positions actuelles, il faudra verifier `acct_risk`, la fraicheur H4 et
+`BLOCK_ACCOUNT_EXPOSURE` avant de reinitialiser OMNI avec le plafond 10%. Le plafond pourra ensuite
+etre reduit progressivement a partir de mesures demo, comme demande.
+
+## REGLE D'ARCHITECTURE CONSERVEE
+
+Decision utilisateur definitive:
+
+1. **OMNI trade automatiquement**: il ouvre, gere et ferme ses propres trades sans attendre une
+   validation humaine.
+2. **Telegram reste separe**: il envoie des idees de trade a etudier ou ignorer.
+3. Le score d'une idee Telegram ne bloque, ne modifie et ne declenche jamais un trade natif OMNI.
+4. L'ancien moteur obsolete sera archive apres la cloture de ses positions.
+5. Le nouvel OMNI autonome ne doit pas etre archive ni transforme en simple bot de notifications.
+
+Toute evolution future doit respecter cette separation.

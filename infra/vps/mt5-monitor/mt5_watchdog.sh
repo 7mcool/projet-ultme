@@ -9,9 +9,11 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$DIR/market_guard.sh" ] && . "$DIR/market_guard.sh" 2>/dev/null || true
 
 C="${MT5_CONTAINER:-metatrader-5-umed-mt5-1}"
-CSV="/var/lib/docker/volumes/metatrader-5-umed_mt5-config/_data/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files/${SHADOW_CSV_NAME:-EA_OMNI_VPS_FREQ_H1.csv}"
+# POULS v2 (fix 2026-07-19) : fraicheur mesuree sur ACCT.txt (ecrit ~15 s par l'EA zone), plus
+# jamais sur le CSV legacy — v1 archivee, son silence est NORMAL et faisait boucler les restarts.
+CSV="/var/lib/docker/volumes/metatrader-5-umed_mt5-config/_data/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files/${WATCHDOG_PULSE_NAME:-ACCT.txt}"
 LOGDIR="/config/.wine/drive_c/Program Files/MetaTrader 5/logs"
-MAX_AGE_S="${WATCHDOG_MAX_AGE_S:-5400}"           # journal fige > 90 min alors que marche ouvert => deadlock probable
+MAX_AGE_S="${WATCHDOG_MAX_AGE_S:-1800}"           # pouls v2 fige > 30 min alors que marche ouvert => deadlock probable
 CRASH_RECENT_S="${WATCHDOG_CRASH_RECENT_S:-900}"  # marqueur crash/deadlock dans les 15 dernieres min
 COOLDOWN_S="${WATCHDOG_COOLDOWN_S:-1800}"         # 30 min mini entre deux restarts
 STATE="${WATCHDOG_STATE:-/tmp/mt5_watchdog.last}"

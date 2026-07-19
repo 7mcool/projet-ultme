@@ -178,20 +178,53 @@ def _tp_block(scenarios: list | None, fallback_tp) -> str:
     return "\n".join(lines)
 
 
+def _score_line(score: int) -> str:
+    """Bandeau de qualité /100 (note de CONFLUENCE mesurable, pas une promesse de gain)."""
+    if score >= 90:
+        return f"🟢 <b>{score}/100 — Signal A+</b> (étude prioritaire)"
+    if score >= 75:
+        return f"🟡 <b>{score}/100 — Bon scénario à étudier</b>"
+    if score >= 60:
+        return f"🟠 <b>{score}/100 — Prudence</b>"
+    return f"🔴 <b>{score}/100 — Pas de trade proposé</b> (observation seulement)"
+
+
 def format_signal(s: Setup) -> str:
+    """Format COURT (décision utilisateur 19/07) : score, plan, objectifs, biais — l'essentiel.
+    Le contexte verbeux (pivots complets, sources, fusion) sort du message ; le commentaire IA
+    séparé reste là pour creuser."""
     m = s.meta or {}
+    score = int(m.get("score100", 0) or 0)
+    n_stars = int(m.get("stars", 0) or 0)
+    guard = s.guard_reason or m.get("guard_reason", "")
+    mode = m.get("execution_mode", "shadow_only")
+
+    # Objectifs techniques compacts : "TP1 29098.29 (R1) · TP2 ... " + meilleur R:R en info
+    sc = m.get("tp_scenarios") or []
+    if sc:
+        tp_txt = "🎯 " + " · ".join(
+            f"<b>{t['name']}</b> {_fmt(t['price'])} ({t.get('kind', '')})" for t in sc[:3])
+        best_r = max((t.get("r") or 0) for t in sc[:3])
+        rr_txt = f"⚖️ TP de l'ordre : <b>1R fixe</b> (règle mesurée) · meilleur objectif ≈ {best_r}R (info)"
+    else:
+        tp_txt = f"🎯 TP : {_fmt(s.tp)}"
+        rr_txt = "⚖️ TP de l'ordre : <b>1R fixe</b> (règle mesurée)"
+
+    d1_ok = " ✅" if s.bias_d1 == s.direction else ""
+    bias_txt = f"🌍 Biais : Jour {_fr_bias(s.bias_d1)}{d1_ok} · 4h {_fr_bias(s.bias_h4)}"
+
     cur, dist, status = m.get("cur_price"), m.get("dist_atr"), m.get("status", "")
-    ctx_now = (f"📍 Maintenant : prix {_fmt(cur)} · l'entrée est à {dist}·ATR du prix → <b>{status}</b>"
+    ctx_now = (f"📍 Prix : {_fmt(cur)} → <b>{status}</b> (entrée à {dist}·ATR)"
                if cur is not None else "")
+
+    news = m.get("news") or {}
+    news_txt = f"\n🗞️ {news['label']}" if news.get("label") else ""
     warn = []
     if m.get("abnormal_candle"):
         warn.append("⚠️ bougie anormale (gros pic = piège possible)")
     if m.get("adr_tp_ok") is False:
-        warn.append("⚠️ objectif au-delà de l'amplitude moyenne du jour (peu atteignable aujourd'hui)")
+        warn.append("⚠️ objectif au-delà de l'amplitude moyenne du jour")
     warn_txt = ("\n" + "\n".join(warn)) if warn else ""
-    n_stars = int(m.get('stars', 0) or 0)
-    guard = s.guard_reason or m.get("guard_reason", "")
-    mode = m.get("execution_mode", "shadow_only")
     if guard:
         execution = (f"🚫 Exécution bloquée : <b>{_guard_label(guard)}</b>. "
                      "Le scénario reste enregistré et mesuré en Shadow.")
@@ -200,25 +233,21 @@ def format_signal(s: Setup) -> str:
                      "avant de poser un ordre.")
     else:
         execution = "👁 Mode Shadow : <b>aucun ordre demandé</b>, scénario observé uniquement."
+    order_kind = "ordre limite (repli)" if m.get("order_kind", "limit") == "limit" else "ordre stop (cassure)"
     return (
         f"{_banner(n_stars)}"
-        f"📡 <b>SIGNAL À ÉTUDIER · {s.symbol}</b>\n"
-        f"{_quality_line(n_stars)}\n"
-        f"⏳ Type : {m.get('horizon', '📅 swing (quelques jours)')} — valable tant que la zone tient\n"
-        f"{_fr_dir(s.direction)} — {_fr_zone(s.kind, s.pd_side)}\n"
-        f"{ctx_now}\n"
-        f"🧭 Tendance : Jour = {_fr_bias(s.bias_d1)}, 4h = {_fr_bias(s.bias_h4)} · Ichimoku {_fr_bias(m.get('ichimoku_bias'))}\n"
-        f"🤝 Synergie externe : {m.get('synergy', 'aucune')}\n"
-        f"{_sources_line(m.get('source_status'))}\n"
-        f"{_news_line(m.get('news'))}\n"
-        f"{_fusion_line(m.get('fusion'))}\n"
-        f"\n💼 Plan de trade :\n"
-        f"   • {_order_label(m.get('order_kind', 'limit'))} : <b>{_fmt(s.entry)}</b>\n"
-        f"   • Stop de protection (SL) : {_fmt(s.sl)}\n"
-        f"{_tp_block(m.get('tp_scenarios'), s.tp)}\n"
-        f"\n{_pivots_block(m.get('pivots'))}\n"
-        f"\n🧮 Risque théorique demandé : {s.risk_pct}% ; le plafond final dur de l'EA reste prioritaire.\n"
-        f"{execution}{warn_txt}\n"
+        f"📡 <b>IDÉE DE TRADE TELEGRAM À ÉTUDIER</b>\n"
+        f"Ce message n'est pas un trade exécuté par EA_OMNI.\n"
+        f"{_score_line(score)}\n"
+        f"📈 <b>{s.symbol}</b> · {_fr_dir(s.direction)} · {s.tf}\n"
+        f"💰 Entrée : <b>{_fmt(s.entry)}</b> — {order_kind}\n"
+        f"🛑 Stop : <b>{_fmt(s.sl)}</b>\n"
+        f"{tp_txt}\n"
+        f"{rr_txt}\n"
+        f"{bias_txt}\n"
+        f"{ctx_now}"
+        f"{news_txt}{warn_txt}\n"
+        f"{execution}\n"
         f"{TAG}")
 
 

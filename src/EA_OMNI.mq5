@@ -82,7 +82,7 @@ input int             Swing_Right_Bars    = 2;
 input double          BOS_BufferATR       = 0.10;         // marge de cassure (x ATR)
 
 input double          RiskPercentBase     = 1.0;          // risque FIXE par trade (%)
-input double          RiskPercentMax      = 20.0;         // plafond (boost petit capital)
+input double          RiskPercentMax      = 10.0;         // plafond final dur demande utilisateur (demo); a reduire apres cloture de la cohorte
 input bool            BoostRiskToMinLot   = true;
 input double          MaxDailyLossPercent = 2.0;
 input double          MaxDrawdownPercent  = 12.0;
@@ -174,7 +174,7 @@ input bool            UseZoneFeed            = true;      // 2026-07-18 : true =
 input double          ZoneRiskPercentMax     = 1.0;       // plafond DUR propre au moteur zone, appliqué APRES le multiplicateur IA défensif
 input double          ZoneMaxDailyLossPct    = 2.0;       // perte zone réalisée + flottante du jour : annule les pending et bloque les nouvelles entrées
 input double          ZoneMaxDrawdownPct     = 12.0;      // drawdown compte depuis le pic réel : ferme les positions zone et bloque les entrées
-input double          ZoneMaxAggregateRiskPct = 4.0;      // risque SL total des positions + pending zone ; 0 = aucune nouvelle exposition
+input double          ZoneMaxAggregateRiskPct = 10.0;     // risque SL total (decision utilisateur 19/07 : 10%, a REDUIRE progressivement) ; 0 = aucune nouvelle exposition
 input bool            ZoneIncludeAllAccountExposure = true; // compte aussi positions/ordres legacy ; sans SL = blocage
 input int             ZoneMaxPositionsPerSymbol = 1;      // positions/pending zone simultanés par symbole
 input int             ZoneMaxEntriesPerHour  = 2;         // après N fills zone dans l'heure, annule les autres pending (anti-cluster)
@@ -354,6 +354,16 @@ bool KillSwitch(){   // ARRET D'URGENCE a distance : fichier Common CLOSE_ALL.tx
    string s=FileReadString(h); FileClose(h);
    return (StringToInteger(s)==1);
 }
+bool LegacyOff(){   // ARCHIVAGE v1 (decision utilisateur 19/07) : fichier Common LEGACY_OFF.txt = 1
+   // -> le flux legacy passe en OBSERVATION PURE (signaux toujours detectes et JOURNALISES pour
+   // la mesure shadow, mais plus AUCUN ordre legacy). Le moteur zone v2 n'est PAS concerne.
+   // Reversible : supprimer le fichier ou mettre 0. Meme pattern que ZONE_LIVE/CLOSE_ALL
+   // (insensible a la persistance des inputs par chart).
+   int h=FileOpen("LEGACY_OFF.txt",FILE_READ|FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
+   if(h==INVALID_HANDLE) return false;
+   string s=FileReadString(h); FileClose(h);
+   return (StringToInteger(s)==1);
+}
 bool IsTgManualMagic(ulong m){ return m>=4000000000 && m<4100000000; }  // trades MANUELS Telegram
 void CloseAllMine(){
    for(int i=PositionsTotal()-1;i>=0;i--){ ulong tk=PositionGetTicket(i); if(tk==0)continue;
@@ -407,7 +417,7 @@ void ProcessClosedBar()
    //  -> on DETECTE et on JOURNALISE le signal theorique, mais AUCUN ordre.
    //  Conforme CLAUDE.md : en reel, "journaliser les signaux theoriques" est AUTORISE,
    //  l'execution (ordre) est INTERDITE. Voir aussi le garde-fou redondant dans OpenTrade().
-   bool observeOnly = (DiagnosticOnly || IsRealAccountBlocked());
+   bool observeOnly = (DiagnosticOnly || IsRealAccountBlocked() || LegacyOff());   // LEGACY_OFF : v1 archivee = observation pure
 
    // --- ROUTEUR MULTI-STRATEGIE (fusion CHoCH / Trend / MeanRev) ---
    int dir=0; double atr=0.0; string reason="";

@@ -647,19 +647,62 @@ void ZX_SyncOrdersForSym(string sym)
    }
    GlobalVariableDel("ZX.FEEDERR."+sym);
 
-   // 1) annuler les pending zone de CE symbole dont la clé n'est plus armée/non bloquée dans le feed
+   // 1) synchroniser les pending zone de CE symbole — AMORTISSEUR anti-churn (fix 2026-07-19) :
+   //    - chaque annulation est JOURNALISÉE avec sa raison précise (ZONE_CANCEL_<POURQUOI>) ;
+   //    - raisons MOLLES (setup absent/désarmé/bloqué) : vie minimale 120 s + 2e constat >= 20 s
+   //      avant d'annuler (un hoquet de feed/lecture ne fait plus valser les ordres) ;
+   //    - raisons DURES (SL franchi, mauvais côté) : annulation immédiate comme avant ;
+   //    - dérive du plan (entry/SL/TP) sous la MÊME clé : OrderModify au lieu d'annuler+re-poser.
    for(int i=OrdersTotal()-1;i>=0;i--)
    {
       ulong tk=OrderGetTicket(i); if(tk==0) continue;
       if(OrderGetString(ORDER_SYMBOL)!=sym) continue;
       string cmt=OrderGetString(ORDER_COMMENT);
       if(StringFind(cmt,"ZL:")!=0) continue;   // pas un ordre zone (on ne touche jamais aux ordres legacy)
-      bool keep=false;
+      double oe=OrderGetDouble(ORDER_PRICE_OPEN), os=OrderGetDouble(ORDER_SL), ot=OrderGetDouble(ORDER_TP);
+      string why="ABSENT";                     // aucune ligne du feed ne porte cette clé
+      bool keep=false; int match=-1;
       for(int k=0;k<n;k++)
-         if(pois[k].armed && pois[k].block=="" && pois[k].key==cmt &&
-            ZX_PoiMarketAlive(sym,pois[k]) && (!ZoneLimitOrdersOnly || ZX_IsLimitSide(sym,pois[k])))
-         { keep=true; break; }
-      if(!keep) trade.OrderDelete(tk);
+      {
+         if(pois[k].key!=cmt) continue;
+         match=k;
+         if(!pois[k].armed)                        { why="DISARMED"; break; }
+         if(pois[k].block!="")                     { why=pois[k].block; break; }
+         if(!ZX_PoiMarketAlive(sym,pois[k]))       { why="SL_CROSSED"; break; }
+         if(ZoneLimitOrdersOnly && !ZX_IsLimitSide(sym,pois[k])) { why="WRONG_SIDE"; break; }
+         keep=true; break;
+      }
+      if(keep)
+      {
+         GlobalVariableDel("ZX.GONE."+cmt);
+         // Dérive du plan sous clé stable (ex. ATR au close H4) → on DÉPLACE l'ordre, on ne le tue pas.
+         int dg=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+         double fe=NormalizeDouble(pois[match].entry,dg), fs=NormalizeDouble(pois[match].sl,dg), ft=NormalizeDouble(pois[match].tp,dg);
+         double tol=MathMax(2.0*SymbolInfoDouble(sym,SYMBOL_POINT), 0.02*MathAbs(fe-fs));
+         if(MathAbs(fe-oe)>tol || MathAbs(fs-os)>tol || MathAbs(ft-ot)>tol)
+         {
+            datetime bex=(datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);
+            if(trade.OrderModify(tk,fe,fs,ft,ORDER_TIME_SPECIFIED,bex))
+               ZX_EventSym(sym,"ZONE_MODIFY",pois[match].setup_id,pois[match].dir,fe,fs,ft,
+                           OrderGetDouble(ORDER_VOLUME_CURRENT),0.0,cmt);
+         }
+         continue;
+      }
+      bool hard=(why=="SL_CROSSED" || why=="WRONG_SIDE");
+      if(!hard)
+      {
+         double posed=GlobalVariableCheck("ZX.POSED."+cmt)?GlobalVariableGet("ZX.POSED."+cmt):0.0;
+         if(posed>0.0 && (double)TimeGMT()-posed<120.0) continue;              // vie minimale : trop jeune
+         string gk="ZX.GONE."+cmt;
+         if(!GlobalVariableCheck(gk)) { GlobalVariableSet(gk,(double)TimeGMT()); continue; }   // 1er constat
+         if((double)TimeGMT()-GlobalVariableGet(gk)<20.0) continue;            // 2e constat trop rapproché
+      }
+      if(trade.OrderDelete(tk))
+      {
+         GlobalVariableDel("ZX.GONE."+cmt); GlobalVariableDel("ZX.POSED."+cmt);
+         PrintFormat("OMNI|ZONE_CANCEL|%s|%s|%s",sym,cmt,why);
+         ZX_EventSym(sym,"ZONE_CANCEL_"+why,cmt,0,oe,os,ot,0.0);
+      }
    }
 
    // 2) poser un ordre limite par setup armé non bloqué et non déjà présent
@@ -679,7 +722,10 @@ void ZX_SyncOrdersForSym(string sym)
       if(ZoneMaxPositionsPerSymbol<=0 || ZX_CountZoneExposureSym(sym) >= ZoneMaxPositionsPerSymbol) continue;
 
       double R=MathAbs(z.entry-z.sl); if(R<=0) continue;
-      string flk="ZFL."+z.key;                           // #7 : latch d'émission des échecs/non-dimensionnés (sinon 1 event/tick)
+      string flk="ZFL."+z.key;                           // latch d'échec : émission d'event 1× ET backoff de retry
+      // BACKOFF (fix 2026-07-19) : après un échec (send/lot/expiry), pas de nouvelle tentative
+      // pour cette clé pendant 60 s — fini le retry à chaque tick.
+      if(GlobalVariableCheck(flk) && (double)TimeGMT()-GlobalVariableGet(flk)<60.0) continue;
       double finalRisk=ZX_FinalRiskPct(sym,z.risk_pct);
       if(finalRisk<=0.0) continue;
       bool unbounded=false;
@@ -694,7 +740,7 @@ void ZX_SyncOrdersForSym(string sym)
       double lot=ZX_FlatLotSym(sym,z.dir,z.entry,z.sl,finalRisk);
       if(lot<=0.0)
       {
-         if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,1); ZX_EventSym(sym,"LOT_OR_MARGIN",z.setup_id,z.dir,z.entry,z.sl,z.tp,0,finalRisk,z.key); }
+         if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,(double)TimeGMT()); ZX_EventSym(sym,"LOT_OR_MARGIN",z.setup_id,z.dir,z.entry,z.sl,z.tp,0,finalRisk,z.key); }
          continue;
       }
       int digits=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
@@ -707,13 +753,13 @@ void ZX_SyncOrdersForSym(string sym)
       datetime brokerExpiry=(datetime)(z.expiry_ms/1000);
       if(brokerExpiry<=TimeCurrent()+60)
       {
-         if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,1); ZX_EventSym(sym,"BLOCK_EXPIRY_TOO_SOON",z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
+         if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,(double)TimeGMT()); ZX_EventSym(sym,"BLOCK_EXPIRY_TOO_SOON",z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
          continue;
       }
       long expirationModes=SymbolInfoInteger(sym,SYMBOL_EXPIRATION_MODE);
       if((expirationModes & (long)SYMBOL_EXPIRATION_SPECIFIED)==0)
       {
-         if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,1); ZX_EventSym(sym,"BLOCK_EXPIRY_UNSUPPORTED",z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
+         if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,(double)TimeGMT()); ZX_EventSym(sym,"BLOCK_EXPIRY_UNSUPPORTED",z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
          continue;
       }
       bool ok; string otype;
@@ -731,9 +777,14 @@ void ZX_SyncOrdersForSym(string sym)
       }
       if(!ok)
       {
-         if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,1); ZX_EventSym(sym,"ZONE_PENDING_FAIL_"+IntegerToString((int)trade.ResultRetcode()),z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
+         if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,(double)TimeGMT()); ZX_EventSym(sym,"ZONE_PENDING_FAIL_"+IntegerToString((int)trade.ResultRetcode()),z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
       }
-      else { GlobalVariableDel(flk); ZX_EventSym(sym,"ZONE_PENDING_"+otype,z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
+      else
+      {
+         GlobalVariableDel(flk);
+         GlobalVariableSet("ZX.POSED."+z.key,(double)TimeGMT());   // horodatage de pose → vie minimale anti-churn
+         ZX_EventSym(sym,"ZONE_PENDING_"+otype,z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key);
+      }
    }
 }
 
