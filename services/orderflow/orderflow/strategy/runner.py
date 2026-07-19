@@ -342,12 +342,18 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         return
     bar_health = {
         tf: bars_mod.file_status(
-            settings.crypto_bridge_dir, symbol, tf, settings.strategy_bars_max_age_seconds)
+            settings.crypto_bridge_dir, symbol, tf, settings.strategy_bars_max_age_seconds,
+            weekend_open=ins.weekend_open)
         for tf in ("D1", "H4", "M15")
     }
     if bar_health["D1"]["status"] != "OK" or bar_health["H4"]["status"] != "OK":
         log.warning("barres coeur indisponibles %s D1=%s H4=%s", symbol,
                     bar_health["D1"]["status"], bar_health["H4"]["status"])
+        # Données absentes ≠ signal disparu : sans bougies fraîches on ne peut rien
+        # évaluer, donc on n'invalide PAS les suivis (même doctrine que marché fermé).
+        for st in state.values():
+            if st.get("symbol") == symbol:
+                st["last_seen_ts"] = now_ts
         return
     d1 = bars_mod.read_bars(settings.crypto_bridge_dir, symbol, "D1")
     h4 = bars_mod.read_bars(settings.crypto_bridge_dir, symbol, "H4")
@@ -480,7 +486,7 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             lifecycle_mod.touch(state, s, now_ts)                    # toujours actif → on rafraîchit, silencieux
             if lifecycle_mod.check_tp1(state, s, cur_px):            # MISE À JOUR : TP1 franchi
                 await notify_mod.send(notify_mod.format_update(
-                    s.symbol, "🎯 Objectif 1 (TP1) atteint — pense à sécuriser une partie / remonter le stop."))
+                    s.symbol, "🎯 Objectif 1 (TP1) franchi — info seulement : le TP de l'ordre reste FIX 1R (partiel/BE/trailing mesurés perdants, on ne touche pas)."))
                 log.info("signal MAJ TP1 %s", s.symbol)
 
     # MOTEUR RANGE en SHADOW SILENCIEUX (mesure trend vs range) : en RANGE, on persiste les contrefactuels de

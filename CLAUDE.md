@@ -13,12 +13,17 @@ mesurés honnêtement avant d'y accorder du poids. Démo d'abord ; réel seuleme
 ## La stratégie fidèle aux cours (remplace toute logique antérieure)
 PAS de déclenchement sur clôture de bougie. TOP-DOWN PAR ZONES :
 1. Biais structurel D1→H4 (HH/HL) = VETO, jamais contre H4.
-2. Cartographier à l'avance les POI (Order Blocks + FVG) : sens du biais, frais (mit≤1), bon côté
-   premium/discount (achat discount <50 %, vente premium), constitués (ont cassé la zone opposée + FVG).
+2. Cartographier à l'avance les POI (Order Blocks + FVG) : sens du biais, frais (mit≤1 — les cours
+   enseignent 0 touche ; la tolérance à 1 touche est un choix MESURÉ, gradient PF mit0>mit1>mit2),
+   bon côté premium/discount (achat discount <50 %, vente premium), constitués (ont cassé la zone
+   opposée + FVG).
 3. Attendre que le prix ENTRE dans une zone valide (rien tant qu'il n'y vient pas).
 4. Confirmer la réaction dans la zone : crypto = ORDER FLOW (delta/CVD/absorption/volume profile/
-   footprint) ; forex/métaux = price-action / sweep+réintégration / entrée limite directe SL large.
-5. Entrée LIMITE (proximal ou −0.70 ATR), SL structurel au-delà du distal, TP FIX 1R,
+   footprint) — ÉTAT RÉEL DU CODE : modèle VETO en observation shadow (la zone valide s'arme par
+   défaut ; le veto OF est OFF tant que la mesure n'a pas prouvé son apport, conformément à la
+   règle d'or) ; forex/métaux = price-action / sweep+réintégration / entrée limite directe SL large.
+5. Entrée LIMITE (proximal ou −0.70 ATR — chiffrage MESURÉ du discount/OTE des cours, aucun cours
+   n'enseigne ce seuil ATR), SL structurel au-delà du distal, TP FIX 1R,
    sizing = risque$/distance (0.5–1 %, ÉGAL pour tous les setups).
 6. Garde-fous compte ACTIFS : −2 %/j, 3 pertes→pause, +1 %/j→halt, cluster cap ~2 pos/2R, news kill-switch.
 Tout l'outillage des cours est appliqué et MESURÉ en shadow sur démo (structure, BOS/CHoCH, displacement,

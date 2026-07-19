@@ -149,7 +149,13 @@ def resolve_setup_signal(row, rates, tf_minutes: int = 1):
         max_fill_bars = min(max_fill_bars, eligible_fill_bars)
         if not plan_bars:
             return dict(empty, status="PENDING_MORE_BARS")
-        window_complete = True
+        # NE PAS forcer window_complete=True ici (bug corrigé 2026-07-19) : le cas
+        # « jamais rempli avant le cutoff » est déjà tranché CANCELLED par la branche
+        # len(bars) >= max_fill_bars (max_fill_bars <= len(plan_bars) par construction).
+        # Le seul effet observable du forçage était de finaliser EXPIRED un trade REMPLI
+        # sans touche TP/SL au close de la dernière bougie disponible À L'HEURE DU CRON
+        # — un résultat final non déterministe. window_complete reste gouverné par
+        # l'horizon (ligne du haut) : EXPIRED n'est marqué qu'à la fin d'horizon.
 
     res = resolve_pending_plan(plan_bars, entry, sl, tp, direction, max_fill_bars,
                                window_complete, order_kind=order_kind)
@@ -376,7 +382,8 @@ def _fetch_rates(symbol, rows):
         except Exception:
             pass
     if not starts:
-        return []
+        # Toujours un tuple (tf_minutes, rates) : l'appelant dépaquette systématiquement.
+        return 1, []
     start = min(starts) - dt.timedelta(minutes=10)
     end = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)
     mt5.symbol_select(symbol, True)

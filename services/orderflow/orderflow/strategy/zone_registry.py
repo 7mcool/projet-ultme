@@ -70,7 +70,7 @@ def _quality_stars(confirm_score: float, synergy_conf: float, swept: bool, pd_si
     s += min(1.5, max(0.0, confirm_score - 0.5) * 3.0)   # confirmation seulement si franche (>0.5)
     s += min(1.5, max(0.0, synergy_conf) * 2.5)          # synergie TC/TV alignée = le gros levier (rare)
     if swept:
-        s += 1.0                                          # combo sweep (mesuré porteur)
+        s += 1.0   # sweep : hypothèse des COURS, EN MESURE shadow (jamais loggé avant — pas encore mesuré)
     if pd_side == "discount":
         s += 0.5                                          # bon côté premium/discount
     if has_fvg:
@@ -168,7 +168,8 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
     last_close = h4[-1].close if h4 else 0.0
 
     # Cartographie POI dans le sens du biais. L'OB PILOTE l'entrée (cours : on entre par la ZONE) ;
-    # la FVG n'arme JAMAIS seule → seulement en confluence sweep (combo mesuré PF≥1.25).
+    # combo sweep+FVG = candidat en MESURE shadow (seuil d'adoption pré-enregistré PF>=1.25,
+    # AUCUN résultat encore — le sweep n'était jamais loggé ; cf. PLAN_APPLICATION items D/J).
     zones: list[Zone] = []
     zones += zones_mod.find_order_blocks(h4, swings, direction, symbol=symbol, tf=tf, max_ob=multi_ob)
     zones += zones_mod.find_fvg(h4, direction, symbol=symbol, tf=tf)

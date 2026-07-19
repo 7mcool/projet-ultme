@@ -62,6 +62,53 @@ def test_fill_before_lifecycle_close_keeps_trade_active():
     assert float(out["result_r"]) == 1.0
 
 
+def test_filled_trade_with_closed_lifecycle_stays_pending_until_outcome():
+    """Trade rempli avant le cutoff, ni TP ni SL touché, horizon loin d'être imprimé :
+    il doit rester PENDING_MORE_BARS (et continuer jusqu'à SL/TP/horizon), PAS être
+    finalisé EXPIRED au close de la dernière bougie disponible à l'heure du cron
+    (mesure non déterministe — bug reproduit par l'audit du 2026-07-19)."""
+    start = int(dt.datetime(2026, 7, 19, tzinfo=dt.timezone.utc).timestamp())
+    rates = [{"time": start, "high": 105.0, "low": 101.0, "close": 102.0},
+             # Fill entièrement observé avant le cutoff.
+             {"time": start + 60, "high": 101.0, "low": 99.0, "close": 100.0}]
+    # Stagnation ensuite : aucune touche, horizon (240 M1) très incomplet.
+    rates += [{"time": start + 120 + i * 60, "high": 103.0, "low": 101.0, "close": 102.0}
+              for i in range(9)]
+    out = resolver.resolve_setup_signal(
+        _row(lifecycle_closed_ts=str(start + 120)), rates)
+    assert out["status"] == "PENDING_MORE_BARS"
+    assert out["result_r"] == ""
+    # Le mark-to-market reste exposé pour le suivi, sans résultat final fabriqué.
+    assert float(out["mark_r"]) == 0.2
+
+
+def test_filled_trade_expiry_is_deterministic_at_horizon_end():
+    """Une fois l'horizon complet sans touche, l'EXPIRED doit être marqué au close de
+    la FIN D'HORIZON — des bougies supplémentaires disponibles au moment du run ne
+    doivent pas changer le résultat (déterminisme de la mesure)."""
+    start = int(dt.datetime(2026, 7, 19, tzinfo=dt.timezone.utc).timestamp())
+    base = [{"time": start, "high": 105.0, "low": 101.0, "close": 102.0},
+            {"time": start + 60, "high": 101.0, "low": 99.0, "close": 100.0},
+            {"time": start + 120, "high": 103.5, "low": 101.0, "close": 103.0},
+            {"time": start + 180, "high": 104.5, "low": 101.0, "close": 104.0}]
+    extra = [{"time": start + 240, "high": 108.5, "low": 101.0, "close": 108.0}]
+    row = _row(horizon_minutes="3", plan_exp_minutes="3",
+               lifecycle_closed_ts=str(start + 130))
+    out_early = resolver.resolve_setup_signal(row, base)
+    out_late = resolver.resolve_setup_signal(row, base + extra)
+    assert out_early["status"] == "EXPIRED"
+    assert out_late["status"] == "EXPIRED"
+    assert out_early["result_r"] == out_late["result_r"] == "0.4000"
+
+
+def test_fetch_rates_returns_tuple_when_no_parsable_signal_dt():
+    """_fetch_rates doit toujours retourner (tf_minutes, rates) — un retour de liste
+    nue casserait l'unpacking de main() (ValueError) et tuerait tout le run."""
+    tf_min, rates = resolver._fetch_rates("EURUSDm", [{"signal_dt": "garbage"}])
+    assert tf_min == 1
+    assert rates == []
+
+
 def test_market_plan_is_filled_before_first_post_signal_bar():
     start = int(dt.datetime(2026, 7, 19, tzinfo=dt.timezone.utc).timestamp())
     rates = [
