@@ -1,5 +1,18 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-19 (~23h50 UTC) : LES ORDRES TIENNENT ENFIN EN PLACE — 5 ordres posés, immobiles.** (commit `0f09eb1`)
+> Trois causes successives, toutes trouvées PARCE QUE chaque annulation est maintenant signée :
+> ① le garde-fou de simultanéité jouait aux **chaises musicales** (il annulait des ordres déjà posés
+> pour en laisser passer d'autres, en boucle) → un ordre posé garde sa chaise désormais ;
+> ② TA logique appliquée : **un ordre en attente ne risque rien** → les caps ne comptent plus que les
+> positions REMPLIES, et les ordres se posent sur TOUTES les zones valides ;
+> ③ mon optimisation « ne réécrire le feed que s'il change » a fait vieillir le battement de
+> fraîcheur → l'EA a cru le feed mort (limite 15 min) et a tout annulé à 23h07 — corrigé (battement
+> rafraîchi toutes les 4 min). Erreur de ma main, avouée et réparée dans l'heure.
+> **État : BTC, ETH, USTEC, JP225, USDCAD — 5 ordres limite posés dans leurs zones, stables.**
+> **Décisions consignées** : on GARDE l'EA OMNI actuel (pas de refonte séparée) ; prochains signaux
+> 📡 = quand une NOUVELLE zone s'armera (clôtures H4 : 00h/04h/08h UTC…), pas de doublons.
+
 > **>>> 2026-07-19 (~22h25 UTC) : V1 ARCHIVÉE ✔ · V2 VALIDÉE MARCHÉ OUVERT ✔ · le « désordre des ordres » est mort — c'était le WATCHDOG.**
 > **La cause du désordre** (ordres BTC/ETH qui valsaient sans cesse) : la sonde de vie
 > (`shadow_liveness` + `mt5_watchdog`) mesurait le pouls de MT5 sur… le journal de la **v1**. La v1
