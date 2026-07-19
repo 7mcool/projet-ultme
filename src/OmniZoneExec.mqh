@@ -98,7 +98,10 @@ double ZX_ZoneDayLossPct()   // perte du jour (valeur positive) en % de l'equity
 }
 double ZX_ZoneDayProfitPct()
 {
-   double pnl=ZX_ZoneDayPnL()+ZX_ZoneFloatingPnL(), base=ZX_ZoneRiskBase();
+   // TARGET quotidien (+X% → halt) sur P&L RÉALISÉ uniquement (finding #8) : le flottant est inclus dans
+   // la perte (protection) mais PAS dans le profit — un pic latent transitoire ne doit pas verrouiller les
+   // gains ni annuler les pending prématurément. La perte, elle, reste sur réalisé+flottant (ZX_ZoneDayLossPct).
+   double pnl=ZX_ZoneDayPnL(), base=ZX_ZoneRiskBase();
    return (pnl>0.0 && base>0.0) ? (pnl/base*100.0) : 0.0;
 }
 int ZX_ZoneLossStreak()   // pertes ZONE consécutives (deals de SORTIE récents, du + récent au + ancien)
@@ -438,16 +441,19 @@ string ZX_SymbolBridgeKey(string sym)
 
 double ZX_AIRiskMultiplierFor(string sym)
 {
-   if(!UseAIRisk) return 1.0;
+   if(!UseAIRisk) return 1.0;                             // IA désactivée par choix = risque plein (pas une panne)
+   // FAIL-SAFE (finding #6) : sur PANNE du feed IA (absent/périmé/invalide), RÉDUIRE le risque à
+   // AISafeMultOnFail (fail-to-reduced), comme le chemin legacy — jamais rester à 1.0 (risque plein).
+   double failSafe=MathMax(0.1,MathMin(AISafeMultOnFail,1.0));
    string pf="AI_RISK_"+ZX_SymbolBridgeKey(sym)+".txt";
    int h=FileOpen(pf,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE) h=FileOpen(AIRiskFile,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);
-   if(h==INVALID_HANDLE) return 1.0;
+   if(h==INVALID_HANDLE) return failSafe;
    bool stale=AIFileStaleH(h);
    string s=FileReadString(h); FileClose(h);
-   if(stale) return 1.0;
+   if(stale) return failSafe;
    double m=StringToDouble(s);
-   if(m<0.2 || m>2.0) return 1.0;
+   if(m<0.2 || m>2.0) return failSafe;
    return MathMax(0.1,MathMin(m,1.0));                    // zone : IA défensive seulement
 }
 
@@ -770,6 +776,28 @@ void ZX_LogCloses()
 }
 
 //--- point d'entrée appelé depuis OnTick quand UseZoneFeed=true ---
+//--- purge des latches GlobalVariable HORODATÉS et obsolètes (finding #7 : sinon fuite lente en 24/7). ---
+//    Ne touche QUE nos latches namespacés qui portent un horodatage (valeur = TimeGMT) ; laisse intacts les
+//    latches non-horodatés (ZFL.=1, bornés par le nombre de zones) et tout le reste (EQPEAK./HALT./legacy).
+void ZX_PruneLatches()
+{
+   if(TimeCurrent()-g_zx_lastLatchPrune < 3600) return;   // au plus 1×/heure
+   g_zx_lastLatchPrune=TimeCurrent();
+   long nowg=(long)TimeGMT();
+   long maxAge=3*24*3600;                                  // > 3 jours = obsolète (positions closes, fenêtres passées)
+   for(int i=GlobalVariablesTotal()-1;i>=0;i--)
+   {
+      string nm=GlobalVariableName(i);
+      bool ours=(StringFind(nm,"ZX.ENTRY_PASSED.")==0 || StringFind(nm,"ZX.EXPOSURE.")==0 ||
+                 StringFind(nm,"ZX.EMERGENCY.")==0    || StringFind(nm,"ZX.FEEDERR.")==0    ||
+                 StringFind(nm,"ZLOG.")==0            || StringFind(nm,"ZCLOSE.")==0);
+      if(!ours) continue;
+      double v=GlobalVariableGet(nm);
+      if(v<=100000.0) continue;                            // pas un horodatage (ex. latch valeur 1) → ne pas toucher
+      if(nowg-(long)v > maxAge) GlobalVariableDel(nm);
+   }
+}
+
 void OmniZoneExec_OnTick()
 {
    if(ZX_IsMasterChart()) GlobalVariableSet(ZX_MasterHeartbeatKey(),(double)TimeGMT());
@@ -783,6 +811,7 @@ void OmniZoneExec_OnTick()
       g_zx_lastHeavy=TimeCurrent();
       ZX_ExportAcct();
       ZX_LogCloses();
+      ZX_PruneLatches();                  // #7 : purge horodatée (self-throttle 1×/h) — anti-fuite GlobalVariable
    }
 }
 
