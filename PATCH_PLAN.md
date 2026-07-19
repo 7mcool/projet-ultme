@@ -1,5 +1,22 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-19 (~09h55 UTC) : TP TECHNIQUES (R1/R2/R3 · S1/S2/S3) + silence des fausses alertes week-end.** (commit `99a27ca`, déployé, cerveau redémarré 09:51)
+> - **TP corrigés** (ta demande) : les objectifs des messages sont maintenant PUREMENT techniques —
+>   achat → TP1=R1, TP2=R2, TP3=R3 ; vente → TP1=S1, TP2=S2, TP3=S3 (niveaux déjà dépassés exclus,
+>   PP retiré des objectifs). Fini le TP3 collé à R1. Le **ratio R reste affiché comme simple info**
+>   de contrôle sur chaque niveau, comme demandé. L'alerte « TP1 franchi » suit désormais R1/S1.
+> - **Ancrage honnête** : le TP de l'ORDRE exécuté reste **FIX 1R** (règle mesurée de la charte) et
+>   il est maintenant TOUJOURS affiché à part dans le message (« TP de l'ordre exécuté : … (1R fixe) »).
+>   Bonus mesure : les variantes shadow `context_target1..3` mesurent désormais R1/R2/R3 → l'écart
+>   « 1R fixe vs sorties pivots » sera bientôt CHIFFRÉ ; si les pivots battent le 1R, on le verra
+>   noir sur blanc et la décision t'appartiendra.
+> - **Alerte de 05:07 expliquée** : maintenance/déconnexion Exness pendant la fermeture hebdo →
+>   le résolveur horaire ne peut pas s'autoriser (-6). Zéro impact (marché fermé, rattrapage
+>   automatique). Le wrapper saute maintenant EN SILENCE pendant la fermeture (ven 21:00 → dim
+>   22:00 UTC) et reste bloquant + alertant hors fermeture. Run de validation complet OK à 09:48.
+> - **Rappel du jour : 19/07 = DIMANCHE.** La réouverture FX/métaux/indices, c'est CE SOIR 22:00 UTC —
+>   tout est déjà armé et corrigé pour l'accueillir (gel du lundi réparé, TP techniques en place).
+
 > **>>> 2026-07-19 (~04h55 UTC) : TELEGRAM REFONDU ET DÉPLOYÉ — voix féminine, brief raconté sans chiffres, shadow complet, IA qui connaît OMNI.**
 > Sur demande utilisateur (« va plus profond avec telegram ») — commit `c20a210`, déployé VPS,
 > **20/20 tests passés DANS le conteneur** (aiogram réel), bot en polling :
