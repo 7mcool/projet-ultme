@@ -1,5 +1,18 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-19 (~11h30 UTC) : prise d'un signal étudié en LIMITE **ou** STOP (auto) + ALERTE : le legacy étouffe le moteur (risque 5,53 % > plafond 4 %).** (commit `1efac6a`, déployé)
+> - **Limite/stop auto** : sur « ✋ Prendre CE plan », l'EA choisit le type selon le prix — repli
+>   pas encore fait → **STOP de cassure** ; prix au-delà de l'entrée → **LIMITE de repli** — et le
+>   verdict dit lequel a été posé. (La conversion silencieuse reste interdite au moteur AUTO :
+>   ici c'est un choix HUMAIN sur un plan étudié, double-confirmé.)
+> - **⚠️ FAIT VÉRIFIÉ** : les 2 ordres limite crypto du moteur ont été **ANNULÉS par le garde-fou
+>   d'exposition** — `acct_risk = 5,53 %` (risque cumulé des 16 positions héritées) > plafond
+>   `ZoneMaxAggregateRiskPct = 4 %`. Tant que ça dure : AUCUNE nouvelle entrée (auto OU manuelle),
+>   y compris à la réouverture de ce soir. **Décision à toi (3 options)** : ① fermer une partie du
+>   legacy depuis 🎮 (recommandé — il faut libérer ~1,6 point de risque) ; ② monter le plafond ;
+>   ③ passer `ZoneIncludeAllAccountExposure=false` (le moteur zone ignore le legacy — mais plus
+>   personne ne cape le risque TOTAL du compte). Rien ne sera fait sans toi.
+
 > **>>> 2026-07-19 (~11h25 UTC) : « ✋ PRENDRE CE PLAN » — un signal étudié se prend en UN bouton (ordre limite exact), et ✏️ SL/TP modifiable.** (commit `ebe0c4e`, déployé)
 > - Chaque message **📡 SIGNAL** porte désormais le bouton **« ✋ Prendre CE plan (ordre limite) »** :
 >   tu choisis le risque (un quart / un demi / un pourcent), et l'ordre LIMITE part à l'ENTRÉE EXACTE
