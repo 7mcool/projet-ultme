@@ -6,6 +6,14 @@ Récapitulatif de la configuration (objectifs 1–10).
 `C:\Users\hp\AppData\Roaming\MetaQuotes\Terminal\53785E099C927DB68A545C249CDBCE06`
 (installation : `C:\Program Files\MetaTrader 5 EXNESS`, compte `Exness-MT5Trial9` n°436237293, démo)
 
+> ⚠️ **Deux comptes démo distincts — ne pas confondre :**
+> - **436237293** = démo **LOCALE** (ce PC, dossier ci-dessus). Sert au DEV/BACKTEST/MetaEditor. (Le MCP local
+>   `metatrader-demo` pointe ici ; son `get_account_info` est connu pour renvoyer des valeurs erronées.)
+> - **436506275 / Exness-MT5Trial9** = compte d'**EXÉCUTION OMNI** de la charte, sur le **VPS** (conteneur
+>   `metatrader-5-umed-mt5-1`), où l'EA tourne sur 11/11 charts avec `AllowDemoOnly=true`.
+>
+> La charte CLAUDE.md parle du **436506275** (VPS). Ce document décrit la station de dev LOCALE (436237293).
+
 ## 2. Dossier MQL5/Experts
 `…\53785E099C927DB68A545C249CDBCE06\MQL5\Experts`
 Scripts : `…\MQL5\Scripts` · Indicateurs : `…\MQL5\Indicators` · Sets testeur : `…\MQL5\Profiles\Tester`

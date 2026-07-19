@@ -1,11 +1,20 @@
 """Tests du feed macro DXY + son branchement soft dans la synergie."""
 from orderflow.strategy import macro, synergy
+import os
+import time
 
 
 def _write_dxy(tmp_path, closes):
+    # Ancre la DERNIÈRE bougie ≈ maintenant : dxy_state applique désormais une garde de fraîcheur
+    # (max_age_hours) — des ts epoch-0 (1970) seraient jugés périmés → neutre. Timestamps frais = robuste
+    # que la garde reste ou soit retirée (dans les deux cas la tendance est lue correctement).
+    import time
+    now = int(time.time() * 1000)
+    n = len(closes)
     lines = ["ts;open;high;low;close;volume"]
     for i, c in enumerate(closes):
-        lines.append(f"{i * 14400000};{c};{c + 0.1};{c - 0.1};{c};1")
+        ts = now - (n - 1 - i) * 14400000
+        lines.append(f"{ts};{c};{c + 0.1};{c - 0.1};{c};1")
     (tmp_path / "BARS_DXY_H4.csv").write_text("\n".join(lines), encoding="utf-8")
     return str(tmp_path)
 
@@ -45,3 +54,21 @@ def test_synergy_macro_soft_boost_no_veto():
     v2 = synergy.synergy_verdict(1, {"macro": -0.5})
     assert v2["veto"] is False
     assert "contra" in v2["context"] and "pas de veto" in v2["context"]
+
+
+def test_stale_tc_is_neutralized_before_verdict(tmp_path):
+    p = tmp_path / "AI_TC_EURUSD.txt"
+    p.write_text("-0.9\n", encoding="utf-8")
+    old = time.time() - 48 * 3600
+    os.utime(p, (old, old))
+    syn = synergy.read_synergy(str(tmp_path), "EURUSDm")
+    assert syn["tc"] is None
+    assert syn["source_status"]["tc"]["status"] == "STALE"
+    assert synergy.synergy_verdict(1, syn)["veto"] is False
+
+
+def test_fresh_tc_can_veto(tmp_path):
+    (tmp_path / "AI_TC_EURUSD.txt").write_text("-0.9\n", encoding="utf-8")
+    syn = synergy.read_synergy(str(tmp_path), "EURUSDm")
+    assert syn["tc"] == -0.9
+    assert synergy.synergy_verdict(1, syn)["veto"] is True

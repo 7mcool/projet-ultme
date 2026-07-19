@@ -32,13 +32,12 @@ def write_bridge(symbol: str, snap: dict) -> None:
     base = _bridge_base(symbol) or symbol
     sc = snap["score"]
     line = f"score={sc} dir={1 if sc > 0 else (-1 if sc < 0 else 0)} label={snap['label']} price={snap['price']} ts={int(time.time() * 1000)}"
-    try:
-        tmp = os.path.join(d, f".OF_{base}.tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(line)
-        os.replace(tmp, os.path.join(d, f"OF_{base}.txt"))
-    except OSError:
-        pass
+    tmp = os.path.join(d, f".OF_{base}.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(line)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, os.path.join(d, f"OF_{base}.txt"))
 
 
 async def main() -> None:
@@ -94,8 +93,13 @@ async def main() -> None:
                 await storage.purge()
 
     log.info("Order Flow demarre : %s %s (%s)", provider.name, settings.crypto_market, ", ".join(engines))
+    tasks = [provider.run(symbols, on_trade, on_book), periodic()]
+    if settings.crypto_futures_observe:   # OBSERVATION futures (shadow) : tâche séparée, n'altère pas le spot
+        from .futures_observe import FuturesObserver
+        log.info("Futures OBSERVATION activée (SHADOW, ne pilote rien) : %s", ", ".join(symbols))
+        tasks.append(FuturesObserver(symbols, storage).run())
     try:
-        await asyncio.gather(provider.run(symbols, on_trade, on_book), periodic())
+        await asyncio.gather(*tasks)
     except asyncio.CancelledError:
         log.info("Arret Order Flow.")
 

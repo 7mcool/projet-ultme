@@ -8,6 +8,8 @@ Ancrage honnête : le macro-filtrage est mesuré FAIBLE (AUC≈0.5). DXY est ici
 """
 from __future__ import annotations
 
+import time
+
 from .bars import read_bars
 from .fusion import ema
 
@@ -22,19 +24,28 @@ _USD_ROLE = {
 }
 
 
-def dxy_state(bridge_dir: str) -> dict:
+def dxy_state(bridge_dir: str, max_age_hours: float = 8.0) -> dict:
     """Biais dollar depuis BARS_DXY_H4.csv : dir (+1 fort / -1 faible / 0 neutre), strength [0,1].
     Neutre (dir 0) si le chart DXY n'est pas encore exporté (fichier absent)."""
     bars = read_bars(bridge_dir, "DXY", "H4")
+    if not bars:
+        return {"dir": 0, "strength": 0.0, "price": None, "ema": None,
+                "status": "MISSING", "age_h": None}
+    age_h = max(0.0, (time.time() * 1000 - bars[-1].ts) / 3_600_000)
+    if max_age_hours <= 0 or age_h > max_age_hours:
+        return {"dir": 0, "strength": 0.0, "price": bars[-1].close, "ema": None,
+                "status": "STALE", "age_h": round(age_h, 2)}
     closes = [b.close for b in bars]
     e = ema(closes, 50)
     if e is None or not closes or e == 0:
-        return {"dir": 0, "strength": 0.0, "price": None, "ema": None}
+        return {"dir": 0, "strength": 0.0, "price": None, "ema": None,
+                "status": "INVALID", "age_h": round(age_h, 2)}
     price = closes[-1]
     diff = (price - e) / e                         # écart relatif prix / EMA50 H4
     d = 1 if diff > 0 else (-1 if diff < 0 else 0)
     strength = min(1.0, abs(diff) / 0.01)          # 1 % d'écart = force pleine (bornée)
-    return {"dir": d, "strength": round(strength, 3), "price": round(price, 3), "ema": round(e, 3)}
+    return {"dir": d, "strength": round(strength, 3), "price": round(price, 3), "ema": round(e, 3),
+            "status": "OK", "age_h": round(age_h, 2)}
 
 
 def symbol_macro(symbol: str, dxy: dict) -> float | None:

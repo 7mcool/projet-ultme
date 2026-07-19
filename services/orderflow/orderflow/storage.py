@@ -31,6 +31,15 @@ CREATE TABLE IF NOT EXISTS crypto_of_state (
   ts bigint, updated_at timestamptz DEFAULT now()
 );
 
+-- OBSERVATION futures (SHADOW only, ne pilote aucune décision) : OI / funding / liquidations.
+CREATE TABLE IF NOT EXISTS crypto_futures_obs (
+  symbol text PRIMARY KEY, mark double precision, funding double precision, next_funding_ts bigint,
+  open_interest double precision, oi_ts bigint,
+  last_liq_side text, last_liq_qty double precision, last_liq_price double precision, last_liq_ts bigint,
+  liq_buy_qty double precision DEFAULT 0, liq_sell_qty double precision DEFAULT 0,
+  updated_at timestamptz DEFAULT now()
+);
+
 -- Points d'intérêt (zones) cartographiés par le cerveau zone-based.
 CREATE TABLE IF NOT EXISTS omni_poi (
   zone_id text PRIMARY KEY, symbol text, instrument_class text, tf text,
@@ -46,7 +55,7 @@ CREATE TABLE IF NOT EXISTS omni_poi (
 
 -- Setups armés (mesure shadow de l'espérance par instrument).
 CREATE TABLE IF NOT EXISTS omni_setups (
-  setup_id text, created_at timestamptz DEFAULT now(), signal_dt timestamptz,
+  id bigserial PRIMARY KEY, setup_id text, created_at timestamptz DEFAULT now(), signal_dt timestamptz,
   symbol text, instrument_class text, zone_id text, tf text, kind text, side text, dir text,
   bias_d1 text, bias_h4 text, pd_side text, fib_pos double precision, swept boolean,
   entry double precision, sl double precision, tp double precision, rr double precision, atr double precision,
@@ -58,6 +67,8 @@ CREATE TABLE IF NOT EXISTS omni_setups (
   result_r double precision, mfe_r double precision, mae_r double precision,
   resolved_at timestamptz, updated_at timestamptz DEFAULT now()
 );
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS id bigserial;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_omni_setups_id ON omni_setups(id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_omni_setup_fp_day
   ON omni_setups(fingerprint, date_trunc('day', (coalesce(signal_dt, created_at)) AT TIME ZONE 'UTC'));
 CREATE INDEX IF NOT EXISTS ix_omni_setups_sym ON omni_setups(symbol, created_at DESC);
@@ -67,11 +78,25 @@ CREATE INDEX IF NOT EXISTS ix_omni_setups_sym ON omni_setups(symbol, created_at 
 CREATE TABLE IF NOT EXISTS omni_trades (
   position_id bigint PRIMARY KEY, symbol text, dir text,
   entry double precision, sl double precision, tp double precision,
-  opened_at timestamptz DEFAULT now(),
+  lot double precision, risk_pct double precision, zone_key text, setup_id text,
+  opened_event_ms bigint, opened_at timestamptz DEFAULT now(),
   exit_price double precision, result_r double precision, profit double precision,
   closed_at timestamptz, status text DEFAULT 'OPEN'
 );
+ALTER TABLE omni_trades ADD COLUMN IF NOT EXISTS lot double precision;
+ALTER TABLE omni_trades ADD COLUMN IF NOT EXISTS risk_pct double precision;
+ALTER TABLE omni_trades ADD COLUMN IF NOT EXISTS zone_key text;
+ALTER TABLE omni_trades ADD COLUMN IF NOT EXISTS setup_id text;
+ALTER TABLE omni_trades ADD COLUMN IF NOT EXISTS opened_event_ms bigint;
 CREATE INDEX IF NOT EXISTS ix_omni_trades_closed ON omni_trades(closed_at DESC) WHERE status='CLOSED';
+
+-- Journal brut et idempotent de chaque transition MQL5 : preuve scientifique et reprise après incident.
+CREATE TABLE IF NOT EXISTS omni_execution_events (
+  event_key text PRIMARY KEY, event_ms bigint, event_dt text, symbol text, reason text, dir int,
+  entry double precision, sl double precision, tp double precision, lot double precision,
+  ref text, risk_pct double precision, zone_key text, ingested_at timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_omni_exec_events_symbol ON omni_execution_events(symbol, event_ms DESC);
 """
 
 
@@ -141,6 +166,22 @@ class Storage:
             row = await con.fetchrow("SELECT * FROM crypto_of_state WHERE symbol=$1", symbol)
             return dict(row) if row else None
 
+    async def upsert_futures_obs(self, s: dict) -> None:
+        """OBSERVATION futures (shadow) : upsert mark/funding/OI + tallies liquidations pour un symbole."""
+        if not self.pool:
+            return
+        async with self.pool.acquire() as con:
+            await con.execute(
+                "INSERT INTO crypto_futures_obs(symbol,mark,funding,next_funding_ts,open_interest,oi_ts,"
+                "last_liq_side,last_liq_qty,last_liq_price,last_liq_ts,liq_buy_qty,liq_sell_qty) "
+                "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) "
+                "ON CONFLICT (symbol) DO UPDATE SET mark=$2,funding=$3,next_funding_ts=$4,open_interest=$5,"
+                "oi_ts=$6,last_liq_side=$7,last_liq_qty=$8,last_liq_price=$9,last_liq_ts=$10,"
+                "liq_buy_qty=$11,liq_sell_qty=$12,updated_at=now()",
+                s.get("symbol"), s.get("mark"), s.get("funding"), s.get("next_funding_ts"),
+                s.get("open_interest"), s.get("oi_ts"), s.get("last_liq_side"), s.get("last_liq_qty"),
+                s.get("last_liq_price"), s.get("last_liq_ts"), s.get("liq_buy_qty", 0), s.get("liq_sell_qty", 0))
+
     async def upsert_poi(self, z: dict) -> None:
         if not self.pool:
             return
@@ -173,17 +214,46 @@ class Storage:
             return 1 if row else None
 
     # ---- Ledger trades réels OMNI v2 (mesure honnête) ----
+    async def insert_execution_event(self, event_key: str, e: dict) -> bool:
+        """Persiste la ligne MQL brute avant tout traitement. Idempotent pour permettre un replay du curseur."""
+        if not self.pool:
+            return False
+        def _num(name: str):
+            try:
+                return float(e.get(name) or 0)
+            except (TypeError, ValueError):
+                return None
+        async with self.pool.acquire() as con:
+            row = await con.fetchrow(
+                "INSERT INTO omni_execution_events(event_key,event_ms,event_dt,symbol,reason,dir,entry,sl,tp,"
+                "lot,ref,risk_pct,zone_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) "
+                "ON CONFLICT (event_key) DO NOTHING RETURNING event_key",
+                event_key, int(e.get("event_ms") or 0) or None, e.get("dt"), e.get("symbol"), e.get("reason"),
+                int(e.get("dir") or 0), _num("entry"), _num("sl"), _num("tp"), _num("lot"),
+                e.get("setup_id"), _num("risk_pct"), e.get("zone_key") or None)
+            return row is not None
+
     async def insert_trade_open(self, position_id: int, symbol: str, dir_: str,
-                                entry: float, sl: float, tp: float) -> bool:
+                                entry: float, sl: float, tp: float, *, lot: float = 0.0,
+                                risk_pct: float = 0.0, zone_key: str | None = None,
+                                event_ms: int | None = None) -> bool:
         """ENTER : un ordre zone s'est REMPLI → ouvre le trade (idempotent par position_id).
         Retourne True si RÉELLEMENT inséré (nouveau), False si déjà présent (replay) → l'appelant ne re-notifie pas."""
         if not self.pool:
             return False
         async with self.pool.acquire() as con:
+            setup_id = None
+            if zone_key:
+                setup_id = await con.fetchval(
+                    "SELECT ref FROM omni_execution_events WHERE zone_key=$1 "
+                    "AND reason LIKE 'ZONE_PENDING_%' ORDER BY event_ms DESC NULLS LAST, ingested_at DESC LIMIT 1",
+                    zone_key)
             row = await con.fetchrow(
-                "INSERT INTO omni_trades(position_id,symbol,dir,entry,sl,tp,status) "
-                "VALUES($1,$2,$3,$4,$5,$6,'OPEN') ON CONFLICT (position_id) DO NOTHING RETURNING position_id",
-                position_id, symbol, dir_, entry, sl, tp)
+                "INSERT INTO omni_trades(position_id,symbol,dir,entry,sl,tp,lot,risk_pct,zone_key,setup_id,"
+                "opened_event_ms,opened_at,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,"
+                "coalesce(to_timestamp($11::double precision/1000.0),now()),'OPEN') "
+                "ON CONFLICT (position_id) DO NOTHING RETURNING position_id",
+                position_id, symbol, dir_, entry, sl, tp, lot, risk_pct, zone_key, setup_id, event_ms)
             return row is not None
 
     async def update_trade_close(self, position_id: int, exit_price: float, profit: float,
@@ -240,7 +310,7 @@ class Storage:
             # Contexte de remplissage/résolution des SETUPS (omni_setups) sur la même fenêtre.
             srow = await con.fetchrow(
                 "SELECT count(*) setups_total, "
-                " count(*) FILTER (WHERE status='PENDING_FILL') setups_unresolved, "
+                " count(*) FILTER (WHERE status IN ('PENDING_FILL','PENDING_MORE_BARS')) setups_unresolved, "
                 " count(*) FILTER (WHERE status IN ('TP_HIT','SL_HIT','EXPIRED')) setups_resolved, "
                 " count(*) FILTER (WHERE status='CANCELLED') setups_unfilled "
                 "FROM omni_setups WHERE coalesce(signal_dt, created_at) > now() - ($1||' days')::interval",
@@ -261,13 +331,13 @@ class Storage:
             return []
         async with self.pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT setup_id, symbol, dir, entry, sl, tp, "
+                "SELECT id, setup_id, symbol, dir, entry, sl, tp, "
                 "       coalesce(signal_dt, created_at) AS signal_dt, tag, confirm_mode "
-                "FROM omni_setups WHERE status='PENDING_FILL' AND entry IS NOT NULL AND sl IS NOT NULL "
+                "FROM omni_setups WHERE status IN ('PENDING_FILL','PENDING_MORE_BARS') AND entry IS NOT NULL AND sl IS NOT NULL "
                 "ORDER BY coalesce(signal_dt, created_at) LIMIT $1", limit)
             return [dict(r) for r in rows]
 
-    async def resolve_setup_row(self, setup_id: str, status: str, result_r: float | None,
+    async def resolve_setup_row(self, row_id: int, status: str, result_r: float | None,
                                 fill_dt, mfe_r: float | None, mae_r: float | None) -> None:
         """Écrit l'issue résolue d'un setup. `status` ∈ FILLED/TP_HIT/SL_HIT/EXPIRED/CANCELLED/BOTH_HIT_SAME_BAR.
         Contrairement à l'ancien état (write-only), CET UPDATE ferme enfin la boucle de mesure du moteur zone."""
@@ -276,8 +346,23 @@ class Storage:
         async with self.pool.acquire() as con:
             await con.execute(
                 "UPDATE omni_setups SET status=$2, result_r=$3, fill_dt=$4, mfe_r=$5, mae_r=$6, "
-                "resolved_at=now(), updated_at=now() WHERE setup_id=$1",
-                setup_id, status, result_r, fill_dt, mfe_r, mae_r)
+                "resolved_at=now(), updated_at=now() WHERE id=$1",
+                row_id, status, result_r, fill_dt, mfe_r, mae_r)
+
+    async def resolved_outcomes_by_tag(self, days: int = 90) -> dict[str, list[float]]:
+        """{tag: [result_r,...]} des setups RÉSOLUS (Étape 1, B1) → alimente gate.gate_map().
+        C'est la donnée qui permet enfin à la mesure de gouverner (retirer une brique perdante)."""
+        if not self.pool or not self.schema_ok:
+            return {}
+        async with self.pool.acquire() as con:
+            rows = await con.fetch(
+                "SELECT coalesce(tag,'?') tag, result_r FROM omni_setups "
+                "WHERE status IN ('TP_HIT','SL_HIT','EXPIRED') AND result_r IS NOT NULL "
+                "AND coalesce(resolved_at, updated_at) > now() - ($1||' days')::interval", str(days))
+        out: dict[str, list[float]] = {}
+        for r in rows:
+            out.setdefault(r["tag"], []).append(float(r["result_r"]))
+        return out
 
     async def max_forward_id(self) -> int:
         if not self.pool:

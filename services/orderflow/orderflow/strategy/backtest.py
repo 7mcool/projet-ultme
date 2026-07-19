@@ -16,6 +16,7 @@ from __future__ import annotations
 import bisect
 import sys
 
+from ..config import settings
 from .bars import read_bars
 from .instruments import INSTRUMENTS, get
 from .zone_registry import map_symbol
@@ -90,7 +91,12 @@ def run(ins, d1: list, h4: list, warmup: int = 60, horizon: int = 24, cost_r: fl
         d1s = d1[max(0, j - 200): j]
         if len(d1s) < 6:
             continue
-        _, _, setups = map_symbol(ins, d1s, h4s, of_state=None, ltf_bars=None)
+        # PARITÉ live : mêmes réglages de fidélité que le runner (sinon le backtest mesure une autre géométrie).
+        _, _, setups = map_symbol(ins, d1s, h4s, of_state=None, ltf_bars=None,
+                                  multi_ob=settings.strategy_multi_ob,
+                                  choch_perime=settings.strategy_choch_perime,
+                                  pd_dealing_range=settings.strategy_pd_dealing_range,
+                                  equal_tol_atr=settings.strategy_equal_tol_atr)
         for s in setups:
             if s.zone_id in seen:
                 continue
@@ -175,7 +181,7 @@ def main() -> None:
         return
     bars_dir = sys.argv[1]
     symbols = sys.argv[2:] or list(INSTRUMENTS.keys())
-    print(f"{'symbol':10} {'signals':>8} {'resolved':>9} {'win%':>6} {'exp_R':>7} {'PF':>6} {'totR':>8}")
+    print(f"{'symbol':10} {'signals':>8} {'fills':>6} {'fill%':>6} {'resolved':>9} {'win%':>6} {'exp_R':>7} {'PF':>6} {'totR':>8}")
     agg: list[float] = []
     for sym in symbols:
         ins = get(sym)
@@ -187,7 +193,7 @@ def main() -> None:
             print(f"{sym:10} (historique insuffisant: h4={len(h4)} d1={len(d1)})")
             continue
         r = run(ins, d1, h4)
-        print(f"{r['symbol']:10} {r['signals']:>8} {r['resolved']:>9} {r['win_pct']:>6} "
+        print(f"{r['symbol']:10} {r['signals']:>8} {r['fills']:>6} {r.get('fill_rate',0):>6} {r['resolved']:>9} {r['win_pct']:>6} "
               f"{r['expectancy_r']:>7} {r['pf']:>6} {r['total_r']:>8}")
 
 

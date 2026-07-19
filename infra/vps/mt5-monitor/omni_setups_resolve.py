@@ -16,8 +16,8 @@ RÉUTILISATION : la logique de fill/résolution est celle, déjà éprouvée et 
   `shadow_resolve_mt5.resolve_pending_plan` — on ne la ré-implémente pas.
 
 Pipeline (mêmes conventions CSV que shadow_resolve.sh, pour réutiliser l'export/import psql) :
-  entrée  CSV : setup_id,symbol,dir,entry,sl,tp,signal_dt[,horizon_bars,plan_exp,order_kind]
-  sortie  CSV : setup_id,status,result_r,fill_dt,mfe_r,mae_r,bars_to_fill
+  entrée  CSV : row_id,setup_id,symbol,dir,entry,sl,tp,signal_dt[,horizon_bars,plan_exp,order_kind]
+  sortie  CSV : row_id,status,result_r,fill_dt,mfe_r,mae_r,bars_to_fill
 
 Volontairement dépendance-légère (csv/datetime/math) : tourne sous le Python embarqué du
 conteneur MT5/Wine, exactement comme shadow_resolve_mt5.py.
@@ -49,7 +49,7 @@ from collections import defaultdict
 # Défauts alignés sur le moteur zone (strategy/backtest.py : horizon 24 bougies H4 ; entrée limite).
 DEFAULT_HORIZON_BARS = 24          # bougies H4 d'observation (comme backtest.run(horizon=24))
 DEFAULT_PLAN_EXP_BARS = 24         # péremption du fill : si jamais rempli dans l'horizon → CANCELLED
-RESOLVABLE_IN = ("", "PENDING_FILL")
+RESOLVABLE_IN = ("", "PENDING_FILL", "PENDING_MORE_BARS")
 
 
 def resolve_setup_signal(row, rates):
@@ -86,7 +86,7 @@ def resolve_setup_signal(row, rates):
     usable = [r for r in rates if int(r["time"]) >= start_ts]
     # anti-lookahead STRICT : l'ordre est posé au close du signal → aucune bougie <= signal_dt.
     plan_bars = [r for r in usable[:horizon_units] if int(r["time"]) > start_ts]
-    window_complete = len(usable) >= horizon_units
+    window_complete = len(plan_bars) >= horizon_units
 
     res = resolve_pending_plan(plan_bars, entry, sl, tp, direction, max_fill_bars,
                                window_complete, order_kind=order_kind)
@@ -145,12 +145,12 @@ def main():
             print(f"[omni_setups_resolve] {symbol}: {len(rates)} bars")
             for row in symbol_rows:
                 out = resolve_setup_signal(row, rates)
-                out["setup_id"] = row["setup_id"]
+                out["row_id"] = row["row_id"]
                 results.append(out)
     finally:
         mt5.shutdown()
 
-    fields = ["setup_id", "status", "result_r", "fill_dt", "mfe_r", "mae_r", "bars_to_fill"]
+    fields = ["row_id", "status", "result_r", "fill_dt", "mfe_r", "mae_r", "bars_to_fill"]
     with open(results_path, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()

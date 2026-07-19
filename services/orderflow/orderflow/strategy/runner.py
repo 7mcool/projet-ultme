@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import hashlib
 import json
 import logging
 import time
@@ -28,6 +29,7 @@ from . import notify as notify_mod
 from . import ai as ai_mod
 from . import news as news_mod
 from . import pivots as pivots_mod
+from . import risk_guards as risk_guards_mod
 from . import synergy as synergy_mod
 from .instruments import INSTRUMENTS, get, is_open, of_key_for
 from .types import Setup
@@ -146,12 +148,20 @@ def _read_zone_events(bridge_dir: str, from_line: int) -> tuple[int, list[dict]]
     # NE PAS consommer une dernière ligne INCOMPLÈTE (l'EA a écrit les octets mais pas encore le '\n') : sinon
     # le curseur avance et la ligne, une fois complète, ne sera JAMAIS relue → event perdu. On la laisse pour le tour suivant.
     end = len(lines) - (1 if (txt and not txt.endswith(("\n", "\r"))) else 0)
+    if from_line > end:
+        log.warning("ZONE_EVENTS a ete tronque/rotate (curseur=%d, lignes=%d) : reprise au debut.", from_line, end)
+        from_line = 0
     events = []
     for ln in lines[from_line:end]:
         p = ln.split(";")
         if len(p) >= 9:
             events.append({"dt": p[0], "symbol": p[1], "reason": p[2], "dir": p[3],
-                           "entry": p[4], "sl": p[5], "tp": p[6], "lot": p[7], "setup_id": p[8]})
+                           "entry": p[4], "sl": p[5], "tp": p[6], "lot": p[7], "setup_id": p[8],
+                           "risk_pct": p[9] if len(p) > 9 else "",
+                           "zone_key": p[10] if len(p) > 10 else "",
+                           "event_ms": p[11] if len(p) > 11 else ""})
+        elif ln.strip():
+            log.error("ZONE_EVENTS ligne mal formee ignoree a l'index %d: %r", from_line + len(events), ln[:160])
     return end, events
 
 
@@ -164,34 +174,53 @@ def _count_lines(bridge_dir: str, name: str) -> int:
 
 
 def _block_reason(bridge_dir: str) -> str:
-    """Double-garde côté Python (le feed porte block=<raison>, l'EA annule/skip les pending)."""
+    """Double-garde côté Python (le feed porte block=<raison>, l'EA annule/skip les pending).
+    Source UNIQUE des portes compte (zone) = risk_guards.evaluate_zone : loss/target/streak + cluster/exposition."""
     # NEWS KILL-SWITCH (mesuré +13-15R) : AI_NEWS<=seuil = news HIGH ±90min → rester DEHORS (pas sizer).
     if settings.strategy_news_kill_below > 0:
-        news = _read_kv(bridge_dir, "AI_NEWS.txt")
-        # AI_NEWS est une valeur simple ("0.6"), _read_kv la met sous clé "" si pas de '=' ; on relit brut
+        path = os.path.join(bridge_dir, "AI_NEWS.txt")
+        # AI_NEWS est une valeur simple ("0.6") ; on relit brut.
         try:
-            with open(os.path.join(bridge_dir, "AI_NEWS.txt"), "r", encoding="utf-8", errors="ignore") as f:
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
                 nv = float(f.read().strip().split("|")[0] or 1.0)
             if nv <= settings.strategy_news_kill_below:
                 return "BLOCK_NEWS"
         except (OSError, ValueError):
-            pass
+            # FAIL-SAFE : si on EXIGE le feed news (live) et qu'il est absent/illisible → BLOQUER plutôt
+            # que trader à l'aveugle. Le kill-switch ne doit JAMAIS s'effacer en silence.
+            if settings.strategy_news_require_feed:
+                return "BLOCK_NEWS_STALE"
+        else:
+            # feed lu correctement : en mode "feed exigé", vérifier aussi sa FRAÎCHEUR (feed figé = protection illusoire).
+            if settings.strategy_news_require_feed:
+                try:
+                    if (time.time() - os.path.getmtime(path)) / 60.0 > settings.strategy_news_max_age_min:
+                        return "BLOCK_NEWS_STALE"
+                except OSError:
+                    return "BLOCK_NEWS_STALE"
+
+    # Portes compte sur les métriques ZONE-ONLY écrites par l'EA dans ACCT.txt (indépendantes du legacy).
     acct = _read_kv(bridge_dir, "ACCT.txt")
-    try:
-        # OMNI_v2 : garde-fous sur les métriques ZONE-ONLY (zday_loss/zstreak, positifs) écrites par l'EA —
-        # indépendants du legacy. Repli sur les métriques compte si l'EA n'a pas encore écrit les champs zone.
-        zday = acct.get("zday_loss")
-        zgain = acct.get("zday_profit")
-        zstreak = acct.get("zstreak")
-        if zday is not None and float(zday or 0) >= DAILY_LOSS_STOP:
-            return "BLOCK_DAILY_LOSS"
-        if zgain is not None and float(zgain or 0) >= DAILY_TARGET_HALT:
-            return "BLOCK_DAILY_TARGET"          # +1 %/jour atteint → halt (miroir EA StopWinDailyPct)
-        if zstreak is not None and int(float(zstreak or 0)) >= LOSS_STREAK_MAX:
-            return "BLOCK_LOSS_STREAK"
-    except ValueError:
-        pass
-    return ""
+
+    def _num(key: str):
+        v = acct.get(key)
+        if v is None or v == "":
+            return None
+        try:
+            return float(v)
+        except ValueError:
+            return None
+
+    zstreak = _num("zstreak")
+    blocked, reason = risk_guards_mod.evaluate_zone(
+        _num("zday_loss"), _num("zday_profit"),
+        int(zstreak) if zstreak is not None else None,
+        open_positions=int((_num("zpos") or 0) + (_num("zpending") or 0)),
+        aggregate_r=(_num("zrisk") or 0.0),
+        daily_stop_pct=DAILY_LOSS_STOP, daily_target_pct=DAILY_TARGET_HALT, loss_streak_max=LOSS_STREAK_MAX,
+        cluster_max_positions=settings.strategy_cluster_max_positions,
+        max_aggregate_r=settings.strategy_max_aggregate_r)
+    return reason if blocked else ""
 
 
 def _symbols() -> list[str]:
@@ -245,10 +274,13 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
 
     # NEWS avancée PAR DEVISE (calendrier NEWS_CAL.csv) : annotation + kill-switch fenêtré défensif pour CE symbole.
     now_utc = dt.datetime.now(dt.timezone.utc)
-    cal = news_mod.load_calendar(settings.crypto_bridge_dir)
+    cal_status = news_mod.calendar_status(settings.crypto_bridge_dir, settings.strategy_calendar_max_age_hours)
+    cal = news_mod.load_calendar(settings.crypto_bridge_dir,
+                                 max_age_hours=settings.strategy_calendar_max_age_hours)
     news_ctx = news_mod.symbol_news(cal, symbol, now_utc,
                                     window_min=settings.strategy_news_window_min,
                                     warn_min=settings.strategy_news_warn_min)
+    news_ctx["source_status"] = cal_status
     for s in setups:
         s.meta["news"] = news_ctx                              # affiché dans le message + persisté (shadow)
 
@@ -258,6 +290,8 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         block_reason = "BLOCK_MARKET_CLOSED"
     if not block_reason and news_ctx.get("block"):            # kill-switch news PAR DEVISE prioritaire si event HIGH proche
         block_reason = f"BLOCK_NEWS_{news_ctx.get('ccy') or 'HIGH'}"
+    for s in setups:
+        s.guard_reason = block_reason
     # STABILITÉ DES ORDRES (anti-churn) : on met en cache chaque setup armé, et on écrit le POI depuis l'UNION
     # = setups du tour + setups cachés encore ACTIFS dans le cycle de vie (dans `state`) mais absents ce tour
     # (confirmation order-flow qui clignote). Ainsi l'ordre reste posé tant que le signal vit → plus de re-pose.
@@ -299,17 +333,21 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     if cur_px is not None:
         _price_cache[symbol] = cur_px          # prix MT5 (échelle du setup) pour l'évaluation de clôture
     for s in setups:
-        await storage.insert_setup({
-            "setup_id": s.zone_id, "signal_dt": None, "symbol": s.symbol, "instrument_class": s.instrument_class,
-            "zone_id": s.zone_id, "tf": s.tf, "kind": s.kind, "side": s.side, "dir": s.direction,
-            "bias_d1": s.bias_d1, "bias_h4": s.bias_h4, "pd_side": s.pd_side, "fib_pos": s.fib_pos,
-            "swept": s.swept, "entry": s.entry, "sl": s.sl, "tp": s.tp, "rr": s.rr, "atr": s.atr,
-            "risk_pct": s.risk_pct, "confirm_mode": s.confirm_mode, "confirm_score": s.confirm_score,
-            "guard_reason": s.guard_reason, "fingerprint": s.fingerprint, "tag": s.tag,
-            "shadow": json.dumps(s.meta, ensure_ascii=False),
-        })
         # CYCLE DE VIE : un setup = UNE opportunité. NOUVEAU → on l'envoie 1× ; sinon silencieux, sauf MISE À JOUR.
         if lifecycle_mod.is_new(state, s):
+            inserted = await storage.insert_setup({
+                "setup_id": s.zone_id, "signal_dt": None, "symbol": s.symbol, "instrument_class": s.instrument_class,
+                "zone_id": s.zone_id, "tf": s.tf, "kind": s.kind, "side": s.side, "dir": s.direction,
+                "bias_d1": s.bias_d1, "bias_h4": s.bias_h4, "pd_side": s.pd_side, "fib_pos": s.fib_pos,
+                "swept": s.swept, "entry": s.entry, "sl": s.sl, "tp": s.tp, "rr": s.rr, "atr": s.atr,
+                "risk_pct": s.risk_pct, "confirm_mode": s.confirm_mode, "confirm_score": s.confirm_score,
+                "guard_reason": s.guard_reason, "fingerprint": s.fingerprint, "tag": s.tag,
+                "shadow": json.dumps(s.meta, ensure_ascii=False),
+            })
+            if storage.pool and inserted is None:
+                lifecycle_mod.note_new(state, s, now_ts, cur_px)
+                log.info("signal deja persiste %s %s zone=%s (pas de doublon Telegram)", s.symbol, s.direction, s.zone_id)
+                continue
             await notify_mod.send(notify_mod.format_signal(s))       # 📡 SIGNAL (immédiat, jamais ralenti)
             if int((s.meta or {}).get("stars", 0)) >= settings.strategy_ai_min_stars:
                 _t = asyncio.create_task(_ai_followup(s))            # commentaire IA en fond (message séparé)
@@ -351,6 +389,8 @@ async def main() -> None:
     log.info("Cerveau stratégie zone-based démarré : %s (ZONE_EVENTS baseline=%d, suivis=%d)",
              ", ".join(symbols), ev_cursor, len(state))
     last_refresh = 0.0
+    last_digest_day = None                             # jour UTC du dernier digest v2 émis (anti-doublon)
+    last_health = 0.0
     while True:
         now = time.time()
         do_refresh = (now - last_refresh) >= settings.strategy_refresh_seconds
@@ -364,24 +404,34 @@ async def main() -> None:
                     log.warning("process %s: %s", sym, type(e).__name__)
         # Journal zone dédié → confirme la pose (ZONE_PENDING) + notifie les TRADES EXÉCUTÉS (ENTER)
         try:
-            ev_cursor, events = _read_zone_events(settings.crypto_bridge_dir, ev_cursor)
+            old_cursor = ev_cursor
+            new_cursor, events = _read_zone_events(settings.crypto_bridge_dir, ev_cursor)
             for e in events:
                 r = e["reason"]
                 try:
+                    event_key = hashlib.sha256("\x1f".join(
+                        str(e.get(k, "")) for k in
+                        ("event_ms", "dt", "symbol", "reason", "dir", "entry", "sl", "tp",
+                         "lot", "setup_id", "risk_pct", "zone_key")
+                    ).encode("utf-8")).hexdigest()
+                    await storage.insert_execution_event(event_key, e)
                     if r.startswith("ENTER"):
                         # FILL réel : ouvre le trade dans le ledger, et notif « ✅ TRADE EXÉCUTÉ » SEULEMENT si c'est
                         # une ouverture NOUVELLE (insert réel) → un replay après redémarrage ne re-notifie pas.
                         direction = 1 if e["dir"] == "1" else -1
                         inserted = True
                         try:
-                            inserted = await storage.insert_trade_open(int(e["setup_id"]), e["symbol"],
-                                                                       "long" if direction == 1 else "short",
-                                                                       float(e["entry"]), float(e["sl"]), float(e["tp"]))
+                            inserted = await storage.insert_trade_open(
+                                int(e["setup_id"]), e["symbol"], "long" if direction == 1 else "short",
+                                float(e["entry"]), float(e["sl"]), float(e["tp"]),
+                                lot=float(e["lot"] or 0), risk_pct=float(e["risk_pct"] or 0),
+                                zone_key=e["zone_key"] or None, event_ms=int(e["event_ms"] or 0) or None)
                         except (ValueError, TypeError) as ie:
                             log.warning("insert_trade_open %s échoue (%s)", e["symbol"], type(ie).__name__)
                         if inserted:
                             row = {"symbol": e["symbol"], "dir": "BUY" if direction == 1 else "SELL",
-                                   "entry": e["entry"], "sl": e["sl"], "tp": e["tp"], "lot": e["lot"], "risk_pct": 1.0}
+                                   "entry": e["entry"], "sl": e["sl"], "tp": e["tp"], "lot": e["lot"],
+                                   "risk_pct": e["risk_pct"] or "non mesure"}
                             pv = _pivots_cache.get(e["symbol"])
                             try:
                                 scen = _tp_scenarios(float(e["entry"]), float(e["tp"]), float(e["sl"]), direction, pv)
@@ -424,13 +474,17 @@ async def main() -> None:
                             _placed_notified.add(zid)
                             if st is not None:
                                 st["placed_notified"] = True
-                            row = {"symbol": e["symbol"], "entry": e["entry"], "sl": e["sl"], "tp": e["tp"], "lot": e["lot"]}
+                            row = {"symbol": e["symbol"], "entry": e["entry"], "sl": e["sl"], "tp": e["tp"],
+                                   "lot": e["lot"], "risk_pct": e["risk_pct"]}
                             await notify_mod.send(notify_mod.format_order_placed(row, otype))
                         log.info("pose ordre %s %s entry=%s", e["symbol"], r, e["entry"])
                 except Exception as ex:  # noqa: BLE001 — un event corrompu ne tue pas la boucle
-                    log.warning("event %s %s: %s", e.get("symbol"), r, type(ex).__name__)
+                    log.warning("event %s %s: %s: %s", e.get("symbol"), r, type(ex).__name__, ex)
+                    raise
+            ev_cursor = new_cursor
         except Exception as e:  # noqa: BLE001
-            log.warning("poll zone events: %s", type(e).__name__)
+            ev_cursor = old_cursor
+            log.warning("poll zone events: %s: %s (curseur conserve pour rejeu)", type(e).__name__, e)
         # CLÔTURE adaptée à la durée réelle : TP atteint (terminé) / stop cassé ou disparu (invalidé) /
         # validité écoulée (expiré). On notifie 1× avec la BONNE raison puis on oublie le setup.
         for c in lifecycle_mod.evaluate_closures(state, now, _price_cache.get, close_grace_s):
@@ -453,6 +507,24 @@ async def main() -> None:
                 dxy_synth_mod.build(settings.crypto_bridge_dir)   # DXY LIVE : reconstruit BARS_DXY_H4.csv depuis les majors
             except Exception as e:  # noqa: BLE001 — DXY optionnel, ne doit jamais tuer la boucle
                 log.warning("dxy_synth: %s", type(e).__name__)
+        # DIGEST v2 quotidien (mesure honnête) émis PAR LE RUNNER : 1×/jour à l'heure UTC choisie, sans cron externe.
+        if settings.strategy_digest_hour_utc >= 0:
+            _u = dt.datetime.now(dt.timezone.utc)
+            if _u.hour == settings.strategy_digest_hour_utc and last_digest_day != _u.date():
+                last_digest_day = _u.date()
+                try:
+                    _st = await storage.digest_stats(settings.strategy_digest_days)
+                    if _st is not None:
+                        await notify_mod.send(notify_mod.format_digest(_st, settings.strategy_digest_days))
+                        log.info("digest quotidien v2 émis (n=%s)", _st.get("n"))
+                except Exception as e:  # noqa: BLE001 — le digest ne doit jamais tuer la boucle
+                    log.warning("digest quotidien: %s", type(e).__name__)
+        if now - last_health >= 30:
+            feeds_mod._atomic_write(
+                os.path.join(bd, "STRATEGY_HEALTH.txt"),
+                f"ts={int(now)}|symbols={len(symbols)}|tracked={len(state)}|cursor={ev_cursor}\n",
+            )
+            last_health = now
         await asyncio.sleep(settings.strategy_loop_seconds)
 
 

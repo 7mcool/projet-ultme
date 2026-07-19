@@ -13,8 +13,10 @@ en durcissement aveugle de l'exécution.
 from __future__ import annotations
 
 import os
+import time
 
 from . import macro as macro_mod
+from ..config import settings
 
 
 def tc_key(symbol: str) -> str:
@@ -25,29 +27,53 @@ def tc_key(symbol: str) -> str:
     return s
 
 
-def _read_float(bridge_dir: str, name: str) -> float | None:
+def _read_fresh_float(bridge_dir: str, name: str, max_age_s: float,
+                      lo: float, hi: float) -> dict:
+    path = os.path.join(bridge_dir, name)
     try:
-        with open(os.path.join(bridge_dir, name), "r", encoding="utf-8", errors="ignore") as f:
+        age_s = max(0.0, time.time() - os.path.getmtime(path))
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
             txt = f.read().strip().split("|")[0].strip()
-        return float(txt)
+        value = float(txt)
     except (OSError, ValueError):
-        return None
+        return {"value": None, "status": "MISSING_OR_INVALID", "age_h": None}
+    if value < lo or value > hi:
+        return {"value": None, "status": "INVALID", "age_h": round(age_s / 3600, 2)}
+    if max_age_s <= 0 or age_s > max_age_s:
+        return {"value": None, "status": "STALE", "age_h": round(age_s / 3600, 2)}
+    return {"value": value, "status": "OK", "age_h": round(age_s / 3600, 2)}
 
 
 def read_synergy(bridge_dir: str, symbol: str) -> dict:
     key = tc_key(symbol)
     # Macro DXY (indice dollar) mappé pour CE symbole ; repli sur AI_MACRO.txt si pas de lien/DXY absent.
-    dxy = macro_mod.dxy_state(bridge_dir)
+    tc = _read_fresh_float(bridge_dir, f"AI_TC_{key}.txt",
+                           settings.strategy_tc_max_age_hours * 3600, -1.0, 1.0)
+    tv = _read_fresh_float(bridge_dir, f"AI_TV_{key}.txt",
+                           settings.strategy_tv_max_age_hours * 3600, -1.0, 1.0)
+    macro_risk = _read_fresh_float(bridge_dir, "AI_MACRO.txt",
+                                   settings.strategy_macro_max_age_hours * 3600, 0.2, 1.5)
+    pair_ai = _read_fresh_float(bridge_dir, f"AI_RISK_{key}.txt",
+                                settings.strategy_ai_max_age_hours * 3600, 0.2, 2.0)
+    if pair_ai["value"] is None:
+        pair_ai = _read_fresh_float(bridge_dir, "AI_RISK.txt",
+                                    settings.strategy_ai_max_age_hours * 3600, 0.2, 2.0)
+    news = _read_fresh_float(bridge_dir, "AI_NEWS.txt",
+                             settings.strategy_news_max_age_minutes * 60, 0.2, 2.0)
+    dxy = macro_mod.dxy_state(bridge_dir, max_age_hours=settings.strategy_macro_max_age_hours)
     sym_macro = macro_mod.symbol_macro(symbol, dxy)
     return {
-        "tc": _read_float(bridge_dir, f"AI_TC_{key}.txt"),
-        "tv": _read_float(bridge_dir, f"AI_TV_{key}.txt"),
-        "macro": sym_macro if sym_macro is not None else _read_float(bridge_dir, "AI_MACRO.txt"),
+        "tc": tc["value"],
+        "tv": tv["value"],
+        "macro": sym_macro,
+        "macro_risk": macro_risk["value"],
         "macro_dxy": dxy,                                    # état dollar brut (contexte/affichage)
-        "news": _read_float(bridge_dir, "AI_NEWS.txt"),
-        # is not None (pas `or`) : un 0.0 par-symbole légitime (IA = risque nul) ne doit PAS retomber sur le global.
-        "ai_risk": (lambda s: s if s is not None else _read_float(bridge_dir, "AI_RISK.txt"))(
-            _read_float(bridge_dir, f"AI_RISK_{key}.txt")),
+        "news": news["value"],
+        "ai_risk": pair_ai["value"],
+        "source_status": {
+            "tc": tc, "tv": tv, "macro_risk": macro_risk, "ai_risk": pair_ai,
+            "news": news, "dxy": {"status": dxy.get("status"), "age_h": dxy.get("age_h")},
+        },
     }
 
 
@@ -85,7 +111,12 @@ def synergy_verdict(direction: int, syn: dict, contra_min: float = 0.30) -> dict
         elif macro * direction <= -0.30:
             reasons.append(f"macro DXY contra {macro:+.2f} (info, pas de veto)")
 
+    statuses = syn.get("source_status") or {}
+    stale = [name.upper() for name, data in statuses.items()
+             if isinstance(data, dict) and data.get("status") not in (None, "OK")]
+    if stale:
+        reasons.append("sources neutralisees: " + ",".join(stale))
     ctx = " · ".join(reasons) if reasons else "TC/TV neutres/absents"
     return {"veto": veto, "confidence": round(conf, 2), "context": ctx,
             "tc": tc, "tv": tv, "macro": syn.get("macro"), "macro_dxy": syn.get("macro_dxy"),
-            "news": syn.get("news")}
+            "news": syn.get("news"), "source_status": statuses}
