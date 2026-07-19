@@ -5,12 +5,18 @@ position, changer le risque) viendront plus tard, via un pont de commande vers l
 """
 from __future__ import annotations
 
+import time
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from .config import settings
 
 _engine: AsyncEngine | None = None
+
+# Cache court du snapshot live (evite un aller-retour DB a CHAQUE message de chat).
+_SNAPSHOT_TTL_S = 45.0
+_snapshot_cache: tuple[float, str] | None = None
 
 REASON_FR = {
     "NO_SIGNAL": "aucune configuration valable",
@@ -48,7 +54,12 @@ def _get_engine() -> AsyncEngine | None:
     if not settings.trading_database_url:
         return None
     if _engine is None:
-        _engine = create_async_engine(settings.trading_database_url, echo=False, pool_pre_ping=True)
+        # command_timeout borne chaque requete (asyncpg) : une DB lente/bloquee leve une erreur
+        # au lieu de figer le chat sur le chemin critique du snapshot live.
+        connect_args = {"command_timeout": 8} if "asyncpg" in settings.trading_database_url else {}
+        _engine = create_async_engine(
+            settings.trading_database_url, echo=False, pool_pre_ping=True, connect_args=connect_args
+        )
     return _engine
 
 
@@ -138,3 +149,154 @@ async def system() -> dict | None:
     )
     last = await _rows("SELECT max(ingest_at) AS last_ingest FROM forward_trades")
     return {"last_ingest": last[0]["last_ingest"] if last else None, "counts": counts}
+
+
+def _freshness(last_ingest) -> str:
+    """Age de la derniere donnee, en clair, pour que l'IA sache si l'etat live est frais ou perime."""
+    if not last_ingest:
+        return "aucune donnee recue pour l'instant"
+    try:
+        from datetime import datetime, timezone
+
+        age = datetime.now(timezone.utc) - last_ingest
+        mins = int(age.total_seconds() // 60)
+    except Exception:
+        return f"derniere donnee: {last_ingest}"
+    if mins < 2:
+        return "flux a jour (< 2 min)"
+    if mins < 90:
+        return f"derniere donnee il y a {mins} min"
+    hrs = mins // 60
+    if hrs < 48:
+        return f"derniere donnee il y a {hrs} h (flux peut-etre en retard)"
+    return f"derniere donnee il y a {hrs // 24} j (flux probablement arrete)"
+
+
+async def _build_snapshot() -> str:
+    """Assemble un bloc texte compact de l'etat live OMNI, injecte dans le prompt IA.
+
+    Objectif : que l'IA reponde EN CONNAISSANT le compte, les trades et les garde-fous, au lieu de
+    parler comme une IA externe. On reste factuel et compact (limite tokens/latence).
+    """
+    env = (settings.environment or "demo").upper()
+    if not available():
+        return (
+            "ETAT LIVE OMNI : base de trading non connectee. "
+            f"Compte cible = {env}. Je peux expliquer la methode, la charte et le fonctionnement du "
+            "systeme, mais je n'ai PAS l'etat live (compte, positions, trades). Dis-le honnetement si "
+            "on te demande un chiffre live, et ne l'invente pas."
+        )
+
+    d = await dashboard()
+    sysd = await system()
+    # Bornes 48h : on ne veut pas presenter une entree vieille d'une semaine comme etat "live".
+    entries = await _rows(
+        "SELECT dt, symbol, dir, entry, sl, tp, risk_pct FROM forward_trades "
+        "WHERE reason LIKE 'ENTER%' AND ingest_at >= now()-interval '48 hours' "
+        "ORDER BY dt DESC LIMIT 5"
+    )
+    closes = await _rows(
+        "SELECT dt, symbol, exit_reason, profit FROM forward_trades "
+        "WHERE reason='CLOSE' AND ingest_at >= now()-interval '48 hours' "
+        "ORDER BY dt DESC LIMIT 5"
+    )
+    sigs = await signals(8)
+
+    lines: list[str] = [f"ETAT LIVE OMNI (compte {env}, lecture seule) :"]
+
+    if d:
+        wr = f"{round(100 * d['wins'] / d['closed'])}%" if d.get("closed") else "n/a"
+        lines.append(
+            f"- 24h : {d['entered']} ouverts, {d['closed']} fermes ({wr} gagnes), P&L 24h {d['pnl24']}$ ; "
+            f"resultat cumule (toutes strategies) {d['cumulative']}$."
+        )
+    if sysd:
+        lines.append(f"- Fraicheur du flux : {_freshness(sysd.get('last_ingest'))}.")
+
+    # Garde-fou charte : le pont MT5 n'est pas encore la, donc on n'a PAS l'etat des positions
+    # reellement ouvertes en direct. Les lignes ci-dessous sont du JOURNAL, pas des positions confirmees.
+    lines.append(
+        "- Positions ouvertes en DIRECT : non disponibles (pont MT5 a venir). Ne presente jamais une "
+        "entree du journal comme une position ouverte confirmee ; certaines peuvent etre deja cloturees."
+    )
+
+    if entries:
+        parts = []
+        for r in entries:
+            snd = "ACHAT" if (r.get("dir") or "").upper() == "BUY" else "VENTE"
+            parts.append(
+                f"{r['symbol']} {snd} @ {r['entry']} (SL {r['sl']} / TP {r['tp']}, {r.get('risk_pct')}% risque)"
+            )
+        lines.append("- Entrees postees (journal, 48h) : " + " ; ".join(parts) + ".")
+    else:
+        lines.append("- Entrees postees (journal, 48h) : aucune.")
+
+    if closes:
+        parts = []
+        for r in closes:
+            pnl = r.get("profit")
+            tag = "gain" if (pnl or 0) > 0 else ("perte" if (pnl or 0) < 0 else "flat")
+            parts.append(f"{r['symbol']} {pnl}$ ({tag}, {r.get('exit_reason') or '—'})")
+        lines.append("- Trades fermes (journal, 48h) : " + " ; ".join(parts) + ".")
+
+    # Garde-fous / rejets : ce qui a BLOQUE des entrees dit l'etat de prudence du systeme.
+    if sysd and sysd.get("counts"):
+        blocks = [c for c in sysd["counts"] if (c.get("reason") or "").startswith("BLOCK_")]
+        if blocks:
+            lines.append(
+                "- Garde-fous / rejets 24h : "
+                + " ; ".join(f"{reason_fr(c['reason'])} x{c['n']}" for c in blocks)
+                + "."
+            )
+
+    # Signaux avec verdict IA de sizing (le SEUL role IA sur l'entree, cf. charte).
+    verdicts = [s for s in sigs if s.get("ai_verdict")]
+    if verdicts:
+        v = verdicts[0]
+        lines.append(
+            f"- Dernier verdict IA de sizing : {v['symbol']} -> {v['ai_verdict']} (note {v.get('ai_note')})."
+        )
+
+    lines.append(
+        "Sers-toi de ces chiffres quand on te parle du compte ou des trades ; ne les depasse pas et "
+        "n'en invente pas d'autres."
+    )
+    return "\n".join(lines)
+
+
+async def live_snapshot() -> str:
+    """Snapshot live OMNI, avec cache court pour ne pas taper la DB a chaque message.
+
+    On ne met en cache QUE les snapshots reussis : un echec transitoire ne doit pas priver l'IA de
+    contexte pendant tout le TTL (la DB peut recuperer des le tour suivant). En cas d'echec on
+    journalise et on ressert le dernier snapshot connu (meme perime) plutot qu'un message vide.
+    """
+    global _snapshot_cache
+    now = time.monotonic()
+    if _snapshot_cache and (now - _snapshot_cache[0]) < _SNAPSHOT_TTL_S:
+        return _snapshot_cache[1]
+    try:
+        snap = await _build_snapshot()
+    except Exception as e:
+        try:
+            from . import db
+
+            await db.log_error("trading.snapshot", type(e).__name__)
+        except Exception:
+            pass
+        if _snapshot_cache:
+            return (
+                _snapshot_cache[1]
+                + "\n(NB: rafraichissement du live en echec a l'instant ; chiffres possiblement un peu dates.)"
+            )
+        return (
+            "ETAT LIVE OMNI : etat live temporairement indisponible (erreur de lecture). "
+            "Reponds sur la methode et le systeme, et dis que le live n'est pas joignable la maintenant."
+        )
+    _snapshot_cache = (now, snap)
+    return snap
+
+
+def cached_snapshot() -> str | None:
+    """Dernier snapshot connu (meme perime), pour degrader proprement en cas de lenteur/timeout."""
+    return _snapshot_cache[1] if _snapshot_cache else None

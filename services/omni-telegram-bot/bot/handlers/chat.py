@@ -1,6 +1,8 @@
 """Discussion avec DeepSeek : mode conversation + actions guidees (résumé, analyse, explications)."""
 from __future__ import annotations
 
+import asyncio
+
 from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
@@ -38,7 +40,17 @@ async def _history_messages(user_id: int, extra_system: str | None = None) -> li
 
 async def _run_ai(message: Message, user_text: str, *, extra_system: str | None = None, remember: bool = True) -> None:
     await message.bot.send_chat_action(message.chat.id, "typing")
-    msgs = await _history_messages(message.from_user.id, extra_system)
+    # Contexte live OMNI injecte a CHAQUE tour : l'IA doit toujours "voir" l'etat du systeme,
+    # pas seulement quand on clique sur un bouton. C'est ce qui la rend integree, pas externe.
+    # Borne dure : si le snapshot traine (DB lente), on degrade sur le dernier connu et on ne
+    # bloque jamais la reponse de l'IA.
+    try:
+        live = await asyncio.wait_for(trading.live_snapshot(), timeout=5.0)
+    except Exception:  # timeout ou erreur : jamais bloquer le chat, on ressert le dernier connu
+        live = trading.cached_snapshot() or ""
+    blocks = [b for b in (live, extra_system) if b]
+    merged_system = "\n\n".join(blocks) if blocks else None
+    msgs = await _history_messages(message.from_user.id, merged_system)
     msgs.append({"role": "user", "content": user_text})
     try:
         answer = await deepseek.ask(msgs)
@@ -104,11 +116,10 @@ async def chat_clear(cq: CallbackQuery) -> None:
 async def chat_summary(cq: CallbackQuery, state: FSMContext) -> None:
     await cq.answer("Je prépare le résumé…")
     await state.set_state(Chat.active)
-    ctx = await _trading_context()
     await _run_ai(
         cq.message,
-        "Résume ma journée de trading en français simple, sans jargon : ce qui s'est passé, "
-        "les points d'attention, et une suggestion prudente. Données : " + ctx,
+        "Résume ma journée de trading en français simple, sans jargon, à partir de l'ÉTAT LIVE OMNI "
+        "que tu vois : ce qui s'est passé, les points d'attention, et une suggestion prudente.",
         remember=False,
     )
 
@@ -117,11 +128,10 @@ async def chat_summary(cq: CallbackQuery, state: FSMContext) -> None:
 async def chat_analyze(cq: CallbackQuery, state: FSMContext) -> None:
     await cq.answer("J'analyse…")
     await state.set_state(Chat.active)
-    ctx = await _trading_context()
     await _run_ai(
         cq.message,
-        "Analyse objectivement ces résultats récents (forces, faiblesses, risques). "
-        "Ne promets aucun gain. Données : " + ctx,
+        "Analyse objectivement les résultats récents de l'ÉTAT LIVE OMNI (forces, faiblesses, risques). "
+        "Ne promets aucun gain, reste dans l'ancrage honnête (PF plafonne ~1.16).",
         remember=False,
     )
 
@@ -160,22 +170,6 @@ async def chat_explain_reject(cq: CallbackQuery, state: FSMContext) -> None:
         f"Est-ce un comportement normal de prudence ?",
         remember=False,
     )
-
-
-async def _trading_context() -> str:
-    if not trading.available():
-        return "(base de trading non connectée)"
-    d = await trading.dashboard()
-    closes = await trading.recent_closes(6)
-    if not d:
-        return "(pas de données)"
-    lines = [
-        f"24h: {d['entered']} ouverts, {d['closed']} fermés, {d['wins']} gagnés, P&L {d['pnl24']}$; "
-        f"cumul {d['cumulative']}$."
-    ]
-    for c in closes:
-        lines.append(f"- {c['symbol']} {c['profit']}$ ({c.get('exit_reason') or '—'})")
-    return " ".join(lines)
 
 
 @router.message(Chat.active, F.text & ~F.text.startswith("/"))
