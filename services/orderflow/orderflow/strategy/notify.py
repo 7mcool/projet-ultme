@@ -7,6 +7,7 @@ Ancrage honnête : tag obligatoire, pas un conseil.
 """
 from __future__ import annotations
 
+import json
 import logging
 
 import httpx
@@ -370,7 +371,9 @@ def format_calendar(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-async def send(text: str) -> None:
+async def send(text: str, reply_markup: dict | None = None) -> None:
+    """reply_markup : clavier inline optionnel (JSON Telegram). Les signaux portent un bouton
+    « prendre ce plan » — le callback est traité par le bot interactif (MÊME token, il polle)."""
     token = settings.strategy_telegram_bot_token
     chats = settings.strategy_telegram_chat_ids
     if not token or not chats:
@@ -381,12 +384,28 @@ async def send(text: str) -> None:
             chat = chat.strip()
             if not chat:
                 continue
+            payload = {"chat_id": chat, "text": text, "parse_mode": "HTML"}
+            if reply_markup:
+                payload["reply_markup"] = json.dumps(reply_markup)
             try:
-                response = await c.post(
-                    url, data={"chat_id": chat, "text": text, "parse_mode": "HTML"})
+                response = await c.post(url, data=payload)
                 if response.status_code == 400:
                     log.warning("Telegram refuse le HTML; nouvel essai en texte brut.")
-                    response = await c.post(url, data={"chat_id": chat, "text": text})
+                    plain = dict(payload)
+                    plain.pop("parse_mode", None)
+                    response = await c.post(url, data=plain)
                 response.raise_for_status()
             except httpx.HTTPError as e:
                 log.warning("Telegram envoi echoue: %s", type(e).__name__)
+
+
+def signal_keyboard(s) -> dict | None:
+    """Bouton « prendre CE plan » sous un signal : le callback embarque le plan exact
+    (symbole, sens, entrée, SL) — le bot interactif le transforme en ordre LIMITE après
+    confirmation + re-validation EA. None si le callback dépasserait 64 octets."""
+    data = f"tgs:{s.symbol}:{s.direction}:{round(s.entry, 5)}:{round(s.sl, 5)}"
+    if len(data.encode()) > 64:
+        return None
+    return {"inline_keyboard": [[
+        {"text": "✋ Prendre CE plan (ordre limite)", "callback_data": data},
+    ]]}

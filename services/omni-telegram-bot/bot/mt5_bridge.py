@@ -29,7 +29,7 @@ MAX_RISK_PCT = 1.0          # plafond dur côté bot (l'EA re-vérifie de son c�
 # 30 s d'attente bot > 25 s de péremption EA : après notre TIMEOUT, la commande NE PEUT
 # PLUS s'exécuter côté EA même si le terminal était gelé (fenêtres alignées, fix revue).
 RESULT_TIMEOUT_S = 30.0
-ACTIONS = {"OPEN", "CLOSE", "MODIFY", "CANCEL"}
+ACTIONS = {"OPEN", "LIMIT", "CLOSE", "MODIFY", "CANCEL"}
 
 _submit_lock = asyncio.Lock()   # une seule soumission à la fois (anti double-tap, fix revue)
 
@@ -84,6 +84,23 @@ def build_command(user_id: int, action: str, symbol: str,
             raise BridgeError(f"risque hors limite (0 < r ≤ {MAX_RISK_PCT}%)")
         if slp <= 0:
             raise BridgeError("SL obligatoire et positif")
+        p1 = p1.upper()
+    if action == "LIMIT":
+        # p1=dir, p2=risk, p3="sl:entry" — prise manuelle du plan EXACT d'un signal.
+        if p1.upper() not in ("BUY", "SELL"):
+            raise BridgeError("sens invalide (BUY/SELL)")
+        try:
+            risk = float(p2)
+            sl_s, _, entry_s = p3.partition(":")
+            slp, entry = float(sl_s), float(entry_s)
+        except ValueError:
+            raise BridgeError("risque, SL ou entrée non numérique")
+        if not (0 < risk <= MAX_RISK_PCT):
+            raise BridgeError(f"risque hors limite (0 < r ≤ {MAX_RISK_PCT}%)")
+        if slp <= 0 or entry <= 0:
+            raise BridgeError("SL et entrée obligatoires")
+        if (p1.upper() == "BUY" and slp >= entry) or (p1.upper() == "SELL" and slp <= entry):
+            raise BridgeError("SL du mauvais côté de l'entrée")
         p1 = p1.upper()
     cmd_id = uuid.uuid4().hex[:12]
     payload = f"v1;{cmd_id};{int(time.time())};{user_id};{action};{symbol};{p1};{p2};{p3}"

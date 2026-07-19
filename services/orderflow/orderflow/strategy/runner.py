@@ -23,6 +23,7 @@ from ..config import settings
 from ..storage import Storage
 from . import bars as bars_mod
 from . import dxy_synth as dxy_synth_mod
+from . import omni_setups_resolve as setups_resolve_mod
 from . import feeds as feeds_mod
 from . import lifecycle as lifecycle_mod
 from . import notify as notify_mod
@@ -670,6 +671,12 @@ async def main() -> None:
                 dxy_synth_mod.build(settings.crypto_bridge_dir)   # DXY LIVE : reconstruit BARS_DXY_H4.csv depuis les majors
             except Exception as e:  # noqa: BLE001 — DXY optionnel, ne doit jamais tuer la boucle
                 log.warning("dxy_synth: %s", type(e).__name__)
+            try:
+                # FERME LA BOUCLE DE MESURE : résout les setups en attente sur les bougies H4 exportées
+                # (status/result_r/mfe/mae) → c'est CE qui alimente enfin gate.gate_map() plus bas.
+                await setups_resolve_mod.run(storage)
+            except Exception as e:  # noqa: BLE001 — la mesure ne doit jamais tuer la boucle live
+                log.warning("setups_resolve: %s", type(e).__name__)
         # DIGEST v2 quotidien (mesure honnête) émis PAR LE RUNNER : 1×/jour à l'heure UTC choisie, sans cron externe.
         if settings.strategy_digest_hour_utc >= 0:
             _u = dt.datetime.now(dt.timezone.utc)

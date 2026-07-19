@@ -37,6 +37,11 @@ class ManualTrade(StatesGroup):
     sl = State()
 
 
+class ModifyTrade(StatesGroup):
+    sl = State()
+    tp = State()
+
+
 def is_trader(uid: int) -> bool:
     return uid in settings.trader_ids
 
@@ -99,6 +104,8 @@ def _actions_kb(data: dict) -> object:
     for p in data["positions"][:8]:
         b.button(text=f"❌ Fermer #{p['ticket']} {p['symbol']}",
                  callback_data=f"tg:ask:CLOSE:{p['symbol']}:{p['ticket']}")
+        b.button(text=f"✏️ SL/TP #{p['ticket']} {p['symbol']}",
+                 callback_data=f"tg:mod:{p['symbol']}:{p['ticket']}")
     for o in data["pendings"][:8]:
         b.button(text=f"🗑 Annuler #{o['ticket']} {o['symbol']}",
                  callback_data=f"tg:ask:CANCEL:{o['symbol']}:{o['ticket']}")
@@ -191,6 +198,155 @@ async def cb_do(cq: CallbackQuery) -> None:
     icon = "✅" if status == "OK" else "🚫"
     await cq.message.answer(
         f"{icon} <b>{texts.esc(status)}</b> — {texts.esc(detail or action)}",
+        reply_markup=_menu(),
+    )
+
+
+# --- ✋ Prendre CE plan : bouton posé SOUS chaque message de signal --------------------------
+# callback "tgs:SYM:direction:entry:sl" (émis par le cerveau, même bot). Pas de péremption UI :
+# le plan est le plan — l'EA refusera si le prix a déjà dépassé l'entrée (limite impossible).
+
+@router.callback_query(F.data.startswith("tgs:"))
+async def cb_take_signal(cq: CallbackQuery) -> None:
+    denial = _deny(cq.from_user.id)
+    if denial:
+        await cq.answer(denial, show_alert=True)
+        return
+    try:
+        _, symbol, direction, entry, sl = cq.data.split(":", 4)
+        side = "BUY" if direction == "long" else "SELL"
+        float(entry), float(sl)
+    except ValueError:
+        await cq.answer("Plan illisible.", show_alert=True)
+        return
+    b = InlineKeyboardBuilder()
+    for r in ("0.25", "0.5", "1.0"):
+        b.button(text=f"✅ Prendre à {r}% de risque",
+                 callback_data=f"tgl:{symbol}:{side}:{r}:{entry}:{sl}")
+    b.button(text="🚫 Laisser passer", callback_data="tg:refresh")
+    b.adjust(1)
+    await cq.message.answer(
+        "✋ <b>Prendre CE plan (ordre limite, démo)</b>\n\n"
+        f"• {texts.esc(symbol)} <b>{side}</b>\n"
+        f"• Entrée limite : <b>{texts.esc(entry)}</b> (le prix doit venir te chercher)\n"
+        f"• Stop (SL) : <b>{texts.esc(sl)}</b>\n"
+        f"• TP : 1R automatique (règle mesurée)\n\n"
+        "Choisis ton risque — l'EA re-validera tout (démo, garde-fous, prix pas déjà dépassé) :",
+        reply_markup=b.as_markup(),
+    )
+    await cq.answer()
+
+
+@router.callback_query(F.data.startswith("tgl:"))
+async def cb_take_signal_go(cq: CallbackQuery) -> None:
+    denial = _deny(cq.from_user.id)
+    if denial:
+        await cq.answer(denial, show_alert=True)
+        return
+    _, symbol, side, risk, entry, sl = cq.data.split(":", 5)
+    await safe_edit(cq, "⏳ Ordre limite envoyé à l'EA, j'attends sa réponse…", None)
+    await cq.answer()
+    try:
+        status, detail = await mt5_bridge.submit(
+            cq.from_user.id, "LIMIT", symbol, side, risk, f"{sl}:{entry}")
+    except mt5_bridge.BridgeError as exc:
+        await cq.message.answer(f"🚫 {texts.esc(str(exc))}", reply_markup=_menu())
+        return
+    icon = "✅" if status == "OK" else "🚫"
+    await cq.message.answer(
+        f"{icon} <b>{texts.esc(status)}</b> — {texts.esc(detail or 'ordre traité')}",
+        reply_markup=_menu(),
+    )
+
+
+# --- ✏️ Modifier SL/TP d'une position (0 = garder la valeur actuelle) -----------------------
+
+@router.callback_query(F.data.startswith("tg:mod:"))
+async def cb_mod(cq: CallbackQuery, state: FSMContext) -> None:
+    denial = _deny(cq.from_user.id)
+    if denial:
+        await cq.answer(denial, show_alert=True)
+        return
+    _, _, symbol, ticket = cq.data.split(":", 3)
+    await state.set_state(ModifyTrade.sl)
+    await state.update_data(symbol=symbol, ticket=ticket)
+    await safe_edit(
+        cq,
+        f"✏️ <b>Modifier #{texts.esc(ticket)} {texts.esc(symbol)}</b>\n\n"
+        "Écris le NOUVEAU prix du STOP (SL), ou <code>0</code> pour le garder tel quel :",
+        _abort_kb(),
+    )
+    await cq.answer()
+
+
+@router.message(ModifyTrade.sl, F.text & ~F.text.startswith("/"))
+async def msg_mod_sl(message: Message, state: FSMContext) -> None:
+    if _deny(message.from_user.id):
+        await state.clear()
+        return
+    try:
+        slp = float(message.text.strip().replace(",", "."))
+        assert slp >= 0
+    except (ValueError, AssertionError):
+        await message.answer("Valeur invalide. Un prix, ou 0 pour garder le SL actuel.")
+        return
+    await state.update_data(sl=str(slp))
+    await state.set_state(ModifyTrade.tp)
+    await message.answer(
+        "Écris le NOUVEAU prix de l'OBJECTIF (TP), ou <code>0</code> pour le garder :",
+        reply_markup=_abort_kb(),
+    )
+
+
+@router.message(ModifyTrade.tp, F.text & ~F.text.startswith("/"))
+async def msg_mod_tp(message: Message, state: FSMContext) -> None:
+    if _deny(message.from_user.id):
+        await state.clear()
+        return
+    try:
+        tpp = float(message.text.strip().replace(",", "."))
+        assert tpp >= 0
+    except (ValueError, AssertionError):
+        await message.answer("Valeur invalide. Un prix, ou 0 pour garder le TP actuel.")
+        return
+    data = await state.get_data()
+    await state.clear()
+    symbol, ticket, slp = data["symbol"], data["ticket"], data["sl"]
+    b = InlineKeyboardBuilder()
+    b.button(text="✅ CONFIRMER la modification",
+             callback_data=f"tg:domod:{symbol}:{ticket}:{slp}:{tpp}:{int(time.time())}")
+    b.button(text="🚫 Annuler", callback_data="tg:refresh")
+    b.adjust(1)
+    await message.answer(
+        "⚠️ <b>Confirmation</b>\n\n"
+        f"Modifier <b>#{texts.esc(ticket)} {texts.esc(symbol)}</b> :\n"
+        f"• SL : {'garder actuel' if float(slp) == 0 else slp}\n"
+        f"• TP : {'garder actuel' if tpp == 0 else tpp}\n\nConfirmer ?",
+        reply_markup=b.as_markup(),
+    )
+
+
+@router.callback_query(F.data.startswith("tg:domod:"))
+async def cb_domod(cq: CallbackQuery) -> None:
+    denial = _deny(cq.from_user.id)
+    if denial:
+        await cq.answer(denial, show_alert=True)
+        return
+    _, _, symbol, ticket, slp, tpp, ts = cq.data.split(":", 6)
+    if _stale(ts):
+        await cq.answer("Cette confirmation a expiré (plus de 5 min). Relance l'action.", show_alert=True)
+        await _show(cq, cq.from_user.id)
+        return
+    await safe_edit(cq, "⏳ Modification envoyée à l'EA…", None)
+    await cq.answer()
+    try:
+        status, detail = await mt5_bridge.submit(cq.from_user.id, "MODIFY", symbol, ticket, slp, tpp)
+    except mt5_bridge.BridgeError as exc:
+        await cq.message.answer(f"🚫 {texts.esc(str(exc))}", reply_markup=_menu())
+        return
+    icon = "✅" if status == "OK" else "🚫"
+    await cq.message.answer(
+        f"{icon} <b>{texts.esc(status)}</b> — {texts.esc(detail or 'modification traitée')}",
         reply_markup=_menu(),
     )
 

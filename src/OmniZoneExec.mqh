@@ -1010,6 +1010,46 @@ void TG_DoOpen(string id,string sym,string dirS,string riskS,string slS)
    else   TG_Result(id,"ERR",StringFormat("echec ouverture retcode=%d",(int)t.ResultRetcode()));
 }
 
+void TG_DoLimit(string id,string sym,string dirS,string riskS,string p3)
+{
+   // Prise MANUELLE du plan d'un signal : ordre LIMITE au plan exact (p3 = "sl:entry").
+   string lv[];
+   if(StringSplit(p3,':',lv)<2)  { TG_Result(id,"ERR","parametres limite invalides"); return; }
+   double slp=StringToDouble(lv[0]), entry=StringToDouble(lv[1]);
+   int dir=(dirS=="BUY")?1:((dirS=="SELL")?-1:0);
+   if(dir==0)                    { TG_Result(id,"REFUSE","sens invalide"); return; }
+   string guard=ZX_GuardReason();
+   if(guard!="")                 { TG_Result(id,"REFUSE","garde-fou compte actif: "+guard); return; }
+   int manualOpen=0;
+   for(int i=PositionsTotal()-1;i>=0;i--)
+   {
+      ulong tk=PositionGetTicket(i);
+      if(tk>0){ ulong m=(ulong)PositionGetInteger(POSITION_MAGIC); if(m>=4000000000 && m<4100000000) manualOpen++; }
+   }
+   if(manualOpen>=5)             { TG_Result(id,"REFUSE","plafond manuel atteint (5 positions)"); return; }
+   double risk=StringToDouble(riskS);
+   if(risk<=0.0 || risk>1.0)     { TG_Result(id,"REFUSE","risque hors limite (0<r<=1%)"); return; }
+   if(slp<=0.0 || entry<=0.0)    { TG_Result(id,"REFUSE","SL et entree obligatoires"); return; }
+   if((dir>0 && slp>=entry) || (dir<0 && slp<=entry))
+                                 { TG_Result(id,"REFUSE","SL du mauvais cote de l'entree"); return; }
+   if(!SymbolSelect(sym,true))   { TG_Result(id,"ERR","symbole inconnu"); return; }
+   double ask=SymbolInfoDouble(sym,SYMBOL_ASK), bid=SymbolInfoDouble(sym,SYMBOL_BID);
+   if(ask<=0.0 || bid<=0.0)      { TG_Result(id,"ERR","pas de prix (marche ferme ?)"); return; }
+   // Un LIMITE doit etre du bon cote du prix courant ; sinon le plan est deja depasse.
+   if((dir>0 && entry>=ask) || (dir<0 && entry<=bid))
+                                 { TG_Result(id,"REFUSE","prix deja au-dela de l'entree du plan : limite impossible (plan depasse)"); return; }
+   double lot=ZX_FlatLotSym(sym,dir,entry,slp,risk);
+   if(lot<=0.0)                  { TG_Result(id,"ERR","lot incalculable (risque trop petit pour le lot minimum, ou marge)"); return; }
+   int d=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+   double tp=NormalizeDouble(entry+dir*MathAbs(entry-slp),d);   // TP FIX 1R (regle mesuree)
+   CTrade t; t.SetExpertMagicNumber(TG_Magic(sym)); t.SetDeviationInPoints(50);
+   bool ok=(dir>0)?t.BuyLimit(lot,entry,sym,slp,tp,ORDER_TIME_GTC,0,"TG:"+id)
+                  :t.SellLimit(lot,entry,sym,slp,tp,ORDER_TIME_GTC,0,"TG:"+id);
+   if(ok) TG_Result(id,"OK",StringFormat("%s LIMIT %s %.2f lot @ %s, SL %s, TP 1R %s",
+            dirS,sym,lot,DoubleToString(entry,d),DoubleToString(slp,d),DoubleToString(tp,d)));
+   else   TG_Result(id,"ERR",StringFormat("echec pose limite retcode=%d",(int)t.ResultRetcode()));
+}
+
 void TG_ProcessCommand()
 {
    if(!FileIsExist(TG_CMD_FILE,FILE_COMMON)) return;
@@ -1049,6 +1089,7 @@ void TG_ProcessCommand()
    if(action=="CANCEL") { TG_DoCancel(id,sym,p1);         return; }
    if(action=="MODIFY") { TG_DoModify(id,sym,p1,p2,p3);   return; }
    if(action=="OPEN")   { TG_DoOpen(id,sym,p1,p2,p3);     return; }
+   if(action=="LIMIT")  { TG_DoLimit(id,sym,p1,p2,p3);    return; }
    TG_Result(id,"ERR","action inconnue");
 }
 
