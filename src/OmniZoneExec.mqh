@@ -705,12 +705,18 @@ void ZX_SyncOrdersForSym(string sym)
       double mkt=(z.dir==1)?SymbolInfoDouble(sym,SYMBOL_ASK):SymbolInfoDouble(sym,SYMBOL_BID);
       if(mkt<=0.0) continue;
       // z.expiry_ms est de l'UTC (validé contre ZX_NowUtcMs()=TimeGMT()*1000). Or MT5 interprète l'expiration
-      // d'un pending en heure SERVEUR, et TimeCurrent() est l'heure serveur → il FAUT convertir UTC→serveur.
-      // Sans ça l'ordre expire décalé du GMT-offset du broker (Exness ≈ GMT+2/+3 → ~2-3 h TROP TÔT) et le
-      // garde « expiry trop proche » ci-dessous se déclenche à tort.
-      long srvOffset=(long)TimeCurrent()-(long)TimeGMT();
+      // d'un pending en heure SERVEUR → il FAUT convertir UTC→serveur, sinon l'ordre expire décalé du
+      // GMT-offset du broker (Exness ≈ GMT+2/+3 → ~2-3 h TROP TÔT) et le garde ci-dessous se déclenche à tort.
+      // TimeTradeServer() et PAS TimeCurrent() : TimeCurrent() est l'heure du DERNIER TICK, elle GÈLE le
+      // week-end / si le feed coupe. Le gel s'annule dans la comparaison mais PAS dans la valeur envoyée au
+      // serveur → l'expiration partirait trop tôt du montant du gel (avec 48 h de validité + un week-end, elle
+      // peut tomber DANS LE PASSÉ → retcode 10022 / ordre mort-né). TimeTradeServer() avance sans tick.
+      // Cast en `long` AVANT la soustraction (datetime est 64-bit non signé : sinon wrap sur serveur GMT<0).
+      datetime srvNow=TimeTradeServer(); if(srvNow<=0) srvNow=TimeCurrent();   // repli si indisponible
+      datetime utcNow=TimeGMT();
+      long srvOffset=(utcNow>0 && srvNow>0)?((long)srvNow-(long)utcNow):0;     // offset 0 = pas de décalage inventé
       datetime brokerExpiry=(datetime)((long)(z.expiry_ms/1000)+srvOffset);
-      if(brokerExpiry<=TimeCurrent()+60)
+      if(brokerExpiry<=srvNow+60)
       {
          if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,1); ZX_EventSym(sym,"BLOCK_EXPIRY_TOO_SOON",z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
          continue;
