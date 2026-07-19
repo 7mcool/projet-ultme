@@ -25,6 +25,11 @@ fi
 echo "[shadow_audit_refresh] resolve shadow outcomes..."
 "$DIR/shadow_resolve.sh"
 
+# Résolution v2 du moteur ZONE (table omni_setups) — ferme la boucle de mesure honnête de la refonte.
+# Un échec est bloquant : publier un rapport sans résoudre v2 donnerait une confiance trompeuse.
+echo "[shadow_audit_refresh] resolve OMNI v2 setups (omni_setups)..."
+"$DIR/omni_setups_resolve.sh"
+
 echo "[shadow_audit_refresh] build report..."
 "$DIR/shadow_audit_report.sh" "$LATEST" >/dev/null
 cp "$LATEST" "$STAMPED"

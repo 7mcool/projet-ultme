@@ -22,6 +22,20 @@ def test_read_zone_events_skips_incomplete_trailing_line(tmp_path):
     assert len(ev2) == 1 and ev2[0]["symbol"] == "ETHUSDm" and cur2 == 3
 
 
+def test_read_zone_events_extended_fields_and_truncation_recovery(tmp_path):
+    p = tmp_path / "ZONE_EVENTS.csv"
+    p.write_text(
+        "2026.07.19 00:00:01;BTCUSDm;ENTER_BUY;1;60000;59000;61000;0.1;123;0.7500;"
+        "ZL:ABCDEF01;1784419201000\n",
+        encoding="utf-8",
+    )
+    cur, events = runner._read_zone_events(str(tmp_path), 99)
+    assert cur == 1
+    assert events[0]["risk_pct"] == "0.7500"
+    assert events[0]["zone_key"] == "ZL:ABCDEF01"
+    assert events[0]["event_ms"] == "1784419201000"
+
+
 def test_setup_cache_persist_roundtrip(tmp_path):
     p = str(tmp_path / "setup_cache.json")
     cache = {"BTCUSDm": {_mk().zone_id: _mk()}}

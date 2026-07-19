@@ -6,24 +6,25 @@ setup armé non bloqué ; il annule les pending dont le setup_id a disparu du fe
 from __future__ import annotations
 
 import os
+import time
 
 from .types import Bias, Setup
 
 
 def _atomic_write(path: str, text: str) -> None:
     tmp = path + ".tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    except OSError:
-        pass
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
-def poi_line(s: Setup, expiry_ts: int, block: str = "") -> str:
+def poi_line(s: Setup, generated_ts: int, expiry_ts: int, block: str = "") -> str:
     return (f"setup_id={s.zone_id}|side={s.side}|dir={s.direction}|entry={s.entry}|sl={s.sl}|tp={s.tp}"
             f"|risk_pct={s.risk_pct}|armed=1|tf={s.tf}|confirm={s.confirm_mode}|score={s.confirm_score}"
-            f"|pd={s.pd_side}|swept={1 if s.swept else 0}|block={block}|expiry={expiry_ts}")
+            f"|pd={s.pd_side}|swept={1 if s.swept else 0}|block={block}"
+            f"|generated={generated_ts}|expiry={expiry_ts}")
 
 
 def write_feeds(bridge_dir: str, symbol: str, bias: Bias, setups: list[Setup],
@@ -35,5 +36,6 @@ def write_feeds(bridge_dir: str, symbol: str, bias: Bias, setups: list[Setup],
 
     seen: set[str] = set()
     uniq = [s for s in setups if not (s.zone_id in seen or seen.add(s.zone_id))]   # dedup défensif par setup_id
-    lines = [poi_line(s, expiry_ts, block=block_reason) for s in uniq]
+    generated_ts = int(time.time() * 1000)
+    lines = [poi_line(s, generated_ts, expiry_ts, block=block_reason) for s in uniq]
     _atomic_write(os.path.join(bridge_dir, f"POI_{symbol}.txt"), "\n".join(lines) + ("\n" if lines else ""))

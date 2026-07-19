@@ -75,6 +75,12 @@ class Settings(BaseSettings):
     # devises (défensif = ne pas trader dans la mine) ; warn_min = fenêtre d'annotation seule (prévenir sans bloquer).
     strategy_news_window_min: int = 30
     strategy_news_warn_min: int = 180
+    strategy_tc_max_age_hours: float = 12.0    # TC périmé = neutre, jamais veto/boost
+    strategy_tv_max_age_hours: float = 2.0     # ratings horaires
+    strategy_macro_max_age_hours: float = 6.0
+    strategy_ai_max_age_hours: float = 6.0
+    strategy_news_max_age_minutes: int = 30
+    strategy_calendar_max_age_hours: float = 12.0
     # NEWS fail-safe : le kill-switch ne doit PAS s'effacer en silence si le feed manque/périme. Si on EXIGE
     # le feed et qu'AI_NEWS.txt est absent ou trop vieux → on bloque (fail-safe) au lieu de trader à l'aveugle.
     strategy_news_require_feed: bool = False   # True = feed news obligatoire (live) → BLOCK_NEWS_STALE si absent/périmé
@@ -93,8 +99,8 @@ class Settings(BaseSettings):
     strategy_equal_tol_atr: float = 0.10       # tolérance (×ATR) des equal highs/lows (liquidité annotée). 0 = off.
 
     # --- Cluster / exposition agrégée (garde-fou compte ; défaut = observation seule, décision user 14/07) ---
-    strategy_cluster_max_positions: int = 0    # cap positions zone ouvertes simultanées (0 = illimité/observé). >0 = porte.
-    strategy_max_aggregate_r: float = 0.0      # cap risque agrégé (somme des R en jeu) (0 = off). >0 = porte.
+    strategy_cluster_max_positions: int = 4    # positions + pending zone simultanés ; shadow continue à observer toutes les autres.
+    strategy_max_aggregate_r: float = 4.0      # somme des risques en % (miroir ZoneMaxAggregateRiskPct).
 
     # --- Digest Telegram v2 quotidien (émis par le runner lui-même : pas de cron externe requis) ---
     strategy_digest_hour_utc: int = -1         # heure UTC d'émission du digest quotidien (-1 = off).

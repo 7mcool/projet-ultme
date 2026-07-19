@@ -39,6 +39,30 @@ def evaluate(s: AcctState, daily_stop_pct: float = 2.0, daily_target_pct: float 
     return False, ""
 
 
+def evaluate_zone(zday_loss_pct: float | None, zday_profit_pct: float | None, zstreak: int | None,
+                  open_positions: int = 0, aggregate_r: float = 0.0, *,
+                  daily_stop_pct: float = 2.0, daily_target_pct: float = 1.0, loss_streak_max: int = 3,
+                  cluster_max_positions: int = 0, max_aggregate_r: float = 0.0) -> tuple[bool, str]:
+    """SOURCE UNIQUE des portes compte pour le chemin ZONE (métriques zone-only déjà écrites par l'EA
+    dans ACCT.txt : zday_loss/zday_profit en %, zstreak, zpos, zrisk). (bloqué, raison), raison vide sinon.
+
+    Ordre = perte-jour → target-jour → série de pertes → cluster (positions) → exposition (R agrégé).
+    Les caps cluster/exposition ne s'appliquent que si > 0 (défaut 0 = OBSERVÉ, décision user 14/07 :
+    "observer les clusters, pas les brider"). Un None = métrique absente → porte simplement SAUTÉE
+    (le fail-safe news, lui, est géré côté runner)."""
+    if zday_loss_pct is not None and zday_loss_pct >= daily_stop_pct:
+        return True, "BLOCK_DAILY_LOSS"
+    if zday_profit_pct is not None and zday_profit_pct >= daily_target_pct:
+        return True, "BLOCK_DAILY_TARGET"
+    if zstreak is not None and int(zstreak) >= loss_streak_max:
+        return True, "BLOCK_LOSS_STREAK"
+    if cluster_max_positions > 0 and open_positions >= cluster_max_positions:
+        return True, "BLOCK_CLUSTER"
+    if max_aggregate_r > 0 and aggregate_r >= max_aggregate_r:
+        return True, "BLOCK_EXPOSURE"
+    return False, ""
+
+
 def suggested_risk_pct(base_pct: float, winstreak: int) -> float:
     """Réduit le risque après une série gagnante (0.85→0.5→0.25). Jamais à la hausse sur conviction."""
     if winstreak >= 4:

@@ -60,6 +60,7 @@ input double          GlobalSL_Pct         = 20.0;         // % de chute d'equit
 input bool            AICanIncrease        = true;         // l'IA peut AUSSI augmenter la taille (jusqu'a +50%). REACTIVE 2026-06-26 (demande user, Zone1). NB mesure : amplifier = refute par slippage.
 input bool            AICutLosers          = false;        // 2026-07-16 (demande user, mesure) : DESACTIVE=log-only "AI_WOULD_CUT" (laisse courir, mesure le contrefactuel SL/TP). Mesure: coupes IA passees = -188$/11 trades. true=l'IA coupe le perdant en regime dangereux
 input double          AICutLossR           = 0.5;          // coupe si la perte depasse ce nombre de R et que l'IA est en danger
+input double          AISafeMultOnFail     = 0.7;          // FAIL-SAFE (B9): sur panne/staleness/valeur invalide de l'IA, REDUIT le risque (0.7) au lieu de 1.0 (risque plein). fail-to-reduced, pas fail-to-full.
 input ulong           MagicBase           = 0;            // 0 = magic AUTO-derive du symbole -> UN SEUL .set pour toutes les paires
 input bool            AllowDemoOnly       = true;         // Bloque compte reel
 input bool            DiagnosticOnly      = false;        // true = aucun ordre, journalise seulement
@@ -170,6 +171,14 @@ input string          OBApplySymbols         = "EURUSD,EURJPY,XAU";  // GARDE (P
 input bool            ExecuteEverything      = true;      // 18/07 : REMIS A true SUR D1 (decision user : tout tester pour de vrai, objectif raisonnable au debut puis viser plus haut). Sur D1 c'est sain (peu de signaux, plus d'arrosoir H1). false = porte QUALITE (segment valide seul).
 input group "─── ZONE-BASED (méthode des cours, piloté par le cerveau Python) ───"
 input bool            UseZoneFeed            = true;      // 2026-07-18 : true = stratégie zone-based (cerveau omni-strategy via POI_<SYM>.txt) ; l'ancien CHoCH-sur-clôture est bypassé. Exporte BARS/ACCT, pose des ordres LIMITE aux zones armées (SL distal, TP 1R). PRISE D'ORDRE contrôlée par le fichier Common ZONE_LIVE.txt (="1" => démo live ; absent => DRY-RUN, aucun ordre). DiagnosticOnly=true force aussi le dry-run.
+input double          ZoneRiskPercentMax     = 1.0;       // plafond DUR propre au moteur zone, appliqué APRES le multiplicateur IA défensif
+input double          ZoneMaxDailyLossPct    = 2.0;       // perte zone réalisée + flottante du jour : annule les pending et bloque les nouvelles entrées
+input double          ZoneMaxDrawdownPct     = 12.0;      // drawdown compte depuis le pic réel : ferme les positions zone et bloque les entrées
+input double          ZoneMaxAggregateRiskPct = 4.0;      // risque SL total des positions + pending zone ; 0 = aucune nouvelle exposition
+input int             ZoneMaxPositionsPerSymbol = 1;      // positions/pending zone simultanés par symbole
+input int             ZoneMaxEntriesPerHour  = 2;         // après N fills zone dans l'heure, annule les autres pending (anti-cluster)
+input int             ZoneFeedMaxAgeMinutes  = 15;        // feed POI trop ancien/invalide : annulation fail-closed
+input bool            ZoneLimitOrdersOnly    = true;      // méthode des cours : pas de conversion silencieuse d'une zone dépassée en breakout STOP
 input double          MeasureMaxDailyLossPct = 40.0;      // MODE MESURE (si ExecuteEverything) : gardes de risque ELARGIES pour ne pas couper la mesure (perte/jour large).
 input double          MeasureMaxDrawdownPct  = 45.0;      // MODE MESURE : drawdown large.
 input int             MeasureMaxTradesPerDay = 999;       // MODE MESURE : max trades/jour quasi illimite.
@@ -354,7 +363,11 @@ void CloseAllMine(){
 }
 void OnTick()
 {
-   if(KillSwitch()){ CloseAllMine(); return; }   // ARRET D'URGENCE (CLOSE_ALL.txt=1) : ferme tout + n'ouvre rien
+   if(KillSwitch()){
+      if(UseZoneFeed) ZX_EmergencyCloseAllZone("REMOTE_KILL");
+      CloseAllMine();
+      return;
+   }                                             // ARRET D'URGENCE (CLOSE_ALL.txt=1) : ferme tout + n'ouvre rien
    CheckGlobalSL();                              // PROTECTION GLOBALE (ferme tout si chute d'equite)
    { MqlDateTime t0; TimeToStruct(TimeCurrent(),t0); if(GlobalVariableCheck("HALT.DAY") && (int)GlobalVariableGet("HALT.DAY")!=t0.day_of_year) GlobalVariableDel("HALT.DAY"); }  // reset pause au nouveau jour
    // ZONE-BASED (méthode des cours) : bypass complet de l'ancien CHoCH-sur-clôture + de la gestion
@@ -1078,12 +1091,12 @@ double AIRiskMultiplier()
    string pf="AI_RISK_"+SymbolBridgeKey()+".txt";
    int h=FileOpen(pf,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE) h=FileOpen(AIRiskFile,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);
-   if(h==INVALID_HANDLE){ g_aiStatus="AI_MISSING"; MarkExternalEvent("AI_MISSING"); return 1.0; }
+   if(h==INVALID_HANDLE){ g_aiStatus="AI_MISSING"; MarkExternalEvent("AI_MISSING"); return AISafeMultOnFail; }
    bool stale=AIFileStaleH(h);
    string s=FileReadString(h); FileClose(h);
-   if(stale){ g_aiStatus="AI_STALE"; MarkExternalEvent("AI_STALE"); return 1.0; }
+   if(stale){ g_aiStatus="AI_STALE"; MarkExternalEvent("AI_STALE"); return AISafeMultOnFail; }
    double m=StringToDouble(s);
-   if(m<0.2||m>2.0){ g_aiStatus="AI_INVALID"; MarkExternalEvent("AI_INVALID"); return 1.0; }
+   if(m<0.2||m>2.0){ g_aiStatus="AI_INVALID"; MarkExternalEvent("AI_INVALID"); return AISafeMultOnFail; }
    g_aiStatus="AI_OK";
    return (m>cap)?cap:m;
 }
@@ -1189,6 +1202,7 @@ void CheckGlobalSL(){   // PROTECTION GLOBALE : ferme TOUT + pause si l'equite c
    double eq=AccountInfoDouble(ACCOUNT_EQUITY);
    string pk="EQPEAK.ACCOUNT"; double peak=GlobalVariableCheck(pk)?GlobalVariableGet(pk):eq; if(eq>peak){peak=eq;GlobalVariableSet(pk,peak);}
    if(peak>0 && 100.0*(peak-eq)/peak>=(ExecuteEverything?MeasureGlobalSLPct:GlobalSL_Pct)){   // MODE MESURE : plancher elargi
+      if(UseZoneFeed) ZX_EmergencyCloseAllZone("GLOBAL_SL");
       for(int i=PositionsTotal()-1;i>=0;i--){ ulong tk=PositionGetTicket(i); if(tk==0)continue;
          if((ulong)PositionGetInteger(POSITION_MAGIC)==MagicNumber) trade.PositionClose(tk); }
       MqlDateTime t; TimeToStruct(TimeCurrent(),t);

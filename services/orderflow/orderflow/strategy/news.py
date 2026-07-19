@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import time
 
 # Devises pertinentes par instrument (pour matcher les events du calendrier).
 _SYM_CCY: dict[str, tuple[str, ...]] = {
@@ -41,9 +42,22 @@ def _parse_dt(s: str) -> dt.datetime | None:
         return None
 
 
-def load_calendar(bridge_dir: str) -> list[tuple[dt.datetime, str, str]]:
+def calendar_status(bridge_dir: str, max_age_hours: float) -> dict:
+    path = os.path.join(bridge_dir, "NEWS_CAL.csv")
+    try:
+        age_h = max(0.0, time.time() - os.path.getmtime(path)) / 3600
+    except OSError:
+        return {"status": "MISSING", "age_h": None}
+    if max_age_hours <= 0 or age_h > max_age_hours:
+        return {"status": "STALE", "age_h": round(age_h, 2)}
+    return {"status": "OK", "age_h": round(age_h, 2)}
+
+
+def load_calendar(bridge_dir: str, max_age_hours: float | None = None) -> list[tuple[dt.datetime, str, str]]:
     """Parse NEWS_CAL.csv → [(dt_utc, impact, currency)]. [] si absent. Caché par mtime."""
     path = os.path.join(bridge_dir, "NEWS_CAL.csv")
+    if max_age_hours is not None and calendar_status(bridge_dir, max_age_hours)["status"] != "OK":
+        return []
     try:
         mt = os.path.getmtime(path)
     except OSError:

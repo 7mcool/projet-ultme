@@ -40,3 +40,26 @@ def check(zone, of_state: dict | None, arm_min: int = 25) -> Confirmation:
     conf = round(min(1.0, (abs(score) / 100.0 if aligned else 0.1) + (0.15 if ab > 0 else 0.0)), 3)
     zone.confirm_score = conf
     return Confirmation(True, conf, f"POI armé (OF score={int(score)} absorption={ab:g})")
+
+
+def of_counterfactual(zone, of_state: dict | None, arm_min: int = 25) -> dict:
+    """B8 — MESURER le veto OF sans le désactiver (fonction PURE, aucune mutation de la zone).
+
+    Le veto crypto jette aujourd'hui le setup sans qu'on mesure jamais s'il DÉTRUIT de l'edge
+    (faux-veto). Cette fonction renvoie, pour chaque zone crypto, la décision ET son contrefactuel,
+    de quoi tagger un A/B « armé vs bloqué » que le résolveur (Étape 0) transforme en PF autorisés
+    vs bloqués + taux de faux-veto. `would_arm=True` TOUJOURS : sans OF, la zone valide s'arme par
+    défaut (cf. check(of_state=None)). Retour: {of_verdict, score, would_arm}.
+
+    Câblage attendu (runner, hors de ce module pur) : pour chaque zone crypto, si of_verdict=='vetoed',
+    insérer un setup SHADOW tagué 'OF_VETOED' (armed=False, NON transmis à l'EA) en plus du chemin live ;
+    les armés sont tagués 'OF_ARMED'. Après résolution, comparer resolved_outcomes_by_tag()['OF_VETOED']
+    vs ['OF_ARMED'] : si les bloqués ont un PF >= aux armés, le veto détruit l'edge → à rétrograder.
+    """
+    if not of_state:
+        return {"of_verdict": "no_of", "score": 0.0, "would_arm": True}
+    score = float(of_state.get("score", 0) or 0)
+    want = zone.dir                                   # 1 demand / -1 supply
+    strongly_opposite = (score <= -arm_min) if want > 0 else (score >= arm_min)
+    return {"of_verdict": "vetoed" if strongly_opposite else "armed",
+            "score": score, "would_arm": True}

@@ -134,6 +134,7 @@ class SymbolEngine:
         stacks = ind.stacked_imbalances(fp, settings.crypto_absorption_ratio, settings.crypto_absorption_min_vol)
         return {
             "poc": vp.get("poc"), "vah": vp.get("vah"), "val": vp.get("val"),
+            "vwap": ind.vwap(trades),   # VWAP câblé (n'était pas exposé) : repère de valeur intra-journalier
             "absorption_buy": sum(1 for s in stacks if s["side"] == "buy"),
             "absorption_sell": sum(1 for s in stacks if s["side"] == "sell"),
         }

@@ -8,6 +8,12 @@ services:
     volumes:
       # Volume MT5 : permet d'ecrire le fichier-pont OF_<BASE>.txt dans Common/Files pour OMNI.
       - mt5common:/mt5data
+    healthcheck:
+      test: ["CMD", "python", "-m", "orderflow.healthcheck", "OF_BTC.txt", "30"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 45s
     networks:
       - default
       - trading_net
@@ -21,9 +27,16 @@ services:
     env_file: .env
     command: ["python", "-m", "orderflow.strategy.runner"]
     depends_on:
-      - orderflow
+      orderflow:
+        condition: service_healthy
     volumes:
       - mt5common:/mt5data
+    healthcheck:
+      test: ["CMD", "python", "-m", "orderflow.healthcheck", "STRATEGY_HEALTH.txt", "90"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     networks:
       - default
       - trading_net

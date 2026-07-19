@@ -257,8 +257,12 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         rng = (range_hi - range_lo)
         pd_range_fib = round((z.mid - range_lo) / rng, 3) if rng > 0 else 0.5
         # contexte ACTUEL (corrige le « signal en retard ») : prix courant + distance + statut
-        cur_price = (of_state or {}).get("price") or last_close
+        # Toujours rester sur l'echelle broker MT5 des niveaux entry/sl/tp. Le prix Binance order-flow
+        # peut diverger du CFD broker et fausser distance, type d'ordre et cycle de vie.
+        cur_price = last_close
         entry_dist_atr = abs(cur_price - e["entry"]) / atr_val if atr_val > 0 else 0.0
+        order_kind = ("limit" if ((dirn > 0 and e["entry"] <= cur_price) or
+                                  (dirn < 0 and e["entry"] >= cur_price)) else "stop")
         stars = _quality_stars(z.confirm_score, syn["confidence"], z.swept, z.pd_side, z.has_fvg)
         meta = {
             "ichimoku_bias": ichi.get("bias"),
@@ -266,10 +270,12 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             "dist_atr": round(entry_dist_atr, 2),
             "cur_price": round(cur_price, 8),
             "status": _status(entry_dist_atr),
+            "order_kind": order_kind,
             "stars": stars,
             "horizon": _HORIZON.get(tf, _HORIZON["H4"])[0],          # type/durée du signal (intraday/swing/long)
             "validity_h": _HORIZON.get(tf, _HORIZON["H4"])[1],       # durée de validité (h) → pilote l'expiration
             "synergy": syn["context"], "tc": syn["tc"], "tv": syn["tv"],
+            "source_status": syn.get("source_status", {}),
             "pivots": pivots,                                        # PP/R1/S1/R2/S2 (formule user)
             "tp_scenarios": _tp_scenarios(e["entry"], e["tp"], e["sl"], dirn, pivots),
             "adr": round(adr_val, 8),                                # amplitude quotidienne moyenne
