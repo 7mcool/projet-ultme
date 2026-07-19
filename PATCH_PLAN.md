@@ -1,5 +1,33 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-19 (~11h15 UTC) : TELEGRAM NIVEAU 2 — trading manuel pour toi + ton oncle, /shadow compréhensible, briefs auto, le tout passé en revue adversariale et durci.** (commits `0b53ce0` → `726b559`, déployé, 25/25 tests conteneur)
+>
+> **🎮 TRADING MANUEL depuis Telegram (la grande nouveauté)** — toi ET ton oncle (rôle trader) :
+> voir les positions RÉELLES avec tickets (étiquetées 🤖 auto / ✋ manuel / 🕰 ancien — les seize
+> positions héritées sont enfin visibles), fermer, annuler, modifier, prendre une position (SL
+> OBLIGATOIRE, risque ≤ un pourcent, TP fixe 1R auto). Double confirmation partout, boutons périmés
+> en cinq minutes. **Le moteur automatique n'est pas touché : il continue d'exécuter seul** — la
+> confirmation ne concerne que VOS actions manuelles, comme demandé.
+> **Sécurité du pont** (revue adversariale : 31 agents, 3 dimensions, findings vérifiés un à un puis
+> corrigés) : commande signée SHA-256 + horodatée (périmée en vingt-cinq secondes, retirée par le
+> bot au timeout → aucune exécution tardive possible), anti-rejeu persistant, VERROU DÉMO DUR côté
+> EA, garde-fous compte appliqués AUSSI aux ouvertures manuelles (perte du jour, halt, série, DD,
+> exposition) + plafond de cinq positions manuelles, kill-switch CLOSE_ALL ferme aussi le manuel,
+> volume MT5 monté en LECTURE SEULE (vérifié) sauf le sous-dossier de commande — le bot ne peut ni
+> s'auto-activer ni toucher aux feeds du moteur. EA recompilé (zéro erreur), testé bout en bout.
+>
+> **🌑 /shadow enfin compréhensible** : chaque ligne expliquée en français simple (une « idée de
+> trade », le R = ta mise de risque, annulée = le prix n'est jamais venu, écartée = qu'on refuse de
+> mesurer malhonnêtement) + bouton « 🧠 Explique-moi ce rapport » commenté par l'IA.
+> **🎙️ Briefs vocaux AUTOMATIQUES** : sept heures, treize heures, vingt heures (heure Bénin,
+> configurable), envoyés à tes deux comptes + ton oncle, anti-doublon persistant.
+> **🧠 IA moins aveugle** : le compte EN DIRECT (ACCT.txt) fait foi dans son contexte (fini le
+> « flux en retard de dix-huit heures ») et elle sait répondre juste sur la gestion (« break-even ?
+> jamais sur le chemin zone — mesuré perdant, TP fixe 1R »).
+>
+> **À toi de jouer** : `/trading` (le menu 🎮), `/shadow`, `/vocal` — et le brief de treize heures
+> arrive tout seul.
+
 > **>>> 2026-07-19 (~10h10 UTC) : BRIEF VOCAL v2 façon ROMÉO — voix haut de gamme + actualité + agenda éco + compte, toujours zéro chiffre.** (commit `e5d8279`, déployé, 25/25 tests conteneur)
 > - **Voix** : `fr-FR-VivienneMultilingualNeural` (dernière génération, féminine, plus naturelle que
 >   Denise — et meilleure que le Google-TTS de ROMÉO). Échantillon MP3 validé dans le conteneur.
