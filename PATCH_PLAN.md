@@ -1,5 +1,17 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-19 (~03h35 UTC) : EXÉCUTION DÉMO ARMÉE sur feu vert utilisateur — premiers ordres zone posés.**
+> `ZONE_LIVE.txt` passé à **1** (annoté). Réaction en 21 s : l'EA a posé **2 BUY LIMIT crypto** —
+> BTCUSDm 0.05 lot @ 64221.25 (SL 63670.90 / TP 64771.60) et ETHUSDm 1.49 @ 1835.57 (SL 1815.45 /
+> TP 1855.70), `zpending=2`, risque engagé 0.575 % (~0.29 %/trade : fail-safe IA défensif actif).
+> FX/métaux/indices s'armeront SEULS à la réouverture (dim 22:00 UTC) — même interrupteur, rien
+> d'autre à faire. Compte démo 436506275, `AllowDemoOnly=true` intact, TP FIX 1R, limite only.
+> **Ordres STOP « au cas où »** : le travail EXISTE et est complet — EA `BuyStop/SellStop` câblés
+> (OmniZoneExec.mqh:723/729), `order_kind` limit/stop calculé côté cerveau (zone_registry.py:275),
+> variante stop simulée par le résolveur shadow. Verrouillé par `ZoneLimitOrdersOnly=true` (méthode
+> des cours + mesure : pas de conversion d'une zone dépassée en breakout). Une ligne de .set à
+> basculer si un jour la mesure le justifie.
+
 > **>>> 2026-07-19 (~04h45) : AUDIT ADVERSARIAL COMPLET + 3 bugs graves CORRIGÉS ET DÉPLOYÉS — la reprise de la « pause sûre » Codex (ci-dessous) est exécutée.**
 >
 > **Méthode** : 6 enquêteurs parallèles (diff, fidélité aux cours, EA MQL5, infra VPS, formations,
