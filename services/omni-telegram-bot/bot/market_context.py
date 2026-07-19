@@ -124,7 +124,9 @@ def read_file(path: str) -> str:
 
 
 def load_context(files_dir: str, now: dt.datetime | None = None) -> dict:
-    """Charge calendrier + compte depuis le pont MT5 monté (:ro). Robuste : dict vide si absent."""
+    """Charge calendrier + compte depuis le volume MT5 (partie montée en LECTURE SEULE —
+    la seule zone inscriptible du bot est le sous-dossier de commande tg_bridge, à part).
+    Robuste : dict vide si absent."""
     now = now or dt.datetime.now(dt.timezone.utc)
     events = parse_news_cal(read_file(os.path.join(files_dir, "NEWS_CAL.csv")), now)
     acct = parse_acct(read_file(os.path.join(files_dir, "ACCT.txt")))

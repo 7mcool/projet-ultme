@@ -44,8 +44,11 @@ class Settings(BaseSettings):
     # VivienneMultilingualNeural > DeniseNeural en naturel. Surchargable via VOICE_TTS_VOICE.
     voice_tts_voice: str = "fr-FR-VivienneMultilingualNeural"
     voice_tts_rate: str = "+0%"
-    # Pont MT5 monté en LECTURE SEULE dans le conteneur (docker-compose) : calendrier éco + compte.
+    # Volume MT5 monté en LECTURE SEULE ici (calendrier éco, ACCT, TG_POS, TG_CMD_ON…) ;
+    # la SEULE zone inscriptible est mt5_cmd_dir (sous-dossier tg_bridge monté rw à part) —
+    # le bot ne peut ni s'auto-activer ni toucher aux feeds du moteur automatique.
     mt5_files_dir: str = "/mt5data/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files"
+    mt5_cmd_dir: str = "/mt5cmd"
     # Brief vocal rédigé par l'IA (texte raconté, jamais de chiffres — garde stricte +
     # repli template si l'IA est indisponible ou laisse passer un chiffre).
     voice_ai_narrative: bool = True
@@ -70,7 +73,9 @@ class Settings(BaseSettings):
 
     @property
     def allowed_ids(self) -> set[int]:
-        return self.admin_ids | self.readonly_ids
+        # trader_ids inclus (fix revue) : un ID listé seulement comme trader ne doit pas
+        # être rejeté par le middleware avant même d'atteindre les handlers.
+        return self.admin_ids | self.readonly_ids | self.trader_ids
 
     def role_of(self, user_id: int) -> str:
         if user_id in self.admin_ids:

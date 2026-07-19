@@ -59,7 +59,17 @@ async def run(bot) -> None:
         ", ".join(f"{h:02d}:{m:02d}" for h, m in slots),
         settings.voice_brief_utc_offset, len(settings.allowed_ids),
     )
+    # Anti-doublon PERSISTANT (fix revue : un redémarrage du bot dans la fenêtre de
+    # rattrapage renvoyait le brief) : la dernière clé servie survit dans /app/data.
+    import json
+    marker = "data/brief_last_sent.json"
     sent: set[tuple[str, tuple[int, int]]] = set()
+    try:
+        with open(marker, "r", encoding="utf-8") as f:
+            d0, h0, m0 = json.load(f)
+            sent.add((d0, (int(h0), int(m0))))
+    except (OSError, ValueError, TypeError):
+        pass
     while True:
         try:
             now_local = dt.datetime.now(dt.timezone.utc) + dt.timedelta(
@@ -69,6 +79,11 @@ async def run(bot) -> None:
                 key = (now_local.date().isoformat(), slot)
                 if key not in sent:
                     sent.add(key)
+                    try:
+                        with open(marker, "w", encoding="utf-8") as f:
+                            json.dump([key[0], key[1][0], key[1][1]], f)
+                    except OSError:
+                        pass
                     label = f"{slot[0]:02d}h{slot[1]:02d}"
                     log.info("brief automatique de %s → envoi", label)
                     for chat_id in sorted(settings.allowed_ids):

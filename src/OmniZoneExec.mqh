@@ -855,13 +855,19 @@ void ZX_PruneLatches()
 // SL obligatoire du bon côté, ticket/symbole cohérents). Magic manuel DISTINCT du magic zone :
 // les trades manuels ne polluent jamais la mesure du moteur automatique.
 
+// La commande vit dans le SOUS-DOSSIER tg_bridge (seule zone inscriptible par le conteneur
+// bot — montage subpath rw ; tout le reste du volume lui est monté en LECTURE SEULE).
+#define TG_CMD_FILE "tg_bridge\\TG_CMD.txt"
+
 string g_tg_lastId="";
 
 ulong TG_Magic(string sym)
 {
    ulong h=5381;
    for(int i=0;i<StringLen(sym);i++) h=((h<<5)+h)+(ulong)StringGetCharacter(sym,i);
-   return 2900000000 + (h % 100000000);   // plage séparée de ZX_Magic (3.0e9+)
+   // Plage [4.0e9, 4.1e9) : DISJOINTE du legacy (<3e9) ET du zone ZX_Magic [3e9,4e9)
+   // (fix revue 19/07 : l'ancienne plage 2.9e9 était un sous-ensemble du namespace legacy).
+   return 4000000000 + (h % 100000000);
 }
 
 string TG_ReadAll(string name)
@@ -892,11 +898,16 @@ void TG_Result(string id,string status,string detail)
    int h=FileOpen("TG_CMD_RES.txt",FILE_READ|FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI|FILE_SHARE_READ|FILE_SHARE_WRITE);
    if(h!=INVALID_HANDLE)
    {
-      FileSeek(h,0,SEEK_END);
-      FileWriteString(h,id+";"+status+";"+detail+"\n");
-      FileClose(h);
+      // Rotation (fix revue : croissance illimitée) : au-delà de ~64 Ko on repart du neuf.
+      if(FileSize(h)>65536) { FileClose(h); h=FileOpen("TG_CMD_RES.txt",FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI); }
+      if(h!=INVALID_HANDLE)
+      {
+         FileSeek(h,0,SEEK_END);
+         FileWriteString(h,id+";"+status+";"+detail+"\n");
+         FileClose(h);
+      }
    }
-   FileDelete("TG_CMD.txt",FILE_COMMON);   // commande consommée, succès OU échec (jamais rejouée)
+   FileDelete(TG_CMD_FILE,FILE_COMMON);   // commande consommée, succès OU échec (jamais rejouée)
    PrintFormat("[TG_CMD] %s -> %s (%s)",id,status,detail);
 }
 
@@ -917,7 +928,9 @@ void TG_DoClose(string id,string sym,string tk)
    ulong ticket=(ulong)StringToInteger(tk);
    if(ticket==0 || !PositionSelectByTicket(ticket)) { TG_Result(id,"ERR","position introuvable"); return; }
    if(PositionGetString(POSITION_SYMBOL)!=sym)      { TG_Result(id,"REFUSE","ticket/symbole incoherents"); return; }
-   if(t.PositionClose(ticket)) TG_Result(id,"OK","position fermee");
+   ulong pmagic=(ulong)PositionGetInteger(POSITION_MAGIC);
+   string note=ZX_IsZoneMagic(pmagic)?" (position du moteur AUTO fermee a la main : sa mesure enregistrera cette cloture)":"";
+   if(t.PositionClose(ticket)) TG_Result(id,"OK","position fermee"+note);
    else TG_Result(id,"ERR",StringFormat("echec fermeture retcode=%d",(int)t.ResultRetcode()));
 }
 
@@ -938,7 +951,9 @@ void TG_DoCancel(string id,string sym,string tk)
    ulong ticket=(ulong)StringToInteger(tk);
    if(ticket==0 || !OrderSelect(ticket))       { TG_Result(id,"ERR","ordre introuvable"); return; }
    if(OrderGetString(ORDER_SYMBOL)!=sym)       { TG_Result(id,"REFUSE","ticket/symbole incoherents"); return; }
-   if(t.OrderDelete(ticket)) TG_Result(id,"OK","ordre annule");
+   string note=(StringFind(OrderGetString(ORDER_COMMENT),"ZL:")==0)
+      ?" (ordre du moteur AUTO : tant que la zone reste armee, il sera RE-POSE au prochain cycle)":"";
+   if(t.OrderDelete(ticket)) TG_Result(id,"OK","ordre annule"+note);
    else TG_Result(id,"ERR",StringFormat("echec annulation retcode=%d",(int)t.ResultRetcode()));
 }
 
@@ -963,6 +978,18 @@ void TG_DoOpen(string id,string sym,string dirS,string riskS,string slS)
 {
    int dir=(dirS=="BUY")?1:((dirS=="SELL")?-1:0);
    if(dir==0)                       { TG_Result(id,"REFUSE","sens invalide"); return; }
+   // GARDE-FOUS COMPTE (fix revue : l'ouverture manuelle ne contourne PLUS les protections —
+   // perte du jour, halt +1%, série de pertes, drawdown, exposition agrégée).
+   string guard=ZX_GuardReason();
+   if(guard!="")                    { TG_Result(id,"REFUSE","garde-fou compte actif: "+guard); return; }
+   // Plafond CUMULÉ manuel : au plus 5 positions manuelles simultanées (fix revue).
+   int manualOpen=0;
+   for(int i=PositionsTotal()-1;i>=0;i--)
+   {
+      ulong tk=PositionGetTicket(i);
+      if(tk>0){ ulong m=(ulong)PositionGetInteger(POSITION_MAGIC); if(m>=4000000000 && m<4100000000) manualOpen++; }
+   }
+   if(manualOpen>=5)                { TG_Result(id,"REFUSE","plafond manuel atteint (5 positions)"); return; }
    double risk=StringToDouble(riskS);
    if(risk<=0.0 || risk>1.0)        { TG_Result(id,"REFUSE","risque hors limite (0<r<=1%)"); return; }
    double slp=StringToDouble(slS);
@@ -985,25 +1012,39 @@ void TG_DoOpen(string id,string sym,string dirS,string riskS,string slS)
 
 void TG_ProcessCommand()
 {
-   if(!FileIsExist("TG_CMD.txt",FILE_COMMON)) return;
-   string raw=TG_ReadAll("TG_CMD.txt");
-   if(raw=="") { FileDelete("TG_CMD.txt",FILE_COMMON); return; }
-   if(!TG_BridgeOn()) { TG_Result("off","REFUSE","pont desactive (TG_CMD_ON != 1)"); return; }
+   if(!FileIsExist(TG_CMD_FILE,FILE_COMMON)) return;
+   string raw=TG_ReadAll(TG_CMD_FILE);
+   if(raw=="") { FileDelete(TG_CMD_FILE,FILE_COMMON); return; }
+   // Parse D'ABORD pour répondre sous le VRAI id (fix revue : un verdict sous « off »/« fmt »
+   // n'était jamais vu par le bot, qui affichait un faux TIMEOUT).
    string parts[];
-   if(StringSplit(raw,';',parts)<10) { TG_Result("fmt","ERR","format invalide"); return; }
-   string ver=parts[0], id=parts[1], tss=parts[2], uid=parts[3], action=parts[4], sym=parts[5];
+   int n=StringSplit(raw,';',parts);
+   string id=(n>=2 ? parts[1] : "fmt");
+   if(n<10)             { TG_Result(id,"ERR","format invalide"); return; }
+   string ver=parts[0], tss=parts[2], uid=parts[3], action=parts[4], sym=parts[5];
    string p1=parts[6], p2=parts[7], p3=parts[8], sig=parts[9];
+   if(!TG_BridgeOn())   { TG_Result(id,"REFUSE","pont desactive (TG_CMD_ON != 1)"); return; }
    if(ver!="v1")        { TG_Result(id,"ERR","version inconnue"); return; }
-   if(id==g_tg_lastId)  { FileDelete("TG_CMD.txt",FILE_COMMON); return; }   // anti-rejeu
+   // Anti-rejeu PERSISTANT (fix revue : survit au redémarrage du terminal via GlobalVariables,
+   // purgées avec les latches). Posé APRÈS signature+fraîcheur, AVANT exécution.
+   string replayKey="ZX.TGID."+id;
+   if(id==g_tg_lastId || GlobalVariableCheck(replayKey)) { FileDelete(TG_CMD_FILE,FILE_COMMON); return; }
    string secret=TG_ReadAll("TG_CMD_SECRET.txt");
    if(secret=="")       { TG_Result(id,"ERR","secret absent cote EA"); return; }
    string payload=ver+";"+id+";"+tss+";"+uid+";"+action+";"+sym+";"+p1+";"+p2+";"+p3;
    if(TG_Sha256Hex(secret+";"+payload)!=sig) { TG_Result(id,"REFUSE","signature invalide"); return; }
    long ts=StringToInteger(tss);
-   if(MathAbs((long)TimeGMT()-ts)>120)       { TG_Result(id,"REFUSE","commande perimee (>2 min)"); return; }
+   // Péremption 25 s < attente bot (30 s) : après le TIMEOUT bot, la commande ne peut PLUS
+   // s'exécuter même si le terminal était gelé (fix revue : fenêtre de double exécution).
+   if(MathAbs((long)TimeGMT()-ts)>25)        { TG_Result(id,"REFUSE","commande perimee (>25 s)"); return; }
    g_tg_lastId=id;
+   GlobalVariableSet(replayKey,(double)TimeGMT());
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO)
                                              { TG_Result(id,"REFUSE","compte NON demo : pont verrouille"); return; }
+   // Le fichier est consommé AVANT l'exécution (fix revue : un crash entre trade et résultat
+   // ne doit jamais laisser la commande rejouable). Le verdict part ensuite via TG_Result.
+   FileDelete(TG_CMD_FILE,FILE_COMMON);
+   PrintFormat("[TG_CMD] id=%s uid=%s action=%s %s",id,uid,action,sym);
    if(action=="CLOSE")  { TG_DoClose(id,sym,p1);          return; }
    if(action=="CANCEL") { TG_DoCancel(id,sym,p1);         return; }
    if(action=="MODIFY") { TG_DoModify(id,sym,p1,p2,p3);   return; }
@@ -1013,7 +1054,9 @@ void TG_ProcessCommand()
 
 void TG_ExportPositions()
 {
-   int h=FileOpen("TG_POS.txt",FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
+   // Écriture ATOMIQUE (fix revue : photo partielle lisible pendant le truncate-then-write) :
+   // on écrit un .tmp puis FileMove le remplace d'un coup.
+   int h=FileOpen("TG_POS.tmp",FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE) return;
    FileWriteString(h,StringFormat("T;%I64d\n",(long)TimeGMT()));
    for(int i=PositionsTotal()-1;i>=0;i--)
@@ -1022,10 +1065,13 @@ void TG_ExportPositions()
       string sym=PositionGetString(POSITION_SYMBOL);
       int d=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
       bool isBuy=((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY);
-      FileWriteString(h,StringFormat("P;%I64u;%s;%s;%.2f;%s;%s;%s;%.2f\n",tk,sym,isBuy?"BUY":"SELL",
+      ulong m=(ulong)PositionGetInteger(POSITION_MAGIC);
+      // origine : AUTO (moteur zone), MANUEL (pont Telegram) ou LEGACY (ancien systeme)
+      string org=ZX_IsZoneMagic(m)?"AUTO":((m>=4000000000&&m<4100000000)?"MANUEL":"LEGACY");
+      FileWriteString(h,StringFormat("P;%I64u;%s;%s;%.2f;%s;%s;%s;%.2f;%s\n",tk,sym,isBuy?"BUY":"SELL",
          PositionGetDouble(POSITION_VOLUME),DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN),d),
          DoubleToString(PositionGetDouble(POSITION_SL),d),DoubleToString(PositionGetDouble(POSITION_TP),d),
-         PositionGetDouble(POSITION_PROFIT)));
+         PositionGetDouble(POSITION_PROFIT),org));
    }
    for(int i=OrdersTotal()-1;i>=0;i--)
    {
@@ -1039,6 +1085,7 @@ void TG_ExportPositions()
          DoubleToString(OrderGetDouble(ORDER_SL),d),DoubleToString(OrderGetDouble(ORDER_TP),d)));
    }
    FileClose(h);
+   FileMove("TG_POS.tmp",FILE_COMMON,"TG_POS.txt",FILE_COMMON|FILE_REWRITE);
 }
 
 //--- point d'entrée appelé depuis OnTick quand UseZoneFeed=true ---

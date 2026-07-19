@@ -36,7 +36,7 @@ async def set_commands(bot: Bot) -> None:
             BotCommand(command="signaux", description="Derniers signaux"),
             BotCommand(command="positions", description="Dernières entrées journalisées"),
             BotCommand(command="historique", description="Derniers trades fermés"),
-            BotCommand(command="trading", description="Contrôle des trades (admin)"),
+            BotCommand(command="trading", description="🎮 Trading manuel (démo, traders)"),
             BotCommand(command="vocal", description="Brief vocal du jour (sans chiffres)"),
             BotCommand(command="chat", description="Discuter avec l'IA"),
             BotCommand(command="reset", description="Nouvelle conversation"),

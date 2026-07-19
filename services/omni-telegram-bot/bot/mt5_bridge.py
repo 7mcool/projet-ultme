@@ -26,20 +26,26 @@ import uuid
 from .config import settings
 
 MAX_RISK_PCT = 1.0          # plafond dur côté bot (l'EA re-vérifie de son côté)
-RESULT_TIMEOUT_S = 25.0
+# 30 s d'attente bot > 25 s de péremption EA : après notre TIMEOUT, la commande NE PEUT
+# PLUS s'exécuter côté EA même si le terminal était gelé (fenêtres alignées, fix revue).
+RESULT_TIMEOUT_S = 30.0
 ACTIONS = {"OPEN", "CLOSE", "MODIFY", "CANCEL"}
+
+_submit_lock = asyncio.Lock()   # une seule soumission à la fois (anti double-tap, fix revue)
 
 
 class BridgeError(Exception):
     """Erreur du pont, message montrable à l'utilisateur."""
 
 
-def _dir() -> str:
-    return settings.mt5_files_dir
-
-
 def _path(name: str) -> str:
-    return os.path.join(_dir(), name)
+    """Fichiers LUS (ON/RES/POS…) : volume :ro."""
+    return os.path.join(settings.mt5_files_dir, name)
+
+
+def _cmd_path() -> str:
+    """Seul fichier ÉCRIT par le bot : la commande, dans le sous-dossier rw dédié."""
+    return os.path.join(settings.mt5_cmd_dir, "TG_CMD.txt")
 
 
 def enabled() -> bool:
@@ -90,22 +96,41 @@ async def submit(user_id: int, action: str, symbol: str,
     if not enabled():
         raise BridgeError(
             "Le pont de commande est désactivé (TG_CMD_ON.txt ≠ 1 ou secret manquant).")
-    cmd_path = _path("TG_CMD.txt")
+    async with _submit_lock:                      # sérialise : jamais deux commandes en vol
+        cmd_path = _cmd_path()
+        try:
+            if os.path.exists(cmd_path) and time.time() - os.path.getmtime(cmd_path) < 30:
+                raise BridgeError("Une commande est déjà en cours de traitement. Réessaie dans un instant.")
+        except OSError:
+            pass
+        cmd_id, line = build_command(user_id, action, symbol, p1, p2, p3)
+        tmp = cmd_path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="ascii", newline="\n") as f:
+                f.write(line + "\n")
+            os.replace(tmp, cmd_path)
+        except OSError as exc:
+            try:
+                os.remove(tmp)                    # jamais de .tmp signé orphelin (fix revue)
+            except OSError:
+                pass
+            raise BridgeError(f"Écriture du pont impossible ({type(exc).__name__}). "
+                              "Le montage tg_bridge est-il présent ?")
+        return await _wait_result(cmd_id)
+
+
+def _withdraw_command(cmd_id: str) -> bool:
+    """Retire NOTRE commande si l'EA ne l'a pas consommée (best-effort, fix revue :
+    plus aucune exécution tardive possible après un TIMEOUT annoncé)."""
+    cmd_path = _cmd_path()
     try:
-        if os.path.exists(cmd_path) and time.time() - os.path.getmtime(cmd_path) < 60:
-            raise BridgeError("Une commande est déjà en cours de traitement. Réessaie dans un instant.")
+        with open(cmd_path, "r", encoding="ascii", errors="ignore") as f:
+            if f";{cmd_id};" not in f.read():
+                return False
+        os.remove(cmd_path)
+        return True
     except OSError:
-        pass
-    cmd_id, line = build_command(user_id, action, symbol, p1, p2, p3)
-    tmp = cmd_path + ".tmp"
-    try:
-        with open(tmp, "w", encoding="ascii", newline="\n") as f:
-            f.write(line + "\n")
-        os.replace(tmp, cmd_path)
-    except OSError as exc:
-        raise BridgeError(f"Écriture du pont impossible ({type(exc).__name__}). "
-                          "Le volume MT5 est-il monté en écriture ?")
-    return await _wait_result(cmd_id)
+        return False
 
 
 async def _wait_result(cmd_id: str) -> tuple[str, str]:
@@ -113,16 +138,25 @@ async def _wait_result(cmd_id: str) -> tuple[str, str]:
     res_path = _path("TG_CMD_RES.txt")
     while time.monotonic() < deadline:
         try:
-            with open(res_path, "r", encoding="utf-8", errors="ignore") as f:
-                for raw in f.read().splitlines()[::-1]:
-                    parts = raw.split(";", 2)
-                    if len(parts) >= 2 and parts[0] == cmd_id:
-                        return parts[1], (parts[2] if len(parts) > 2 else "")
+            # Lecture de la FIN du fichier seulement (fix revue : pas de relecture intégrale
+            # d'un fichier qui grossit, toutes les 0,5 s).
+            with open(res_path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - 8192))
+                tail = f.read().decode("utf-8", errors="ignore")
+            for raw in tail.splitlines()[::-1]:
+                parts = raw.split(";", 2)
+                if len(parts) >= 2 and parts[0] == cmd_id:
+                    return parts[1], (parts[2] if len(parts) > 2 else "")
         except OSError:
             pass
         await asyncio.sleep(0.5)
-    return "TIMEOUT", ("l'EA n'a pas répondu à temps — vérifie que le terminal tourne "
-                       "et que le pont est activé ; la commande NE sera PAS rejouée (péremption).")
+    if _withdraw_command(cmd_id):
+        return "RETIRÉE", ("l'EA n'a pas répondu (terminal occupé ?) — la commande a été "
+                           "RETIRÉE avant exécution, rien ne partira. Vérifie /trading et relance.")
+    return "TIMEOUT", ("l'EA n'a pas répondu dans les temps et la commande est déjà consommée "
+                       "ou périmée (25 s côté EA) — vérifie l'état réel dans /trading avant "
+                       "toute nouvelle action.")
 
 
 def read_positions() -> dict:
@@ -142,6 +176,7 @@ def read_positions() -> dict:
                 out["positions"].append({
                     "ticket": p[1], "symbol": p[2], "dir": p[3], "lot": p[4],
                     "entry": p[5], "sl": p[6], "tp": p[7], "profit": p[8],
+                    "origin": p[9] if len(p) > 9 else "?",   # AUTO / MANUEL / LEGACY
                 })
             elif p[0] == "O" and len(p) >= 8:
                 out["pendings"].append({

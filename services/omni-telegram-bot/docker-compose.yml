@@ -7,10 +7,19 @@ services:
     env_file: .env
     volumes:
       - ./data:/app/data
-      # Pont MT5 : lecture (calendrier éco, ACCT, TG_POS) + ÉCRITURE LIMITÉE au canal de
-      # commande manuel TG_CMD.txt (signé, démo-only, double confirmation côté bot,
-      # re-validation complète côté EA). Le code du bot n'écrit AUCUN autre fichier.
-      - mt5common:/mt5data
+      # Volume MT5 en LECTURE SEULE (calendrier éco, ACCT, TG_POS, TG_CMD_ON, secret…) :
+      # le bot ne peut ni s'auto-activer ni toucher aux feeds du moteur automatique.
+      - type: volume
+        source: mt5common
+        target: /mt5data
+        read_only: true
+      # SEULE zone inscriptible : le sous-dossier de commande tg_bridge (TG_CMD.txt signé,
+      # démo-only, double confirmation bot + re-validation complète EA).
+      - type: volume
+        source: mt5common
+        target: /mt5cmd
+        volume:
+          subpath: .wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files/tg_bridge
     # Tableau de bord : le bot lit trading-pg-db-1 via le reseau Docker de la base.
     networks:
       - default

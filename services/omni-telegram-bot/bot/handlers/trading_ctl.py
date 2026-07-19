@@ -7,6 +7,8 @@ signé vers l'EA, qui re-vérifie tout (démo, risque, symbole) avant d'agir.
 """
 from __future__ import annotations
 
+import time
+
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -19,6 +21,15 @@ from ..config import settings
 from .common import safe_edit
 
 router = Router()
+
+_CONFIRM_TTL_S = 300   # un bouton de confirmation périme en 5 min (anti vieux-clic dangereux)
+
+
+def _stale(ts_raw: str) -> bool:
+    try:
+        return time.time() - int(ts_raw) > _CONFIRM_TTL_S
+    except (TypeError, ValueError):
+        return True
 
 
 class ManualTrade(StatesGroup):
@@ -56,12 +67,18 @@ def _fmt_positions(data: dict) -> str:
                      "les boutons restent utilisables mais vérifie l'état réel.")
     if data["positions"]:
         lines.append("<b>Positions ouvertes :</b>")
+        tags = {"AUTO": "🤖 auto", "MANUEL": "✋ manuel", "LEGACY": "🕰 ancien"}
         for p in data["positions"]:
             snd = "🟢 ACHAT" if p["dir"] == "BUY" else "🔴 VENTE"
+            org = tags.get(p.get("origin", "?"), "")
             lines.append(
                 f"• #{p['ticket']} {texts.esc(p['symbol'])} {snd} {p['lot']} lot · "
                 f"entrée {p['entry']} · SL {p['sl']} · TP {p['tp']} · P&L {p['profit']}$"
+                + (f" · {org}" if org else "")
             )
+        if any(p.get("origin") == "AUTO" for p in data["positions"]):
+            lines.append("<i>🤖 auto = position du moteur automatique : la fermer à la main "
+                         "impacte sa mesure (l'EA te le confirmera).</i>")
     else:
         lines.append("Aucune position ouverte.")
     if data["pendings"]:
@@ -112,17 +129,20 @@ async def _show(cq_or_msg, uid: int) -> None:
 
 
 @router.message(Command("trading"))
-async def cmd_trading(message: Message) -> None:
+async def cmd_trading(message: Message, state: FSMContext) -> None:
+    await state.clear()                    # sortie propre d'une saisie abandonnée (fix revue)
     await _show(message, message.from_user.id)
 
 
 @router.callback_query(F.data == "menu:trading")
-async def cb_trading(cq: CallbackQuery) -> None:
+async def cb_trading(cq: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
     await _show(cq, cq.from_user.id)
 
 
 @router.callback_query(F.data == "tg:refresh")
-async def cb_refresh(cq: CallbackQuery) -> None:
+async def cb_refresh(cq: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
     await _show(cq, cq.from_user.id)
 
 
@@ -138,7 +158,7 @@ async def cb_ask(cq: CallbackQuery) -> None:
     label = "FERMER la position" if action == "CLOSE" else "ANNULER l'ordre"
     b = InlineKeyboardBuilder()
     b.button(text=f"✅ Oui, {label.split()[0].lower()}",
-             callback_data=f"tg:do:{action}:{symbol}:{ticket}")
+             callback_data=f"tg:do:{action}:{symbol}:{ticket}:{int(time.time())}")
     b.button(text="🚫 Non, retour", callback_data="tg:refresh")
     b.adjust(1)
     await safe_edit(
@@ -156,7 +176,11 @@ async def cb_do(cq: CallbackQuery) -> None:
     if denial:
         await cq.answer(denial, show_alert=True)
         return
-    _, _, action, symbol, ticket = cq.data.split(":", 4)
+    _, _, action, symbol, ticket, ts = cq.data.split(":", 5)
+    if _stale(ts):
+        await cq.answer("Cette confirmation a expiré (plus de 5 min). Relance l'action.", show_alert=True)
+        await _show(cq, cq.from_user.id)
+        return
     await safe_edit(cq, "⏳ Commande envoyée à l'EA, j'attends sa réponse…", None)
     await cq.answer()
     try:
@@ -192,8 +216,19 @@ async def cb_open(cq: CallbackQuery) -> None:
     await cq.answer()
 
 
+@router.callback_query(F.data == "tg:abort")
+async def cb_abort(cq: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await cq.answer("Saisie annulée")
+    await _show(cq, cq.from_user.id)
+
+
 @router.callback_query(F.data.startswith("tg:sym:"))
 async def cb_sym(cq: CallbackQuery) -> None:
+    denial = _deny(cq.from_user.id)
+    if denial:
+        await cq.answer(denial, show_alert=True)
+        return
     symbol = cq.data.split(":", 2)[2]
     b = InlineKeyboardBuilder()
     b.button(text="🟢 ACHAT (BUY)", callback_data=f"tg:dir:{symbol}:BUY")
@@ -204,8 +239,18 @@ async def cb_sym(cq: CallbackQuery) -> None:
     await cq.answer()
 
 
+def _abort_kb() -> object:
+    b = InlineKeyboardBuilder()
+    b.button(text="🚫 Annuler la saisie", callback_data="tg:abort")
+    return b.as_markup()
+
+
 @router.callback_query(F.data.startswith("tg:dir:"))
 async def cb_dir(cq: CallbackQuery, state: FSMContext) -> None:
+    denial = _deny(cq.from_user.id)
+    if denial:
+        await cq.answer(denial, show_alert=True)
+        return
     _, _, symbol, direction = cq.data.split(":", 3)
     await state.set_state(ManualTrade.risk)
     await state.update_data(symbol=symbol, direction=direction)
@@ -214,13 +259,16 @@ async def cb_dir(cq: CallbackQuery, state: FSMContext) -> None:
         f"<b>{texts.esc(symbol)} · {direction}</b>\n\n"
         f"Écris le RISQUE en % du compte (maximum {mt5_bridge.MAX_RISK_PCT}%).\n"
         "Exemple : <code>0.5</code>",
-        None,
+        _abort_kb(),
     )
     await cq.answer()
 
 
-@router.message(ManualTrade.risk, F.text)
+@router.message(ManualTrade.risk, F.text & ~F.text.startswith("/"))
 async def msg_risk(message: Message, state: FSMContext) -> None:
+    if _deny(message.from_user.id):
+        await state.clear()
+        return
     try:
         risk = float(message.text.strip().replace(",", "."))
         assert 0 < risk <= mt5_bridge.MAX_RISK_PCT
@@ -232,12 +280,16 @@ async def msg_risk(message: Message, state: FSMContext) -> None:
     await state.set_state(ManualTrade.sl)
     await message.answer(
         "Écris maintenant le PRIX du STOP (SL) — obligatoire, aucun trade sans stop.\n"
-        "Exemple : <code>64100.5</code>"
+        "Exemple : <code>64100.5</code>",
+        reply_markup=_abort_kb(),
     )
 
 
-@router.message(ManualTrade.sl, F.text)
+@router.message(ManualTrade.sl, F.text & ~F.text.startswith("/"))
 async def msg_sl(message: Message, state: FSMContext) -> None:
+    if _deny(message.from_user.id):
+        await state.clear()
+        return
     try:
         slp = float(message.text.strip().replace(",", "."))
         assert slp > 0
@@ -249,7 +301,7 @@ async def msg_sl(message: Message, state: FSMContext) -> None:
     symbol, direction, risk = data["symbol"], data["direction"], data["risk"]
     b = InlineKeyboardBuilder()
     b.button(text="✅ CONFIRMER l'ouverture",
-             callback_data=f"tg:doopen:{symbol}:{direction}:{risk}:{slp}")
+             callback_data=f"tg:doopen:{symbol}:{direction}:{risk}:{slp}:{int(time.time())}")
     b.button(text="🚫 Annuler", callback_data="tg:refresh")
     b.adjust(1)
     await message.answer(
@@ -268,7 +320,12 @@ async def cb_doopen(cq: CallbackQuery) -> None:
     if denial:
         await cq.answer(denial, show_alert=True)
         return
-    _, _, symbol, direction, risk, slp = cq.data.split(":", 5)
+    _, _, symbol, direction, risk, slp, ts = cq.data.split(":", 6)
+    if _stale(ts):
+        await cq.answer("Cette confirmation a expiré (plus de 5 min). Reprends la saisie — "
+                        "le prix a pu bouger.", show_alert=True)
+        await _show(cq, cq.from_user.id)
+        return
     await safe_edit(cq, "⏳ Ordre envoyé à l'EA, j'attends sa réponse…", None)
     await cq.answer()
     try:

@@ -354,13 +354,18 @@ bool KillSwitch(){   // ARRET D'URGENCE a distance : fichier Common CLOSE_ALL.tx
    string s=FileReadString(h); FileClose(h);
    return (StringToInteger(s)==1);
 }
+bool IsTgManualMagic(ulong m){ return m>=4000000000 && m<4100000000; }  // trades MANUELS Telegram
 void CloseAllMine(){
    for(int i=PositionsTotal()-1;i>=0;i--){ ulong tk=PositionGetTicket(i); if(tk==0)continue;
-      if((ulong)PositionGetInteger(POSITION_MAGIC)==MagicNumber) trade.PositionClose(tk); }
+      ulong m=(ulong)PositionGetInteger(POSITION_MAGIC);
+      // ARRET D'URGENCE : positions legacy + trades MANUELS Telegram (fix revue 19/07 :
+      // le kill-switch ignorait les positions du pont manuel).
+      if(m==MagicNumber || IsTgManualMagic(m)) trade.PositionClose(tk); }
    // ARRET D'URGENCE : supprimer aussi les ordres LIMITE en attente (zone-based) — sinon ils survivent
    // au kill-switch et peuvent se remplir après. (fix review : CloseAllMine ne fermait que les positions)
    for(int i=OrdersTotal()-1;i>=0;i--){ ulong ot=OrderGetTicket(i); if(ot==0)continue;
-      if((ulong)OrderGetInteger(ORDER_MAGIC)==MagicNumber) trade.OrderDelete(ot); }
+      ulong m=(ulong)OrderGetInteger(ORDER_MAGIC);
+      if(m==MagicNumber || IsTgManualMagic(m)) trade.OrderDelete(ot); }
 }
 void OnTick()
 {
