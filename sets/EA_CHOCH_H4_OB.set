@@ -1,0 +1,34 @@
+; EA_CHOCH_H4 - configuration OB CONFLUENCE (filtre Order Block) - 2026-06-18
+; RequireOBContext=true : n'entre QUE sur CHoCH en contexte Order Block.
+; Mesure costee (reports/REPORT_CONFLUENCE_CHOCH.md) :
+;  - EURUSDm : qualite amelioree (PF 1.32->1.49 sur 3 ans, ->2.26 TEST, DD plus bas, tient OOS ; -40% de trades).
+;  - EURJPYm : sauve du halt drawdown (negatif -> positif).
+;  - NE PAS utiliser sur USDJPYm (degrade) ; XAU ecarte (surajustement OOS).
+; Backtest/demo UNIQUEMENT. Compte reel BLOQUE (AllowDemoOnly=true). Risque FIXE 1%.
+;
+SymbolToTrade=
+Timeframe=16388||0||0||49153||N
+MagicNumber=2026061790||2026061790||1||20260617900||N
+AllowDemoOnly=true||false||0||true||N
+DiagnosticOnly=false||false||0||true||N
+MaxTradesPerDay=3||3||1||30||N
+OnePositionOnly=true||false||0||true||N
+ATR_Period=14||14||1||140||N
+ATR_Min_Points=1.0||1.0||0.100000||10.000000||N
+Swing_Left_Bars=2||2||1||20||N
+Swing_Right_Bars=2||2||1||20||N
+BOS_BufferATR=0.1||0.1||0.010000||1.000000||N
+RiskPercentBase=1.0||1.0||0.100000||10.000000||N
+RiskPercentMax=20.0||20.0||1.000000||100.000000||N
+BoostRiskToMinLot=true||false||0||true||N
+MaxDailyLossPercent=2.0||2.0||0.200000||20.000000||N
+MaxDrawdownPercent=12.0||12.0||1.000000||100.000000||N
+MaxSpreadPoints=0.0||0.0||0.000000||100.000000||N
+SL_ATR_Multiplier=2.0||1.5||0.500000||2.500000||N
+RiskReward=1.0||1.0||0.500000||1.500000||N
+CommissionPerLotPerSide=3.5||0.0||1.000000||7.000000||N
+RequireOBContext=true||false||0||true||N
+OB_ScanBars=6||6||1||60||N
+EnableCSVJournal=true||false||0||true||N
+CSVFileName=EA_CHOCH_H4_Journal.csv
+UseCommonCSVFolder=true||false||0||true||N

@@ -1,0 +1,6 @@
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Resolution automatique des signaux OMNI shadow.
+# Lance a :07 pour laisser le temps aux nouvelles bougies H1 d'etre ecrites.
+# Telegram reste silencieux en cas de succes; cron_notify alerte seulement si erreur.
+7 * * * * root /opt/mt5-monitor/cron_notify.sh shadow_audit_refresh.sh /opt/mt5-monitor/shadow_audit_refresh.sh >> /var/log/mt5-shadow-audit.log 2>&1

@@ -1,0 +1,251 @@
+"""Persistance Postgres (optionnelle) : bougies order flow + alertes. Vide = calcul en memoire seulement."""
+from __future__ import annotations
+
+import logging
+
+from .config import settings
+
+log = logging.getLogger("orderflow.storage")
+
+DDL = """
+CREATE TABLE IF NOT EXISTS crypto_orderflow_candles (
+  exchange text NOT NULL, symbol text NOT NULL, ts bigint NOT NULL,
+  open double precision, high double precision, low double precision, close double precision,
+  volume double precision, delta double precision, cvd double precision,
+  PRIMARY KEY (exchange, symbol, ts)
+);
+CREATE INDEX IF NOT EXISTS ix_cof_candles_sym_ts ON crypto_orderflow_candles(symbol, ts DESC);
+CREATE TABLE IF NOT EXISTS crypto_orderflow_alerts (
+  id bigserial PRIMARY KEY, exchange text, symbol text, ts bigint,
+  type text, price double precision, value double precision, threshold double precision,
+  message text, confidence double precision, created_at timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_cof_alerts_sym_ts ON crypto_orderflow_alerts(symbol, ts DESC);
+
+-- État order-flow crypto courant (lu par le cerveau stratégie pour la confirmation au POI).
+CREATE TABLE IF NOT EXISTS crypto_of_state (
+  exchange text, symbol text PRIMARY KEY, score int,
+  delta double precision, cvd double precision, price double precision,
+  absorption_buy double precision DEFAULT 0, absorption_sell double precision DEFAULT 0,
+  poc double precision, val double precision, vah double precision,
+  ts bigint, updated_at timestamptz DEFAULT now()
+);
+
+-- Points d'intérêt (zones) cartographiés par le cerveau zone-based.
+CREATE TABLE IF NOT EXISTS omni_poi (
+  zone_id text PRIMARY KEY, symbol text, instrument_class text, tf text,
+  kind text, side text, proximal double precision, distal double precision,
+  impulse_hi double precision, impulse_lo double precision,
+  has_fvg boolean, broke_opposite boolean, swept boolean,
+  pd_side text, fib_pos double precision, bias_d1 text, bias_h4 text,
+  mitigations int DEFAULT 0, armed boolean DEFAULT false,
+  confirm_mode text, confirm_score double precision,
+  vp_poc double precision, vp_val double precision, vp_vah double precision, absorption double precision,
+  status text, created_ts bigint, expiry_ts bigint, updated_at timestamptz DEFAULT now()
+);
+
+-- Setups armés (mesure shadow de l'espérance par instrument).
+CREATE TABLE IF NOT EXISTS omni_setups (
+  setup_id text, created_at timestamptz DEFAULT now(), signal_dt timestamptz,
+  symbol text, instrument_class text, zone_id text, tf text, kind text, side text, dir text,
+  bias_d1 text, bias_h4 text, pd_side text, fib_pos double precision, swept boolean,
+  entry double precision, sl double precision, tp double precision, rr double precision, atr double precision,
+  risk_pct double precision, confirm_mode text, confirm_score double precision,
+  guard_reason text, fingerprint text, tag text DEFAULT 'SHADOW démo — non prouvé',
+  shadow jsonb,
+  ea_ticket bigint, forward_trade_id bigint,
+  status text DEFAULT 'PENDING_FILL', fill_dt timestamptz,
+  result_r double precision, mfe_r double precision, mae_r double precision,
+  resolved_at timestamptz, updated_at timestamptz DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_omni_setup_fp_day
+  ON omni_setups(fingerprint, date_trunc('day', (coalesce(signal_dt, created_at)) AT TIME ZONE 'UTC'));
+CREATE INDEX IF NOT EXISTS ix_omni_setups_sym ON omni_setups(symbol, created_at DESC);
+
+-- Ledger des TRADES RÉELS du système zone (OMNI v2), keyed par position_id (join ENTER↔EXIT via ce même id).
+-- C'est la base de la MESURE HONNÊTE de v2 : win%/R/PF/équité, indépendante du legacy.
+CREATE TABLE IF NOT EXISTS omni_trades (
+  position_id bigint PRIMARY KEY, symbol text, dir text,
+  entry double precision, sl double precision, tp double precision,
+  opened_at timestamptz DEFAULT now(),
+  exit_price double precision, result_r double precision, profit double precision,
+  closed_at timestamptz, status text DEFAULT 'OPEN'
+);
+CREATE INDEX IF NOT EXISTS ix_omni_trades_closed ON omni_trades(closed_at DESC) WHERE status='CLOSED';
+"""
+
+
+class Storage:
+    def __init__(self) -> None:
+        self.pool = None
+
+    async def connect(self) -> None:
+        if not settings.crypto_database_url:
+            log.info("Postgres desactive (CRYPTO_DATABASE_URL vide) — calcul en memoire seulement.")
+            return
+        import asyncpg
+        self.pool = await asyncpg.create_pool(settings.crypto_database_url, min_size=1, max_size=4)
+        try:
+            async with self.pool.acquire() as con:
+                await con.execute(DDL)
+            log.info("Postgres connecte + schema order flow pret.")
+        except Exception as e:  # noqa: BLE001 — un souci de schema ne doit pas tuer le service
+            log.error("DDL echoue (%s) — le service continue, persistance possiblement degradee.", type(e).__name__)
+
+    async def save_candles(self, rows: list[dict]) -> None:
+        if not self.pool or not rows:
+            return
+        async with self.pool.acquire() as con:
+            await con.executemany(
+                "INSERT INTO crypto_orderflow_candles(exchange,symbol,ts,open,high,low,close,volume,delta,cvd)"
+                " VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (exchange,symbol,ts) DO NOTHING",
+                [(r["exchange"], r["symbol"], r["ts"], r["open"], r["high"], r["low"], r["close"], r["volume"], r["delta"], r["cvd"]) for r in rows],
+            )
+
+    async def save_alert(self, a: dict) -> None:
+        if not self.pool:
+            return
+        async with self.pool.acquire() as con:
+            await con.execute(
+                "INSERT INTO crypto_orderflow_alerts(exchange,symbol,ts,type,price,value,threshold,message,confidence)"
+                " VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                a["exchange"], a["symbol"], a["ts"], a["type"], a.get("price"), a.get("value"),
+                a.get("threshold"), a.get("message"), a.get("confidence"),
+            )
+
+    # ---- Cerveau stratégie zone-based ----
+    async def upsert_of_state(self, s: dict) -> None:
+        if not self.pool:
+            return
+        async with self.pool.acquire() as con:
+            await con.execute(
+                "INSERT INTO crypto_of_state(exchange,symbol,score,delta,cvd,price,absorption_buy,"
+                "absorption_sell,poc,val,vah,ts) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) "
+                "ON CONFLICT (symbol) DO UPDATE SET exchange=$1,score=$3,delta=$4,cvd=$5,price=$6,"
+                "absorption_buy=$7,absorption_sell=$8,poc=$9,val=$10,vah=$11,ts=$12,updated_at=now()",
+                s["exchange"], s["symbol"], s.get("score"), s.get("delta"), s.get("cvd"), s.get("price"),
+                s.get("absorption_buy", 0), s.get("absorption_sell", 0), s.get("poc"), s.get("val"),
+                s.get("vah"), s.get("ts"))
+
+    async def load_of_state(self, symbol: str) -> dict | None:
+        if not self.pool:
+            return None
+        async with self.pool.acquire() as con:
+            row = await con.fetchrow("SELECT * FROM crypto_of_state WHERE symbol=$1", symbol)
+            return dict(row) if row else None
+
+    async def upsert_poi(self, z: dict) -> None:
+        if not self.pool:
+            return
+        cols = ("zone_id", "symbol", "instrument_class", "tf", "kind", "side", "proximal", "distal",
+                "impulse_hi", "impulse_lo", "has_fvg", "broke_opposite", "swept", "pd_side", "fib_pos",
+                "bias_d1", "bias_h4", "mitigations", "armed", "confirm_mode", "confirm_score",
+                "vp_poc", "vp_val", "vp_vah", "absorption", "status", "created_ts", "expiry_ts")
+        ph = ",".join(f"${i+1}" for i in range(len(cols)))
+        upd = ",".join(f"{c}=EXCLUDED.{c}" for c in cols if c != "zone_id") + ",updated_at=now()"
+        async with self.pool.acquire() as con:
+            await con.execute(
+                f"INSERT INTO omni_poi({','.join(cols)}) VALUES({ph}) "
+                f"ON CONFLICT (zone_id) DO UPDATE SET {upd}",
+                *[z.get(c) for c in cols])
+
+    async def insert_setup(self, s: dict) -> int | None:
+        """Insère un setup (dedup par (fingerprint, jour)). Retourne l'id inséré ou None si doublon."""
+        if not self.pool:
+            return None
+        cols = ("setup_id", "signal_dt", "symbol", "instrument_class", "zone_id", "tf", "kind", "side",
+                "dir", "bias_d1", "bias_h4", "pd_side", "fib_pos", "swept", "entry", "sl", "tp", "rr",
+                "atr", "risk_pct", "confirm_mode", "confirm_score", "guard_reason", "fingerprint", "tag",
+                "shadow")
+        ph = ",".join(f"${i+1}::jsonb" if c == "shadow" else f"${i+1}" for i, c in enumerate(cols))
+        async with self.pool.acquire() as con:
+            row = await con.fetchrow(
+                f"INSERT INTO omni_setups({','.join(cols)}) VALUES({ph}) "
+                f"ON CONFLICT (fingerprint, date_trunc('day', (coalesce(signal_dt, created_at)) AT TIME ZONE 'UTC')) "
+                f"DO NOTHING RETURNING ctid", *[s.get(c) for c in cols])
+            return 1 if row else None
+
+    # ---- Ledger trades réels OMNI v2 (mesure honnête) ----
+    async def insert_trade_open(self, position_id: int, symbol: str, dir_: str,
+                                entry: float, sl: float, tp: float) -> bool:
+        """ENTER : un ordre zone s'est REMPLI → ouvre le trade (idempotent par position_id).
+        Retourne True si RÉELLEMENT inséré (nouveau), False si déjà présent (replay) → l'appelant ne re-notifie pas."""
+        if not self.pool:
+            return False
+        async with self.pool.acquire() as con:
+            row = await con.fetchrow(
+                "INSERT INTO omni_trades(position_id,symbol,dir,entry,sl,tp,status) "
+                "VALUES($1,$2,$3,$4,$5,$6,'OPEN') ON CONFLICT (position_id) DO NOTHING RETURNING position_id",
+                position_id, symbol, dir_, entry, sl, tp)
+            return row is not None
+
+    async def update_trade_close(self, position_id: int, exit_price: float, profit: float,
+                                 symbol: str | None = None, dir_: str | None = None):
+        """EXIT : clôt le trade. result_r = (exit-entry)/(entry-sl) — valable LONG ET SHORT.
+        AUTO-GUÉRISON : si aucun OPEN (ENTER perdu pendant un arrêt), on INSÈRE une ligne CLOSED (P&L conservé,
+        result_r NULL faute d'entry/sl). Retourne {symbol,dir,result_r} SEULEMENT sur une clôture NOUVELLE
+        (None si déjà clôturée = replay) → l'appelant ne re-notifie/re-compte pas."""
+        if not self.pool:
+            return None
+        async with self.pool.acquire() as con:
+            row = await con.fetchrow(
+                "UPDATE omni_trades SET exit_price=$2, profit=$3, closed_at=now(), status='CLOSED', "
+                "result_r = ($2 - entry) / NULLIF(entry - sl, 0) "
+                "WHERE position_id=$1 AND status='OPEN' RETURNING symbol, dir, result_r",
+                position_id, exit_price, profit)
+            if row:
+                return dict(row)
+            if await con.fetchval("SELECT 1 FROM omni_trades WHERE position_id=$1", position_id):
+                return None                                   # déjà présente/clôturée → pas de doublon
+            if symbol is None:
+                return None
+            row2 = await con.fetchrow(
+                "INSERT INTO omni_trades(position_id,symbol,dir,exit_price,profit,closed_at,status) "
+                "VALUES($1,$2,$3,$4,$5,now(),'CLOSED') ON CONFLICT (position_id) DO NOTHING "
+                "RETURNING symbol, dir, result_r",
+                position_id, symbol, dir_ or "?", exit_price, profit)
+            return dict(row2) if row2 else None
+
+    async def digest_stats(self, days: int = 1) -> dict | None:
+        """Agrégat des trades zone CLÔTURÉS sur N jours : n, wins, win%, avg_r, total_r, PF, profit."""
+        if not self.pool:
+            return None
+        async with self.pool.acquire() as con:
+            row = await con.fetchrow(
+                "SELECT count(*) n, count(*) FILTER (WHERE result_r>0) wins, "
+                " avg(result_r) avg_r, sum(result_r) total_r, "
+                " coalesce(sum(result_r) FILTER (WHERE result_r>0),0) gross_win, "
+                " coalesce(-sum(result_r) FILTER (WHERE result_r<0),0) gross_loss, "
+                " coalesce(sum(profit),0) profit "
+                "FROM omni_trades WHERE status='CLOSED' AND closed_at > now() - ($1||' days')::interval",
+                str(days))
+            return dict(row) if row else None
+
+    async def max_forward_id(self) -> int:
+        if not self.pool:
+            return 0
+        async with self.pool.acquire() as con:
+            v = await con.fetchval("SELECT coalesce(max(id),0) FROM forward_trades")
+            return int(v or 0)
+
+    async def new_zone_fills(self, since_id: int) -> list[dict]:
+        """Nouvelles ENTRÉES réellement exécutées par le mode zone (gate_src=ZONE) dans forward_trades."""
+        if not self.pool:
+            return []
+        async with self.pool.acquire() as con:
+            rows = await con.fetch(
+                "SELECT id, symbol, dir, entry, sl, tp, lot, risk_pct FROM forward_trades "
+                "WHERE id > $1 AND reason LIKE 'ENTER%' AND coalesce(ea_context,'') LIKE '%gate_src=ZONE%' "
+                "ORDER BY id LIMIT 20", since_id)
+            return [dict(r) for r in rows]
+
+    async def purge(self) -> None:
+        if not self.pool:
+            return
+        cutoff_ms_hours = settings.crypto_data_retention_hours
+        async with self.pool.acquire() as con:
+            await con.execute(
+                "DELETE FROM crypto_orderflow_candles WHERE ts < (extract(epoch from now())*1000 - $1*3600*1000)",
+                cutoff_ms_hours,
+            )
+            await con.execute("DELETE FROM crypto_orderflow_alerts WHERE created_at < now() - ($1 || ' hours')::interval", str(cutoff_ms_hours))

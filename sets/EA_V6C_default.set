@@ -1,0 +1,32 @@
+; EA_V6C_SLM_ROBUSTNESS_LAB - piste SLM figee (Structure + Liquidite + Momentum)
+; Risque FIXE 1 %, sorties simples (SL + TP 2R). Backtest/demo only, compte reel bloque.
+; BE/trailing testes separement via builds dedies. Stress via StressSlippagePoints.
+EntryThreshold=75.0
+UseStructure=true
+UseLiquidity=true
+UseMomentum=true
+UseVolatility=false
+UseTrendStrength=false
+UseVolume=false
+UseSessionScore=false
+UseRiskQuality=false
+RiskMode=0
+RiskPercentBase=1.0
+RiskPercentMax=20.0
+BoostRiskToMinLot=true
+MaxDailyLossPercent=2.0
+MaxDrawdownPercent=12.0
+MaxSpreadPoints=0.0
+StressSlippagePoints=0.0
+SL_ATR_Multiplier=2.0
+MinRR=1.0
+UseStagedExit=false
+UsePartialTP=false
+UseBreakEven=false
+UseTrailingATR=false
+TP1_R=1.0
+TP2_R=2.0
+TP3_R=2.0
+UseGoldParams=true
+Gold_SL_ATR_Mult=3.0
+Gold_RiskFactor=0.5

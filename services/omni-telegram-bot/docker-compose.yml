@@ -1,0 +1,18 @@
+services:
+  omni-telegram-bot:
+    build: .
+    image: omni-telegram-bot:latest
+    container_name: omni-telegram-bot
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+    # Tableau de bord : le bot lit trading-pg-db-1 via le reseau Docker de la base.
+    networks:
+      - default
+      - trading_net
+
+networks:
+  trading_net:
+    external: true
+    name: trading-pg_default

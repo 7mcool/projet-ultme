@@ -1,0 +1,1625 @@
+[
+  {
+    "source": "Altitrading - DAYTRADER PRO (livre/support PDF, ~74 KB, 2753 lignes)",
+    "resume": "Support de formation Alti Trading \"DAYTRADER PRO\" (communauté #TradersRentables, ~70 000 personnes), destiné au trader \"Rentable Débutant\" (niveau 2/3) voulant passer au day trading. C'est une methode discretionnaire manuelle, PAS un systeme algorithmique/backteste. Coeur = strategie d'entree/sortie sur indicateur ICHIMOKU KINKO HYO, filtrage par convergence de 3 unites de temps (methode \"3 UT\"), sorties via cassure inverse Kijun + POINTS PIVOTS, le tout sur UT courtes (scalping/intraday) pour Forex/CFD indices. Le livre structure : mindset (8 regles du trader rentable), etoile du trader (auto-evaluation 3 dimensions), 6 parametres Ichimoku, 4 conditions d'entree, 5 pieges de faux signaux, 3 techniques de cloture, methode 3 UT (2 configs : Intraday Rapide M15/H1/H4 et Scalping Gourmand M1/M5/M15), placement du Stop Loss + Breakeven, money management chiffre, outils (plan de trading, calculatrice de position, journal de trading, fiche d'analyse), puis techniques avancees (divergence 3 UT, trading tendance vs range, 3 signaux avances, optimisation entree/sortie, \"sortie en 2X\"). Beaucoup de pages sont pedagogiques/motivationnelles ou renvoient a des fichiers Excel telechargeables et a des videos live (non inclus dans le texte). Aucune performance mesuree, aucun backtest, aucun edge quantifie : c'est de la formation debutant, pas de la recherche d'edge.",
+    "concepts": [
+      {
+        "nom": "Ichimoku Kinko Hyo (coeur de la strategie)",
+        "explication": "\"Equilibre d'un coup d'oeil\" (Goichi Hosoda). 6 parametres : Tenkan (point moyen haut/bas 9 dernieres bougies, tendance court terme/volatilite), Kijun (point moyen haut/bas 26 bougies, support/resistance majeur = signal PRINCIPAL d'entree/sortie), Nuage Kumo (projete a t+26, forme par SSA et SSB ; prix dans le nuage = indecision, cassure = changement de tendance ; SSA>SSB = haussier, SSB>SSA = baissier), Senkou Span A (moyenne Tenkan/Kijun, projete +26), Senkou Span B (point moyen haut/bas 52 periodes, projete +26, droite la plus forte, cassure confirme le retournement), Chikou Span (cloture actuelle retardee de 26 periodes = \"memoire du marche\", clef de voute). Parametres standards."
+      },
+      {
+        "nom": "Signal d'entree = cassure de la Kijun (2 situations)",
+        "explication": "Kijun est le declencheur fiable. Situation 1 = changement de tendance (le prix casse plusieurs droites). Situation 2 = continuation : le prix rebondit sur la Kijun dans le sens de la tendance de fond."
+      },
+      {
+        "nom": "Methode des 3 UT (trades de l'espace)",
+        "explication": "On cherche la CONVERGENCE de tendance sur 3 unites de temps : UT-0 (UT de trading), UT+1 (visibilite), UT+2 (tendance de fond). Une tendance courte n'est pas forcement celle de l'UT superieure : trader dans le sens des 3 UT reduit les faux signaux. Convergence des 3 = \"tendance fortement marquee\"."
+      },
+      {
+        "nom": "2 configurations de trading 3 UT",
+        "explication": "INTRADAY RAPIDE : M15 (position) / H1 (visibilite) / H4 (tendance de fond). SCALPING GOURMAND : M1 / M5 / M15. (SCALPING GOURMAND et INTRADAY RAPIDE, plus complexe = M1-based). Le M15 est l'UT recommandee pour debuter."
+      },
+      {
+        "nom": "Points Pivots (objectifs de sortie)",
+        "explication": "Indicateur automatique de 5 niveaux psychologiques : 1 pivot (PP), 2 supports (S1/S2), 2 resistances (R1/R2). Au-dessus du PP = achat privilegie ; en-dessous = vente. Servent d'objectifs de sortie connus a l'avance (paliers de validation R1/R2 ou S1/S2)."
+      },
+      {
+        "nom": "Etoile du Trader Rentable (auto-evaluation)",
+        "explication": "3 dimensions notees 1-5 : % de trades gagnants, ratio Profit/Perte, regularite des gains. Somme donne le niveau : Trader Perdant 1-3, Rentable Debutant 4-7, Rentable Amateur 8-11, Rentable Expert 12-15. Objectif de la strategie : atteindre niveau 3 (voire 4) sur chaque dimension."
+      },
+      {
+        "nom": "3 techniques de cloture",
+        "explication": "T1 = objectif Take Profit fixe (+X pips ou ratio Risk/Rendement ; risque : sortir trop tot). T2 = cassure inverse de la Kijun (va au bout de la tendance ; option sortie sur cassure Tenkan mais parfois simple correction). T3 = sortie sur Points Pivots (R1/R2 ou S1/S2)."
+      },
+      {
+        "nom": "Placement du Stop Loss + Breakeven",
+        "explication": "SL toujours sur un niveau technique (ni trop serre ni trop large). Phase haussiere : SL juste sous la bougie qui a casse la Kijun ; phase baissiere : juste au-dessus. Breakeven : remonter le SL au prix d'ouverture pour eliminer la perte latente, puis progressivement pour securiser les gains."
+      },
+      {
+        "nom": "Trading Tendance vs Range",
+        "explication": "En tendance = probabilite/gains eleves, complexite faible, pilotage plus agressif. En range = gains limites, complexite elevee, prudent. Phases d'une tendance : Phase 0 range, 1 debut, 2 milieu, 3 fin, 4 consolidation/nouvelle tendance. En range : SL sur les bornes, TP sous la borne haute (achat), pas de Breakeven."
+      },
+      {
+        "nom": "3 signaux d'entree avances",
+        "explication": "S1 = entree sur une meche lors de la cassure Kijun (meche 2 a 3x plus grande que le corps, Chikou libre). S2 = entree sur rebond de Kijun en tendance. S3 = entree sur cassure de Tenkan hors nuage, uniquement en debut de tendance, arreter apres 3 signaux Tenkan."
+      },
+      {
+        "nom": "Technique \"Sortie en 2X\" et optimisation",
+        "explication": "Cloturer en 2 fois pour capter la continuation : 70% en sortie 1 / 30% en sortie 2, OU 50%/50%. Optimisation entree scalping : ouvrir 10-15 secondes AVANT la cloture de la bougie du signal pour gagner 2-5 points."
+      },
+      {
+        "nom": "Outils du trader rentable",
+        "explication": "Plan de trading (5 parties : routine, money management, regles strategie, regles ouverture achat/vente, regles cloture ; a reviser tous les 7-10 jours), Calculatrice de position (Excel), Journal de trading (3 feuilles), Fiche d'analyse de trade, base de connaissance."
+      },
+      {
+        "nom": "Le mental = 80% de la reussite",
+        "explication": "Repartition affichee : 80% mental / 20% strategie. Money management, trade management, analyse technique, gestion emotions. 7 facteurs humains (preparation, experiences, gains/pertes passes, confiance, stress/fatigue, patience, rigueur/discipline)."
+      }
+    ],
+    "regles_chiffrees": [
+      "Ichimoku Tenkan = 9 periodes ; Kijun = 26 periodes ; Senkou Span B = 52 periodes ; Kumo/Chikou decales de 26 periodes (t+26 pour le nuage, -26 pour Chikou). SSA = moyenne (Tenkan+Kijun).",
+      "4 CONDITIONS D'ENTREE : (1) toujours dans le sens de la tendance de fond ; (2) nuage Kumo configure dans le meme sens ; (3) le prix casse FRANCHEMENT la Kijun a la CLOTURE de la bougie ; (4) la cloture se fait HORS du nuage Kumo.",
+      "Risque par trade (trading rentable) : entre 0,125% et 2% du capital (max 2%). Trading casino = >5% sans regle.",
+      "Perte maximale acceptable par session : 2% a 3% du capital (casino = >5-10%).",
+      "Nombre de trades perdants consecutifs acceptables : entre 3 et 8 selon la confiance ; en RANGE limiter a 3.",
+      "Ratio Risk/Rendement (R:R) : entre 1/1 et 3/1 (casino = <0,5/1 ou >3/1). En demo, viser un rendement de 1,5/1 ou 2/1.",
+      "Objectif de gains par session (rentable) : 0,5%, 1% ou 2% (viser la regularite ; casino = >5%).",
+      "Compounding 1% PAR JOUR : capital 1000€ → 1126,83€ apres 12 jours → 12 032,16€ apres 1 an = +11 032,16€ = +1103% (~+22%/mois, en reinvestissant 100% des gains). Comparaison 1% PAR MOIS : 1000€ → 1126,83€ apres 12 mois = +126,83€ = +12,68%.",
+      "Etoile du trader - % trades gagnants : score1 <50%, score2 50-60%, score3 60-70%, score4 70-80%, score5 >80%. Ratio P/L : 1=<1/1, 2=1,5/1, 3=2/1, 4=3/1, 5=4/1. Regularite : 1=pas reguliers, 2=reguliers 1-2 sem, 3=3-4 sem, 4=5-6 sem, 5=>6 sem.",
+      "Niveaux (somme des 3 scores) : Perdant 1-3 / Rentable Debutant 4-7 / Rentable Amateur 8-11 / Rentable Expert 12-15.",
+      "Objectif Phase 2 (demo) : reussir au moins 60% des trades (duree 1 a 5 semaines). Phase 1 comprehension : 7 a 10 jours. Objectif Niveau 3 (mental) : au minimum 70% de trades gagnants + ratio 3/1 + gains reguliers permanents.",
+      "Meche du signal avance n°1 : la meche doit etre 2 a 3 fois plus grande que le corps de la bougie.",
+      "Signal Tenkan (avance n°3) : arreter apres 3 signaux consecutifs (le 4eme est perdant).",
+      "Sortie en 2X : 70% sortie1 / 30% sortie2, OU 50% / 50%.",
+      "Optimisation entree scalping : ouvrir 10-15 secondes avant la cloture de la bougie du signal (gain de 2 a 5 points).",
+      "Horaires : marche dynamique 8h-12h ; a EVITER 12h-14h, apres 19h, avant 9h (marche stagnant apres 19h). Heures de Paris.",
+      "Volumes Forex : Londres = 35% des volumes, New York = 20% des volumes.",
+      "Marches conseilles : Forex EUR/USD, GBP/USD ; CFD DAX, Dow Jones ; cryptos ; actions ; CAC40 (a eviter : plus de gaps, objectif limite ~20 points sur gap CAC vs 30-35 points sur DAX). Demo : 1 a 2 actifs max (DAX30, Dow Jones, EUR/USD), UT M15 recommandee puis M1.",
+      "Valeur du pip : garder < 1€/pip au depart, monter progressivement (changer la valeur du pip = jouer avec l'effet de levier = plus de risque).",
+      "Definition d'un lot : 1 lot = 100 000 (devise) / 100 actions ; 1 mini-lot = 10 000 / 10 actions ; 1 micro-lot = 1 000 / 1 action (variable selon courtier).",
+      "Points Pivots selon UT : sur M1-M15 utiliser PP H1 + PP journaliers ; sur H1 utiliser uniquement PP journaliers.",
+      "Repartition reussite : 80% mental / 20% strategie. Fiche exemple (EUR/USD 25/03 9h05) : trade gagnant +55 pips.",
+      "4 phases du processus : Phase1 comprendre (7-10j), Phase2 demo (>=60% trades, 1-5 sem), Phase3 reel si confiant, Phase4 techniques avancees. Plan de trading a reviser tous les 7-10 jours.",
+      "Code promo bonus : MENTALPRO = 25% de remise (offre commerciale de fin de formation)."
+    ],
+    "formules_sizing": [
+      "Le livre NE donne AUCUNE formule mathematique ecrite verbatim : le calcul de taille de position est delegue a une CALCULATRICE Excel telechargeable (non incluse dans le texte).",
+      "3 facteurs qui influencent la taille de position (enonces, pas de formule) : (1) Taille du Capital (ex. 1000€) ; (2) Risque Maximum voulu (ex. max 1%, plafond 2% du capital) ; (3) Distance du Stop Loss (ecart en nombre de points par rapport a l'ouverture).",
+      "Le calculateur CFD/Forex demande 5 parametres a remplir et renvoie le nombre de micro-lots (ou lots) a prendre. Les 5 champs precis ne sont pas detailles dans le texte.",
+      "Formule implicite deductible (non ecrite dans le support) : Taille position = (Capital x Risque%) / (Distance SL en points x Valeur du point). Le levier n'agit que via le changement de la valeur du pip.",
+      "R multiple / objectif de gain : exprime uniquement via le ratio Risk/Rendement (R:R 1/1 a 3/1 ; demo 1,5/1 ou 2/1). Aucune formule de R multiple explicite."
+    ],
+    "journal_backtest": [
+      "Journal de Trading = fichier Excel a 3 feuilles : Feuille 1 = Journal CFD/Forex → produit la COURBE DE GAINS ; Feuille 2 = Performance Mensuelle → suivi des objectifs ; Feuille 3 = Journal Quotidien du #TraderRentable → niveau + rentabilite. On ne remplit que les cases blanches, le reste se calcule automatiquement. A remplir apres CHAQUE trade cloture.",
+      "Fiche d'Analyse de trade (base de connaissance), colonnes : UT Trading, UT Moyenne, UT Longue, Signal d'Ouverture (avec niveau de certitude), Cloture du Trade, Resultat du Trade (en pips), Remarques & Amelioration. Exemple : EUR/USD M15 baissier / H1 baissier / H4 retournement haussier → cassure Kijun+Tenkan sous nuage → sortie cassure inverse Kijun → +55 pips.",
+      "3 courbes de gains types a distinguer : perte progressive du capital (a fuir), positive mais irreguliere (a eviter), montee lineaire reguliere (l'objectif). La regularite est une des 3 dimensions notees.",
+      "8 points d'analyse post-trade : (1) structure de la perte (1 trade ou plusieurs ?) ; (2-3) etat de la tendance sur la journee / retournement ; (4) elements externes / news ; (5) dynamisme (volumes) de la journee ; (6) risque par trade adapte ? ; (7) SL bien place + bon signal de cloture, pas trop gourmand ? ; (8) regles d'ouverture/fermeture bien appliquees ?",
+      "4 questions si pertes REPETITIVES : (1) ai-je bien compris/applique la strategie ? (2) suis-je sur la bonne UT ? (plus l'UT est petite, plus il y a de faux signaux) (3) est-ce le bon actif (tendance lisible) ? (4) si UT courte, est-ce le bon creneau horaire ?",
+      "Protocole demo (9 etapes) : 1-2 actifs max → UT M15 → remplir plan de trading → lire tendance+niveaux (Points Pivots) → identifier signaux/faux-signaux DTP → calculer taille+SL+TP au ratio 1,5/1 ou 2/1 → ouvrir et laisser aller jusqu'au bout (SL ou TP) → remplir journal → analyser (si perdant, qu'ameliorer ?). Objectif : >=60% de trades gagnants avant de passer en reel."
+    ],
+    "nouveau_vs_videos": [
+      "AVERTISSEMENT : je n'ai pas eu acces au contenu des transcriptions video deja analysees ; ce qui suit liste ce qui est SPECIFIQUE/operationnel dans CE support, sans pouvoir certifier la non-redondance.",
+      "Cadre pedagogique tres oriente DEBUTANT/discretionnaire, a l'oppose du projet (edges algo backtestes CHoCH H4 / AlphaGo+sweep). Aucun element algorithmiquement reutilisable ni edge mesure : rien ici ne contredit ni ne complete les findings mesures du projet (IA/ML/news inutiles, PF plafonne ~1,16).",
+      "Apport potentiellement neuf cote 'systeme de regles' : les 4 conditions d'entree Ichimoku formalisees, les 5 pieges de faux signaux, et la table de convergence des 3 UT (matrice HAUSSIERE/NEUTRE/BAISSIERE avec verdicts 'a eviter') — ces regles pourraient etre codees en filtre multi-TF si on voulait tester un edge Ichimoku (non teste dans le projet a ce jour).",
+      "Money management chiffre concret et coherent avec la charte projet (risque 0,125-2%, perte session 2-3%, R:R 1/1 a 3/1, cap pertes consecutives 3-8, breakeven) — utile comme reference de garde-fous, meme si deja couvert par la roadmap Phase0 (cap risque GV).",
+      "La mecanique de compounding chiffree (1%/jour → +1103%/an) est un argument commercial mathematiquement exact mais irrealiste operationnellement (suppose 1% net QUOTIDIEN constant) — a traiter comme claim marketing, pas comme objectif atteignable.",
+      "Elements purement commerciaux/motivationnels sans valeur operationnelle : etoile du trader, code promo MENTALPRO 25%, upsell 'Mental Pro', bonus temoignage video, Club Prive.",
+      "La technique 'sortie en 2X' (70/30 ou 50/50) et les sorties partielles sur Points Pivots vont a l'ENCONTRE du finding mesure du projet (FIX 1R domine, trailing/partiel rejetes) : ce support propose l'inverse mais sans aucune preuve chiffree — ne pas reactiver ces idees sur cette seule base."
+    ],
+    "citations": [
+      "\"Condition n°3 : Le prix doit franchement casser la KIJUN a la cloture de la bougie / Condition n°4 : La cloture de la bougie doit s'effectuer en dehors du nuage KUMO\"",
+      "\"Un risque par trade entre 0,125% et 2% du capital\" ; \"Un perte maximale a 2%-3% du capital\" ; \"Un Risk Rendement entre 1/1 et 3/1\"",
+      "\"1% par jour : Capital de depart 1000€ → Apres 1 an : 12 032,16€ → Rentabilite : +1103% → par mois : +22%\"",
+      "\"Tenkan : point moyen du plus haut et du plus bas des 9 dernieres periodes\" ; \"Kijun : ...26 dernieres periodes\" ; \"Senkou Span B : ...52 dernieres periodes\" ; \"Chikou Span : cloture des prix actuels retardee de 26 periodes\"",
+      "\"2 Regles de sortie : 1. 70% en Sortie 1 et 30% en Sortie 2 ; 2. 50% en Sortie 1 et 50% en Sortie 2\"",
+      "\"Pour gagner 2 a 5 points dans un trade, l'objectif consiste a ouvrir son trade 10-15 secondes avant la cloture de la bougie du signal\"",
+      "\"Entre 8h et 12h = Marche dynamique ; HORAIRES A EVITER : Entre 12h et 14h, Apres 19h, Avant 9h\" ; \"BOURSE DE LONDRES (35% des volumes FOREX) ; BOURSE DE NEW YORK (20% des volumes FOREX)\"",
+      "\"La meche doit etre 2 a 3 fois plus grande que le corps de la bougie\" ; \"Apres trois signaux de Tenkan mieux vaut arreter\"",
+      "\"Objectif : Appliquer la strategie pour reussir au moins 60% de vos trades. Duree : 1 a 5 semaines\"",
+      "\"80% votre reussite depend de votre MENTAL ! Mental du trader 80% / Strategie 20%\"",
+      "\"Trader Perdant : 1-3 / Trader Rentable Debutant : 4-7 / Trader Rentable Amateur : 8-11 / Trader Rentable Expert : 12-15\"",
+      "\"Objectifs de gains plus limites (20 points) sur le gap [CAC] que sur le DAX (30-35 points)\""
+    ],
+    "qualite": "moyen",
+    "_type": "pdf_livre"
+  },
+  {
+    "source": "Alti Trading — \"BackTest - Mental Gagnant.xlsx\" (feuille unique \"Modèle BackTest\", ~11 KB, dump texte des cellules)",
+    "resume": "Ce n'est PAS un calculateur de sizing/risque : c'est un JOURNAL DE BACKTEST MANUEL sur une seule feuille (\"Modèle BackTest\"), servant à backtester à la main une stratégie de scalping Ichimoku sur EUR/USD en unité de temps M1, trade par trade. L'en-tête décrit le système (entrée = croisement Prix/Tenkan à la clôture dans le sens de la tendance ; sortie = croisement Prix/Kijun à la clôture ; stop 12 pips), puis un tableau de 92 lignes (dont seulement 23 réellement remplies) enregistre chaque trade en pips, convertit en euros via un €/pip FIXE de 2€, et cumule le résultat. Les seules \"formules\" sont : conversion pips→€ (pips × 2), cumul de pips, cumul d'euros, et 4 KPI en bas (gains, pertes, moyenne pips, total €). Il n'y a AUCUNE formule de taille de lot, AUCUN calcul de % de risque, AUCUN R-multiple, AUCUN objectif de gain calculé. Le \"sizing\" est manuel et forfaitaire (2€/pip décidé d'avance), et le risque n'est décrit qu'en mots flous (\"Premier montant au dessus de 20€\"). Le titre \"Mental Gagnant\" trahit l'objectif réel : backtester à la main pour construire discipline et confiance, pas pour dimensionner scientifiquement le risque. Résultat backtesté sur les 23 trades : +161€ net (gains 226,4€ / pertes -65,4€), moyenne 3,5 pips/trade, ~14 gagnants / 9 perdants (win rate ≈ 60,9 %), profit factor ≈ 3,46 — mais sur un échantillon minuscule d'une seule semaine, non costé.",
+    "concepts": [
+      {
+        "nom": "Backtest manuel \"Mental Gagnant\"",
+        "explication": "Rejouer une stratégie trade par trade dans un tableur pour internaliser la méthode et bâtir la confiance/discipline mentale. La feuille est un TEMPLATE de journal, pas un moteur de risque. L'accent est mis sur l'acte de saisir chaque trade, pas sur l'optimisation."
+      },
+      {
+        "nom": "Stratégie testée : Scalping Ichimoku M1 EUR/USD",
+        "explication": "Entrée (Ouverture) = croisement du Prix et de la Tenkan à la clôture de bougie, dans le sens de la tendance. Sortie (Clôture) = croisement du Prix et de la Kijun à la clôture. Stop fixe 12 pips. Unité de temps M1. C'est un système de scalping suivi de tendance à base des lignes Ichimoku."
+      },
+      {
+        "nom": "Conversion pips→euros à €/pip fixe",
+        "explication": "Le résultat de chaque trade est saisi en pips (colonne E), puis converti en euros en multipliant par un €/pip forfaitaire codé en dur (cellule I7 = 2€). Il n'y a pas de calcul de lot : la valeur du pip est un paramètre choisi, pas dérivé du capital ou du risque."
+      },
+      {
+        "nom": "Double cumul (pips et €)",
+        "explication": "Deux courbes d'équité parallèles sont tenues : cumul des pips (colonne F) et cumul des euros (colonne H). Chaque ligne ajoute le trade courant au cumul précédent. Permet de visualiser la progression de la performance sur la semaine."
+      },
+      {
+        "nom": "Séparation gains/pertes par SUMIF",
+        "explication": "En bas de feuille, deux SUMIF isolent la somme des trades gagnants (>0) et perdants (<0) séparément, ce qui donne de quoi calculer un profit factor et voir l'asymétrie gains/pertes."
+      },
+      {
+        "nom": "Risque implicite non formalisé",
+        "explication": "Aucune règle % n'est écrite. Le risque réel se déduit : 12 pips de stop × 2€/pip = 24€ risqués par trade sur 1000€ de capital, soit 2,4 % du compte. Ce chiffre n'est calculé nulle part dans le fichier — il est à reconstituer, ce qui est justement la FAIBLESSE du support côté garde-fous."
+      }
+    ],
+    "regles_chiffrees": [
+      "Stop : 12 pips (D7, valeur fixe pour tous les trades)",
+      "€ le pip : 2 (I7) — 'soit 1000€ de capital' (J7)",
+      "Capital de référence : 1000€",
+      "Risque annoncé (verbatim, flou) : 'Premier montant au dessus de 20€' (D5)",
+      "Unité de temps : M1 (I5)",
+      "Symbole : EUR/USD (I6)",
+      "Risque IMPLICITE par trade (non calculé dans le fichier, reconstitué) : 12 pips × 2€/pip = 24€ = 2,4 % de 1000€",
+      "Gains cumulés (SUMIF >0) : 226,4€ (Y58)",
+      "Pertes cumulées (SUMIF <0) : -65,4€ (Y59)",
+      "Résultat net total : 160,99...€ ≈ 161€ (G103 = SUM)",
+      "Moyenne par trade : 3,5 pips (E103 = AVERAGE)",
+      "Nombre de trades réellement saisis : 23 (sur 92 lignes prévues)",
+      "Répartition observée : 14 gagnants / 9 perdants → win rate ≈ 60,9 %",
+      "Profit factor déduit : 226,4 / 65,4 ≈ 3,46 (sur échantillon d'1 semaine, non costé)",
+      "Plus gros gain : +31,5 pips (E24) ; plus grosse perte : -6 pips (répétée, ex. E15, E31, E32)"
+    ],
+    "formules_sizing": [
+      "G11 = E11*$I$7  => 6   | Conversion pips→€ du 1er trade : pips (E) × €-par-pip fixe (I7=2). C'est le seul 'sizing' du fichier, et il est FORFAITAIRE (2€/pip choisi d'avance), pas dérivé du capital/risque. Répétée sur toute la colonne G (G12=E12*$I$7, ... G102=E102*$I$7).",
+      "F11 = E11  => 3   | Amorce du cumul de pips : la 1re ligne de cumul = le 1er trade.",
+      "F12 = E12+F11  => 0   | Cumul de pips : pips du trade courant + cumul précédent. Propagée jusqu'à F102 (courbe d'équité en pips).",
+      "H11 = G11  => 6   | Amorce du cumul en euros = résultat € du 1er trade.",
+      "H12 = G12+H11  => 0   | Cumul en euros : € du trade courant + cumul précédent. Propagée jusqu'à H102 (courbe d'équité en €).",
+      "Y58 = SUMIF(G11:G102,\">0\")  => 226.4   | Somme des seuls trades GAGNANTS en euros.",
+      "Y59 = SUMIF(G11:G102,\"<0\")  => -65.4   | Somme des seuls trades PERDANTS en euros.",
+      "E103 = AVERAGE(E11:E102)  => 3.5   | Espérance moyenne par trade EN PIPS.",
+      "G103 = SUM(G11:G102)  => 161   | Résultat net total en euros.",
+      "ABSENT (à noter) : aucune formule de taille de lot (lot = risque€ / (stop_pips × valeur_pip)), aucun % de risque, aucun R-multiple (R = gain/stop), aucun objectif TP calculé. Le stop 12 pips et le €/pip 2 sont saisis en dur, jamais reliés par un calcul de position."
+    ],
+    "journal_backtest": [
+      "Structure ligne d'en-tête / paramètres du test (bloc haut) : Ouverture (règle d'entrée), Clôture (règle de sortie), Stop (12 pips), Risque, Période, UT, Symbole, €/pip, Capital — un mini-cartouche de config du backtest.",
+      "Colonnes du tableau de trades : B=Journées | C=Trades (numéro 1→92) | D=Date | E=En pips (résultat brut du trade) | F=Cumulé (cumul pips) | G=En € (résultat converti) | H=Cumulé (cumul €). Regroupées sous deux bandeaux : 'PIPS' (E/F) et 'CA' (G/H).",
+      "Saisie : l'utilisateur ne remplit QUE la colonne E (pips du trade) et la date ; tout le reste (€, cumuls) se calcule seul par recopie des formules.",
+      "KPI calculés en bas / à droite : Gains (SUMIF>0 = 226,4€), Pertes (SUMIF<0 = -65,4€), Moyenne pips/trade (AVERAGE = 3,5), Total net € (SUM = 161€). Un champ 'Somme=1' (X57/Y57) sans usage clair.",
+      "KPI ABSENTS mais reconstituables : win rate, profit factor, drawdown, R-multiple, nombre de trades, ratio gain moyen/perte moyenne. Le template ne les calcule pas automatiquement.",
+      "Granularité : 1 ligne = 1 trade ; la feuille est dimensionnée pour ~92 trades (une semaine de scalping M1), mais seuls 23 sont documentés dans cet exemplaire."
+    ],
+    "nouveau_vs_videos": [
+      "Apport limité et surtout PÉDAGOGIQUE, pas quantitatif. Ce que ce support ajoute concrètement : un TEMPLATE de journal de backtest manuel prêt à copier (colonnes pips / cumul pips / € / cumul €) avec séparation gains vs pertes par SUMIF et moyenne pips par trade.",
+      "Confirme l'approche 'discipline avant edge' des vidéos (le nom 'Mental Gagnant' = backtester à la main pour la confiance), mais SANS aucun cadre de risque chiffré exploitable.",
+      "Point NÉGATIF à retenir pour nos garde-fous : le support ne contient AUCUNE formule de sizing (pas de lot = risque€/(stop×valeur_pip)), pas de % de risque, pas de R-multiple. Le €/pip et le stop sont forfaitaires. Donc il n'alimente PAS directement un module de position-sizing ; il montre au contraire ce qu'il NE FAUT PAS reproduire (risque implicite non calculé, 2,4 % déduit à la main).",
+      "Pour notre projet (portefeuille B, risque/sizing 1×/jour) : rien de neuf sur le fond quant. La seule brique réutilisable est structurelle — une courbe d'équité double (pips + monnaie) et l'isolation gains/pertes pour dériver un profit factor. Nos backtests costés font déjà infiniment plus.",
+      "Alerte méthodo : l'exemple 'vend' un profit factor ≈ 3,46 / win rate ≈ 61 % sur 23 trades d'UNE seule semaine, non costé (spreads/commissions absents) — exactement le type d'échantillon trop petit et non robuste que le ledger du projet rejette (surajustement, PF plafonne honnêtement ~1,16 une fois costé/OOS)."
+    ],
+    "citations": [
+      "B2: Backtest Scalping Ichimoku : EUR/USD",
+      "D4: Croisement Prix et Tenkan à la cloture (sens tendance)",
+      "D5: Premier montant au dessus de 20€",
+      "D6: Croisement Prix et Kijun à la cloture",
+      "D7: 12 pips",
+      "I5: m1",
+      "I7: 2 / J7: soit 1000€ de capital",
+      "G11: =E11*$I$7  => 6",
+      "F12: =E12+F11  => 0",
+      "H12: =G12+H11  => 0",
+      "Y58 Gains: =SUMIF(G11:G102,\">0\")  => 226.4",
+      "Y59 Pertes: =SUMIF(G11:G102,\"<0\")  => -65.4",
+      "E103: =AVERAGE(E11:E102)  => 3.4999999999999996",
+      "G103: =SUM(G11:G102)  => 160.99999999999997"
+    ],
+    "qualite": "pauvre_motivationnel",
+    "_type": "excel_backtest"
+  },
+  {
+    "source": "Alti Trading — \"DTP Livre numérique V2\" (livre PDF, ~74 KB, 2778 lignes de texte extrait). Support de la formation DAYTRADER PRO (day trading / scalping discrétionnaire).",
+    "resume": "Livre-support complet de la formation \"DAYTRADER PRO\" (DTP) d'Alti Trading, destinée au niveau 2 (\"Trader Rentable Débutant\" → \"Amateur\"). C'est une méthode de day trading / scalping 100% DISCRÉTIONNAIRE et MANUELLE, sans aucun code ni automatisation, bâtie sur trois piliers : (1) l'indicateur ICHIMOKU KINKO HYO (les 6 paramètres : Tenkan 9, Kijun 26, Senkou Span A, Senkou Span B 52, nuage Kumo projeté +26, Chikou décalée 26) ; (2) les POINTS PIVOTS (pivot + 2 supports + 2 résistances) pour les objectifs de sortie ; (3) la méthode des 3 UNITÉS DE TEMPS (convergence UT-0/UT+1/UT+2) pour filtrer les \"trades de l'espace\". Le signal d'entrée principal = cassure franche de la KIJUN à la clôture d'une bougie, dans le sens de la tendance de fond, hors du nuage Kumo, avec Kumo configuré dans le même sens (4 conditions). Deux configurations opérationnelles : \"Intraday Rapide\" (M15/H1/H4) et \"Scalping Gourmand\" (M1/M5/M15). Le livre couvre aussi money management chiffré, placement du Stop Loss sur niveau technique (autour de la Kijun), breakeven, sortie en 2X, 5 pièges de faux signaux, plan de trading, journal de trading (3 feuilles) et fiche d'analyse. Beaucoup de contenu est pédagogique/motivationnel mais l'ossature de règles chiffrées est réelle et dense. NB structurel majeur pour le projet : cette méthode Ichimoku discrétionnaire n'a AUCUN recouvrement avec les edges algorithmiques du projet (CHoCH H4, AlphaGo+sweep, Order Blocks) — c'est un univers méthodologique différent.",
+    "concepts": [
+      {
+        "nom": "Ichimoku Kinko Hyo — les 6 paramètres",
+        "explication": "« Équilibre d'un coup d'œil » (Goichi Hosoda). TENKAN = point moyen (plus-haut+plus-bas)/2 sur 9 périodes = santé/volatilité/pente court terme. KIJUN = idem sur 26 périodes = support/résistance majeur + SIGNAL PRINCIPAL d'entrée/sortie + avertissement de retournement. NUAGE KUMO = projeté +26 périodes, composé de SSA et SSB ; prix dans le nuage = indécision ; cassure = changement de tendance ; dernier support du marché. SENKOU SPAN A (SSA) = moyenne Tenkan/Kijun, projetée +26. SENKOU SPAN B (SSB) = (plus-haut+plus-bas)/2 sur 52 périodes, projetée +26 = droite la plus forte d'Ichimoku, cassure confirme le changement de tendance. CHIKOU SPAN = clôture actuelle retardée de 26 périodes = « mémoire du marché », clé de voûte. Tendance haussière = SSA au-dessus de SSB ; baissière = SSB au-dessus de SSA."
+      },
+      {
+        "nom": "Les 4 conditions d'entrée (signal Kijun)",
+        "explication": "Condition 1 : rentrer TOUJOURS dans le sens de la tendance de fond (jamais à contre-tendance). Condition 2 : le nuage Kumo doit être configuré dans le même sens que la tendance de fond. Condition 3 : le prix doit casser FRANCHEMENT la Kijun à la CLÔTURE de la bougie. Condition 4 : la clôture de la bougie doit se faire EN DEHORS du nuage Kumo. Deux situations de signal : (1) changement de tendance = le prix casse plusieurs droites Ichimoku ; (2) continuation = rebond sur la Kijun dans le sens de la tendance."
+      },
+      {
+        "nom": "Méthode des 3 Unités de Temps (convergence)",
+        "explication": "Pour trouver un « trade de l'espace », chercher la convergence de tendance sur 3 UT : UT-0 (UT de trading) / UT+1 / UT+2. Exemple : M15/H1/H4. HAUSSIÈRE+NEUTRE+NEUTRE = faiblement marquée ; HAUSSIÈRE+HAUSSIÈRE+NEUTRE ou HAUSSIÈRE+NEUTRE+HAUSSIÈRE = moyennement marquée ; HAUSSIÈRE+HAUSSIÈRE+HAUSSIÈRE = FORTEMENT marquée (meilleur cas). HAUSSIÈRE+NEUTRE+BAISSIÈRE = À ÉVITER (retournement potentiel) ; HAUSSIÈRE+BAISSIÈRE+BAISSIÈRE = À ÉVITER (consolidation en tendance de fond baissière). Tableau symétrique pour le baissier."
+      },
+      {
+        "nom": "Les 3 configurations UT (courte/moyenne/longue)",
+        "explication": "UT courte = gestion de position ; UT moyenne = visibilité ; UT longue = tendance de fond. SCALPING GOURMAND = M1/M5/M15 (très difficile). INTRADAY RAPIDE = M15/H1/H4 (plus facile). Une config 'Scalping' intermédiaire M5/M15/H1 (moyen). Analyse en 5 étapes : UT longue puis moyenne puis principale, décision, sortie."
+      },
+      {
+        "nom": "Points Pivots (technique de sortie n°3)",
+        "explication": "Niveaux psychologiques calculés automatiquement : 5 niveaux = 1 Pivot (PP) + 2 supports (S1,S2) + 2 résistances (R1,R2). Au-dessus du PP = privilégier ACHAT ; en-dessous = privilégier VENTE. Servent d'objectifs de sortie connus à l'avance (paliers de validation). Selon l'UT : sur M1/M5/M15/H1 utiliser Points Pivots H1 + Points Pivots journaliers ; sur UT plus grande utiliser uniquement les Points Pivots journaliers. Piège : ne pas vendre sur un rebond S1 si la pente de la Tenkan est encore haussière."
+      },
+      {
+        "nom": "Les 2 techniques de clôture de base",
+        "explication": "Technique 1 = objectif Take Profit fixe (+X pips ou ratio Risk/Rendement) : sécurise mais risque de sortir trop tôt. Technique 2 = cassure INVERSE de la Kijun : va jusqu'au bout de la tendance mais peut rendre des gains si le marché corrige (option : sortir sur cassure Tenkan mais souvent simple correction). Technique 3 = Points Pivots (cf. concept dédié)."
+      },
+      {
+        "nom": "Breakeven",
+        "explication": "Faire monter le Stop Loss au niveau du prix d'ouverture pour éliminer la perte potentielle (astuce 1), puis progressivement pour sécuriser les gains (astuce 2). Déclenchement : dès que le prix a parcouru en gains AU MOINS la distance entre le niveau d'ouverture et le Stop Loss (= 1R). Toujours laisser de l'air pour ne pas toucher le SL trop tôt. IMPORTANT : ne PAS utiliser le breakeven en phase de range (réduit les chances de réussite)."
+      },
+      {
+        "nom": "Placement du Stop Loss",
+        "explication": "TOUJOURS sur un niveau technique (support/résistance) pour laisser respirer le trade. En phase haussière : SL juste EN-DESSOUS de la bougie qui a cassé la Kijun. En phase baissière : SL juste AU-DESSUS de cette bougie. Éviter SL trop serré (réduit proba de gain, chasse aux stops) et trop large (risque inutile). Piège Kijun : le prix tourne autour de la Kijun, ne pas placer le SL trop proche."
+      },
+      {
+        "nom": "Étoile du Trader Rentable (auto-évaluation)",
+        "explication": "3 dimensions notées 1-5 : % de trades gagnants, Ratio Profit/Perte, Régularité des gains. Score total classe en 4 niveaux : Trader Perdant 1-3 ; Trader Rentable Débutant 4-7 ; Trader Rentable Amateur 8-11 ; Trader Rentable Expert 12-15. Objectif DTP = amener chaque dimension au niveau 3, voire 4."
+      },
+      {
+        "nom": "Signaux d'entrée avancés (3)",
+        "explication": "Signal avancé 1 = entrée sur une MÈCHE lors de la cassure de la Kijun (mèche doit être 2 à 3 fois plus grande que le corps de la bougie, Chikou libre, tendance claire). Signal 2 = entrée sur un REBOND de la Kijun dans une tendance (la correction ne doit pas remettre en cause la tendance). Signal 3 = entrée sur cassure de la TENKAN hors du nuage, uniquement en début de tendance, S'ARRÊTER après 3 signaux Tenkan (le 4e est typiquement perdant)."
+      },
+      {
+        "nom": "Sortie en 2X (technique avancée)",
+        "explication": "Clôturer une partie à la Sortie 1 et le reste au 2e signal de sortie, pour capter la continuation de tendance. Deux répartitions proposées : 70% en Sortie 1 / 30% en Sortie 2, OU 50% / 50%."
+      },
+      {
+        "nom": "Optimisation du point d'entrée (scalping)",
+        "explication": "Ouvrir le trade 10-15 secondes AVANT la clôture de la bougie de signal (au lieu d'attendre la clôture) pour gagner 2 à 5 points supplémentaires sur les grosses bougies de signal. Technique de micro-optimisation en M1."
+      },
+      {
+        "nom": "Trading en tendance vs en range",
+        "explication": "En TENDANCE : probabilité de gains élevée, complexité faible, pilotage plus agressif ; risque par trade peut être plus élevé, breakeven dès que possible. En RANGE : proba faible, complexité élevée, pilotage prudent ; support=borne basse, résistance=borne haute, SL légèrement sous la borne basse, TP sous la borne haute ; PAS de breakeven. Phases de tendance : Phase 0 range, Phase 1 début (agressif), Phase 2 milieu (calme), Phase 3 fin (prudent), Phase 4 consolidation (attendre)."
+      },
+      {
+        "nom": "Répartition Mental / Stratégie",
+        "explication": "80% de la réussite dépend du MENTAL (gestion émotions, discipline, gestion gains/pertes, forme, biais psychologiques, peur/stress), 20% de la stratégie (money management, trade management, analyse technique). 7 facteurs humains : préparation, expériences passées, gains/pertes précédents, niveau de confiance, stress/fatigue, patience, rigueur/discipline."
+      }
+    ],
+    "regles_chiffrees": [
+      "Tenkan = 9 périodes ; Kijun = 26 périodes ; Senkou Span B = 52 périodes ; nuage Kumo et SSA/SSB projetés +26 périodes ; Chikou Span = clôture retardée de 26 périodes",
+      "Étoile — % trades gagnants : 1 = <50% ; 2 = entre 50% et 60% ; 3 = entre 60% et 70% ; 4 = entre 70% et 80% ; 5 = plus de 80%",
+      "Étoile — Ratio Profit/Perte : 1 = <1/1 ; 2 = 1,5/1 ; 3 = 2/1 ; 4 = 3/1 ; 5 = 4/1",
+      "Étoile — Régularité : 1 = pas de gains réguliers ; 2 = réguliers 1-2 semaines ; 3 = 3-4 semaines ; 4 = 5-6 semaines ; 5 = plus de 6 semaines",
+      "Niveaux de trading (score total 3 dimensions) : Perdant 1-3 ; Rentable Débutant 4-7 ; Rentable Amateur 8-11 ; Rentable Expert 12-15",
+      "Phase 1 'Je comprends' = 7 à 10 jours ; Phase 2 'Démo' = 1 à 5 semaines, objectif réussir AU MOINS 60% des trades ; Phase 3 réel ; Phase 4 techniques avancées",
+      "MONEY MGMT — Objectif de gains par session : viser 0,5%, 1% ou 2% par session (casino = >5%)",
+      "MONEY MGMT — Perte de capital max acceptable par session = 2% à 3% du capital (casino = >5%-10%)",
+      "MONEY MGMT — Trades perdants consécutifs acceptables = entre 3 et 8 selon le degré de confiance (casino = pas de limite)",
+      "MONEY MGMT — Risque par trade = entre 0,125% et 2% du capital (casino = >5%)",
+      "MONEY MGMT — Risk/Rendement = entre 1/1 et 3/1 (casino = 0,5/1 faible ou >3/1 trop grand)",
+      "Taille de position = 1% max du capital de risque, maximum 2% ; les 3 facteurs = taille du capital, risque maximum (ex. 1%, max 2%), distance du Stop Loss en points",
+      "Valeur du pip : garder une valeur AU PIP inférieure à 1€/pip au début, monter progressivement après maîtrise (au-delà = effet de levier = plus de risque)",
+      "Lot Devises/CFD : 1 lot = 100 000 € (ou devise) ; 1 mini-lot = 10 000 € ; 1 micro-lot = 1 000 €. Lot CFD actions : 1 lot ≈ 100 actions ; 10 actions ; 1 action",
+      "Compounding 1%/mois : 1000€ → 1126,83€ après 12 mois = +126,83€ = +12,68%",
+      "Compounding 1%/JOUR (réinvestir 100% des gains) : 1000€ → 12 032,16€ après 1 an = +11 032,16€ = +1103% ≈ +22%/mois",
+      "Démo : sélectionner MAX 1 ou 2 actifs (conseillés DAX30, DOW JONES, EUR/USD) ; UT M15 la plus recommandée avant le M1",
+      "Take Profit en démo : viser un rendement de 1,5/1 ou 2/1",
+      "Signal avancé sur mèche : la mèche doit être 2 à 3 fois plus grande que le corps de la bougie",
+      "Signal avancé Tenkan : s'arrêter après 3 signaux Tenkan (4e signal perdant)",
+      "Sortie en 2X : 70% Sortie 1 / 30% Sortie 2, OU 50% / 50%",
+      "Optimisation entrée scalping : ouvrir 10-15 secondes avant la clôture de la bougie pour gagner 2 à 5 points",
+      "Marchés/objectifs gaps : CAC ≈ 20 points sur gap ; DAX ≈ 30-35 points",
+      "Volumes FOREX : Bourse de Londres = 35% des volumes ; Bourse de New York = 20% des volumes",
+      "Horaires : dynamique 8h-12h ; À ÉVITER 12h-14h, après 19h (marché stagnant), avant 9h",
+      "Range : limiter à 3 pertes consécutives puis arrêter ; risque par trade TRÈS faible ; PAS de breakeven",
+      "Répartition réussite : Mental = 80%, Stratégie = 20%",
+      "Objectif Mental Gagnant (niveau 3) : au minimum 70% de trades gagnants, ratio 3/1, gains réguliers en permanence",
+      "Plan de trading : révisez tous les 7-10 jours ; il comporte 5 parties (routine, money mgmt, stratégie, ouverture achat/vente, clôture)",
+      "Fiche d'analyse exemple EUR/USD 25/03 9h05 : résultat +55 pips (cassure franche Kijun+Tenkan sous le nuage, sortie cassure inverse Kijun)",
+      "Code promo MENTALPRO = 25% de remise sur l'étape suivante (formation Mental Gagnant)"
+    ],
+    "formules_sizing": [
+      "Le livre ne donne PAS la formule mathématique explicite de taille de position — il renvoie à une CALCULATRICE Excel téléchargeable ('CALCULATEUR pour les CFD/Forex') : 5 paramètres à remplir → sortie = nombre de micro-lots à prendre.",
+      "Les 3 facteurs d'entrée de la formule sont nommés : (1) Taille du Capital (ex. 1000€), (2) Risque Maximum souhaité (ex. 1%, maximum 2% du capital), (3) Distance du Stop Loss (écart en nombre de points/pips par rapport à l'ouverture). La formule implicite sous-jacente = Risque en € (Capital × %risque) réparti sur la distance SL × valeur du pip → nombre de lots, mais elle n'est pas écrite verbatim dans le texte.",
+      "Contrainte de sizing chiffrée : valeur au pip < 1€/pip au démarrage ; risque/trade entre 0,125% et 2% ; Risk/Rendement cible entre 1/1 et 3/1 (démo : 1,5/1 ou 2/1).",
+      "Breakeven = fonction du R : déclencher dès que le gain latent ≥ distance (ouverture → Stop Loss initial), c.-à-d. à +1R."
+    ],
+    "journal_backtest": [
+      "JOURNAL DE TRADING (fichier Excel téléchargeable) = 3 feuilles : Feuille 1 'Journal de Trading CFD/FOREX' → produit la Courbe de Gains ; Feuille 2 'Performance Mensuelle' → suivi des objectifs ; Feuille 3 'Journal Quotidien du #TraderRentable' → Niveau + Rentabilité. Ne remplir que les cases blanches, le tableau se met à jour automatiquement.",
+      "FICHE D'ANALYSE DE TRADE (base de connaissance) — colonnes : UT Trading, UT Moyenne, UT Longue, Signal d'Ouverture, Clôture du Trade, Résultat du Trade, Remarques & Amélioration. Exemple rempli : EUR/USD 25/03 9h05, M15 baissier / H1 baissier / H4 retournement haussier, entrée cassure franche Kijun+Tenkan sous le nuage, sortie cassure inverse Kijun, résultat +55 pips.",
+      "LES 8 POINTS D'ANALYSE DES TRADES (à cocher après chaque journée/trade) : (1) structure de la perte (un seul trade ou plusieurs) ; (2) ce qui s'est passé au niveau de la tendance ; (3) éléments externes/news ayant influencé la tendance ; (4) sens de la tendance bien identifié + niveau de certitude + risque pris vs prévision ; (5) dynamisme/volumes de la journée (dynamique ou plate) ; (6) niveau de risque par trade bien fixé (ni trop ni trop peu) ; (7) règles de la stratégie bien appliquées pour identifier ouvertures/fermetures ; (8) Stop Loss bien placé + bon signal de clôture + pas trop gourmand.",
+      "LES 4 QUESTIONS EN CAS DE PERTES RÉPÉTITIVES : (1) bien compris/bien utilisé la stratégie ? ; (2) bonne unité de temps ? (plus l'UT est petite, plus il y a de faux signaux) ; (3) bon actif financier (celui où on lit bien la tendance) ? ; (4) sur UT courtes M1-M15, bon créneau horaire par rapport à l'ouverture des bourses ?",
+      "PROCÉDURE DÉMO EN 9 ÉTAPES : sélectionner 1-2 actifs → choisir UT (M15) → remplir Plan de Trading → lire tendance + niveaux (Points Pivots) → identifier signaux et faux-signaux → calculer taille position/SL/TP (rendement 1,5/1 ou 2/1) → ouvrir selon règles et laisser aller jusqu'au SL ou TP → remplir le Journal → analyser (si perdant, qu'améliorer avant le trade suivant)."
+    ],
+    "nouveau_vs_videos": [
+      "ATTENTION recadrage projet : ce support est une méthode de trading MANUELLE/DISCRÉTIONNAIRE fondée sur ICHIMOKU + Points Pivots + multi-timeframe, sans aucun code ni backtest costé. Il n'a AUCUN recouvrement avec les edges algorithmiques validés du projet (CHoCH H4, Order Blocks, AlphaGo+sweep sur XAU). C'est un corpus pédagogique retail, pas une source d'edge mesurable.",
+      "Ajoute (vs edges algo du projet) un système de règles d'entrée Ichimoku entièrement spécifié : cassure Kijun en clôture + 4 conditions + filtre nuage Kumo + confirmation Tenkan/Chikou. Testable en backtest si on voulait le coder, mais rien n'indique qu'il survivrait aux coûts (le projet a déjà mesuré que les indicateurs classiques ne battent pas ~PF 1.16).",
+      "Ajoute un money management chiffré cohérent avec la charte projet : risque/trade 0,125%-2%, perte session max 2-3%, plafond de pertes consécutives 3-8, Risk/Rendement 1/1 à 3/1. Ces bornes recoupent la logique 'risque/sizing 1×/jour' du projet et peuvent servir de garde-fous de référence en Zone 2 (réel).",
+      "Ajoute la mécanique de convergence 3 UT (tableau haussier/baissier avec cas 'à éviter') — un filtre multi-timeframe formalisé, transposable en règle de confluence si jamais on code un filtre de régime.",
+      "Ajoute des barèmes d'auto-évaluation (Étoile du Trader : % gagnants, ratio P/P, régularité) et des KPI cibles chiffrés (70% gagnants, ratio 3/1) utiles comme grille de lecture d'une courbe de gains.",
+      "Le reste (Ichimoku théorie, Points Pivots comme sorties, sortie en 2X, breakeven, placement SL) est du contenu standard d'analyse technique discrétionnaire ; probablement redondant avec les transcriptions vidéo Alti déjà analysées dont ce livre est le support écrit — le PDF est vraisemblablement la version texte des mêmes modules vidéo (mêmes titres 'APPLICATION EN LIVE', 'Je passe à l'action').",
+      "Point de vigilance à signaler honnêtement : les promesses de compounding (+1103%/an à 1%/jour) et la répartition '80% mental' sont du registre marketing/motivationnel, non des résultats mesurés — à ne pas confondre avec un edge."
+    ],
+    "citations": [
+      "« Ichimoku Kinko Hyo signifie équilibre d'un coup d'œil » — indicateur conçu par Goishi Hosoda (l.441-442)",
+      "« Condition n°3 : Le prix doit franchement casser la KIJUN à la clôture de la bougie » ; « Condition n°4 : La clôture de la bougie doit s'effectuer en dehors du nuage KUMO » (l.624-627)",
+      "« Tenkan = Point moyen du plus haut et du plus bas des 9 dernières périodes » ; « Kijun = ... 26 dernières périodes » ; « SSB = ... 52 dernières périodes » (l.486, 497, 542)",
+      "« Risque par Trade : Un risque par trade entre 0,125% et 2% du capital » ; « Un perte maximale à 2%-3% du capital » ; « Un Risk Rendement entre 1/1 et 3/1 » (l.1699-1711)",
+      "« 1% par jour : Capital de départ 1000€, Après 1 an : 12 032,16€, Rentabilité : +1 103%, par mois : +22% » (l.1729-1734)",
+      "« Pour le moment, gardez une valeur au pip inférieure à 1€/pip, et montez progressivement » (l.1843-1844)",
+      "« Ne pas ouvrir de positions dans le nuage KUMO. Attendre une sortie ! » ; « N'ouvrir une position que si la Tenkan est DÉJÀ CASSÉE » (piège 1 et 2, l.722, 738)",
+      "« La mèche doit être 2 à 3 fois plus grande que le corps de la bougie » ; « Arrêter après trois signaux de Tenkan » (l.2423-2425, 2454-2455)",
+      "« 2 Règles de sortie : 1. 70% en Sortie 1 et 30% en Sortie 2 ; 2. 50% en Sortie 1 et 50% en Sortie 2 » (l.2621-2623)",
+      "« 80% votre réussite dépend de votre MENTAL ! Mental 80% / Stratégie 20% » (l.2691-2696)",
+      "« Choisissez une unité de temps moyenne pour vous entraîner. Le M15 est le plus recommandé, avant le M1 » ; démo « max 1 ou 2 actifs : DAX30, DOW JONES et EUR/USD » (l.2000-2001)",
+      "« Ne pas utiliser la technique du Breakeven [en range] car cela va réduire encore vos chances de réussir vos trades » (l.2389-2390)",
+      "« Ouvrez votre trade 10-15 secondes avant la clôture de la bougie du signal ... pour gagner 2 à 5 points » (l.2511-2518)",
+      "« Points pivots H1 + Points pivots journaliers [pour M1-H1] ; Uniquement les Points pivots journaliers [UT plus grande] » (l.1005-1009)",
+      "Bourse de Londres « 35% des volumes FOREX » ; Bourse de New York « 20% des volumes FOREX » (l.326-327)"
+    ],
+    "qualite": "dense_riche",
+    "_type": "pdf_livre"
+  },
+  {
+    "source": "Alti Trading — \"DTP - Mon Tableau de Bord de Trading v3\" (classeur Excel/.xlsm, 7 feuilles : Plan de Trading, Calculatrice de Position, Calculatrice adaptée à PRT, rentabilite, Journal CFD-FOREX, PerfomanceMensuel, TraderRentable)",
+    "resume": "Classeur de gestion opérationnelle d'un day-trader (stratégie \"DAYTRADER PRO\", Ichimoku + Points Pivots, M15, séance 9h-12h). Il contient 7 feuilles articulées autour de 3 briques : (1) un PLAN DE TRADING checklist avec les paramètres de risque chiffrés (objectif journalier, % risque/trade, pertes consécutives max, seuil d'arrêt de session) ; (2) deux CALCULATRICES DE POSITION identiques (une pour CFD/Forex classique, une \"adaptée à PRT\"/ProRealTime) qui calculent le nombre de micro-lots à partir du capital, du % risque, de la valeur du point et du stop en points, plus une table de sensibilité stop→taille de lot ; (3) trois JOURNAUX de suivi (par trade, par séance mensuelle en pips, par jour en ratio W/L). Le cœur exploitable = la formule de sizing par risque fixe et les KPI de journal (win rate, ratio profit/perte, R:R, capital cumulé, rentabilité %). La feuille \"rentabilite\" est cassée (#REF! partout, inutilisable). Capital de démo utilisé dans les exemples : 10 000 (calculatrice), 1000 puis 2000 (journaux). Tout est en approche \"points/pips\" et non en valeur monétaire de tick — logique simple destinée à un débutant/intermédiaire.",
+    "concepts": [
+      {
+        "nom": "Sizing par risque fixe (formule maîtresse)",
+        "explication": "Le nombre de micro-lots découle mécaniquement de 4 entrées : Capital × %Risque = montant risqué en €, divisé par (Valeur du point × Stop en points) = perte d'un lot si SL touché. ROUNDDOWN arrondit à l'entier inférieur (jamais sur-exposer). C'est le garde-fou central : la taille s'ajuste automatiquement à la distance du stop pour que la perte max reste = %Risque du capital."
+      },
+      {
+        "nom": "Table de sensibilité Stop→Lots",
+        "explication": "Colonnes H/I des calculatrices : pour un stop allant de 15 à 1 points, la même formule recalcule la taille de lot. Plus le stop est serré, plus on peut prendre de lots à risque € constant (stop 1pt→1000 lots, stop 15pts→66 lots sur 10 000€/1%). Illustre que ce n'est PAS la taille de position mais la distance de stop qui fixe le risque."
+      },
+      {
+        "nom": "Niveau de Risk/Rendement pré-trade",
+        "explication": "Avant d'entrer, la calculatrice projette Gain prévisionnel (objectif en points × valeur du point) vs Perte prévisionnelle (stop × valeur du point) et en tire un R:R. L'exemple type vise R:R = 3 (objectif 30 pts / stop 10 pts)."
+      },
+      {
+        "nom": "Journal par trade (CFD-FOREX)",
+        "explication": "Chaque ligne = 1 trade : actif, sens, date, niveau entrée/sortie, nb lots, valeur du point, écart en pips, P&L, capital courant, cumul, rentabilité %, stratégie, motif de clôture, UT, et une colonne 'Respect des règles ?' (audit de discipline). P&L = valeur point × écart pips."
+      },
+      {
+        "nom": "Journal de séance en pips (PerfomanceMensuel)",
+        "explication": "Grille calendaire (jusqu'à 20 trades/jour, colonnes E→X) qui compte automatiquement trades gagnants/perdants et somme les pips gagnés/perdus par jour, avec cumul vs un objectif fixe de 20 pts/jour. Sert à visualiser régularité et respect de l'objectif journalier."
+      },
+      {
+        "nom": "Journal #TraderRentable (par jour, orienté KPI)",
+        "explication": "Approche 'trader rentable' : par journée on saisit nb trades gagnants/perdants → % de réussite noté sur une échelle 1-5, et gains/pertes cumulés → ratio profit/perte noté 1-5. Ajoute des colonnes qualitatives : niveau de confiance, points d'amélioration. C'est un journal de progression/discipline, pas seulement de P&L."
+      },
+      {
+        "nom": "Notation par paliers (scoring 1-5)",
+        "explication": "Deux barèmes gamifiés : Win rate (<50%→1, 50-60→2, 60-70→3, 70-80→4, ≥80→5) et Ratio P/P (<1.5→1, 1.5-2→2, 2-3→3, 3-4→4, ≥4→5). Transforme les KPI bruts en note de 'niveau de trading'."
+      },
+      {
+        "nom": "Règles d'entrée Ichimoku",
+        "explication": "Setups codifiés achat/vente autour de Kijun/Tenkan/nuage Kumo, avec niveaux débutant (croisement + position vs nuage) et avancé (entrée sur mèche, rebond sur Kijun en tendance), et avertissement 'attention après 3 cassures'."
+      }
+    ],
+    "regles_chiffrees": [
+      "Objectif de gains journalier : 1% du capital (E12 = 0.01), formulé aussi '1% de mon capital, 20 pips'",
+      "Risque par trade : 'Entre 0,5% et 2%' (E13) — dans les calculatrices la valeur active est 1% (E14 = 0.01)",
+      "Nombre de pertes consécutives acceptables : 3 (E14, plage suggérée 'entre 3 et 10')",
+      "Arrêt de la session si perte > 2% du capital (E15 = 0.02)",
+      "Objectif de séance (PerfomanceMensuel) : 20 points/jour (colonne AF = 20, cumulé dans AG)",
+      "Objectif R:R visé dans la calculatrice : 3 (objectif 30 pts / stop 10 pts → E27 = 3)",
+      "Exemple calculatrice CFD/Forex : capital 10 000, risque 1%, stop 10 pts, valeur micro-lot 0,1 €/pt → 100 micro-lots ; € par point = 10 ; gain prév. +300 ; perte prév. -100 ; % évolution capital = 3%",
+      "Valeur d'un pip retenue dans le plan : 0,5€ ou 1€",
+      "Unité de temps : M15 ; séance de 3h de 9h à 12h ; sens : toujours en tendance ; SL sur chaque position",
+      "Table stop→lots (capital 10 000, risque 1%, 0,1€/pt) : 15pts→66, 14→71, 13→76, 12→83, 11→90, 10→100, 9→111, 8→125, 7→142, 6→166, 5→200, 4→250, 3→333, 2→500, 1→1000 micro-lots",
+      "Variante PRT (valeur point = 1 €/pt au lieu de 0,1) : mêmes stops donnent 10x moins de lots (stop 10pts→10 lots, stop 1pt→100 lots)",
+      "Barème win rate (échelle 1-5) : <50%=1 ; 50-60%=2 ; 60-70%=3 ; 70-80%=4 ; ≥80%=5",
+      "Barème ratio profit/perte (1-5) : <1.5=1 ; 1.5-2=2 ; 2-3=3 ; 3-4=4 ; ≥4=5",
+      "Capitaux de départ des journaux (démo/exemple) : Journal CFD-FOREX = 1000 ; TraderRentable = 2000 ; Calculatrices = 10 000",
+      "Exemple agrégé TraderRentable : 17 trades gagnants / 8 perdants → win rate 68% (note 3) ; gains cumulés 775 / pertes -189 → ratio 4.10 (note 5) ; capital 2000→2586 (+29,3%)"
+    ],
+    "formules_sizing": [
+      "TAILLE DE POSITION (micro-lots) — cellule E18 : =ROUNDDOWN(((E8*E14)/(E17*E11)),0)  => 100.  E8=capital (10000), E14=%risque (0.01), E17=valeur d'un micro-lot par point (0.1), E11=stop en points (10). Logique : (Capital × %Risque) = € risqués ; (Valeur point × Stop points) = perte d'1 lot si SL ; le ratio = nb de lots pour que la perte max = risque toléré. ROUNDDOWN(...,0) = arrondi entier inférieur (ne jamais sur-risquer).",
+      "TABLE DE SENSIBILITÉ Stop→Lots — cellules I6:I20 : =ROUNDDOWN(((($E$8*$E$14))/($E$17*H6)),0).  Même formule que E18 mais avec le stop variable Hn (15..1 points) au lieu de E11. Références absolues sur capital/risque/valeur-point, seul le stop bouge. Sert à lire d'un coup d'œil la taille selon la distance de stop.",
+      "€ PAR POINT DE LA POSITION — E22 : =E17*E18  => 10.  Valeur d'un micro-lot par point × nombre de lots = combien vaut 1 point de mouvement sur la position entière.",
+      "GAIN PRÉVISIONNEL — E25 : =(E21*E22)  => 300.  Objectif en points (E21=30) × € par point (E22=10).",
+      "PERTE PRÉVISIONNELLE — E26 : =-(E22*E11)  => -100.  € par point (10) × stop en points (E11=10), négatif. C'est exactement le risque € = 1% de 10000. Cohérence bouclée avec le sizing.",
+      "NIVEAU DE RISK/RENDEMENT — E27 : =-(E25/E26)  => 3.  Gain prév. / Perte prév. (le signe rend le R:R positif).",
+      "% ÉVOLUTION CAPITAL (si objectif atteint) — E28 : =E25/E8  => 0.03.  Gain prévisionnel / capital = 3%.",
+      "Variante PRT (feuille 'Calculatrice adapter à PRT') : formules IDENTIQUES, seule E17 change (=1 €/pt au lieu de 0,1). Conséquence : E18 = (10000×0.01)/(1×10) = 10 micro-lots, et toute la table I6:I20 est divisée par 10. Montre que la valeur du point de la plateforme est le seul paramètre à recaler entre courtiers."
+    ],
+    "journal_backtest": [
+      "JOURNAL CFD-FOREX (par trade) — Capital départ en E3. Colonnes : B=n° trade | C=ACTIF | D=ORDRE (ACHAT/VENTE) | E=DATE entrée | F=NIVEAU D'ENTRÉE | G=NOMBRE DE LOTS | H=VALEUR DU POINT | J=DATE sortie | K=NIVEAU DE SORTIE | L=ÉCART PIPS | M=GAINS/PERTES | O=CAPITAL | P=GAINS&PERTES CUMULÉES | Q=RENTABILITÉ TOTALE % | S=STRATÉGIES | T=CLÔTURE DU TRADE (Objectif atteint / Stop Loss touché / Clôture manuelle) | U=UT | V=RESPECT DES RÈGLES DE LA STRATÉGIE ? (OUI / Pas vraiment / Non).",
+      "JOURNAL CFD-FOREX — formules clés : M (P&L) =H*L (valeur du point × écart pips) ; O (capital) =O_precedent + M ; P (cumul) =P_precedent + M ; Q (rentab. totale) =(O - $E$3)/$E$3. RENTABILITÉ affichée en L3 =Q76 (dernière ligne).",
+      "PerfomanceMensuel (par séance, en PIPS) — grille : C=Date | D=Journée Trading ? =IF(E='',0,1) | E→X = jusqu'à 20 résultats de trades du jour (en pips) | Y=nb perdants =COUNTIF(E:X,'<0') | Z=nb gagnants =COUNTIF(E:X,'>=0') | AA=TOTAL trades =SUM(Y:Z) | AB=pips perdus =SUMIF(E:X,'<0') | AC=pips gagnés =SUMIF(E:X,'>=0') | AD=total jour =SUM(AB:AC) | AE=total cumulé =AD+AE_prec | AF=objectif points (20) | AG=objectif cumulé =AF+AG_prec.",
+      "PerfomanceMensuel — agrégats bas de tableau : D37 =COUNTIF(D6:D36,'1') (nb de journées tradées) ; AB37/AC37 =SUM (pips perdus/gagnés du mois) ; AD37 =SUM (net mensuel en pips) ; répartition par buckets via COUNTIFS (ex. pertes entre -15 et 0, gains 0-1000) et journées gagnantes/perdantes via COUNTIFS(AD,'>0'/'<0', D='1').",
+      "TraderRentable (#TRADERRENTABLE, par jour, orienté KPI) — Capital départ E3=2000. Colonnes : C=Date | D=nb trades gagnants | E=nb trades perdants | F=% gagnants | G=note niveau (1-5) | H=gains cumulés jour | I=pertes cumulées jour | J=ratio profit/perte | K=note ratio (1-5) | L=P&L jour | M=capital après | N=rentabilité % | O=niveau de confiance (BON/MOYEN/FAIBLE) | P=points d'amélioration (texte).",
+      "TraderRentable — formules KPI : F (%W) =IF(AND(D='',E=''),'',D/(D+E)) ; G (note W) =IF(F<50%,1,IF(F<60%,2,IF(F<70%,3,IF(F<80%,4,5)))) ; J (ratio) =IF(I=0,100,-(H/I)) ; K (note ratio) =IF(J<1.5,1,IF(J<2,2,IF(J<3,3,IF(J<4,4,5)))) ; L =H+I ; M =L+M_prec ; N =(M-$E$3)/$E$3. Totaux ligne 38 : SUM des gagnants/perdants, win rate global, ratio global.",
+      "NOTE : la feuille 'rentabilite' (projection de capitalisation composée sur 544 périodes, formule Bn=(B(n-1)*taux)+B(n-1)) est CASSÉE — toutes les cellules renvoient #REF! (référence au taux supprimée). Inexploitable telle quelle ; il faudrait recâbler le taux mensuel pour retrouver la courbe de compounding."
+    ],
+    "nouveau_vs_videos": [
+      "Formule de sizing OPÉRATIONNELLE et vérifiée numériquement : Lots = ROUNDDOWN((Capital×%Risque)/(ValeurPoint×StopPoints),0). C'est la traduction Excel exacte de la règle 'risque fixe %' — directement transposable en garde-fou EA (cap de lot par trade).",
+      "Le garde-fou 'perte prévisionnelle = %Risque du capital' est bouclé algébriquement (E26 = -100 = 1% de 10000), ce qui prouve la cohérence interne : si l'EA calcule le lot par cette formule, la perte au SL est mécaniquement plafonnée. Utile comme test d'invariant pour notre module de sizing.",
+      "Table de sensibilité stop→lots (15..1 pts) : donne une grille de bornes de lot prête à comparer aux plafonds que l'utilisateur veut coder (ex. interdire >X lots pour un stop trop serré = anti-scalp-suicide).",
+      "Seuils de circuit-breaker chiffrés et cohérents avec notre CLAUDE.md : arrêt de session à -2%, max 3 pertes consécutives, objectif journalier +1% / 20 pips. Ces trois nombres sont directement câblables comme daily-stop et loss-streak-halt côté compte.",
+      "Colonne d'audit 'Respect des règles de la stratégie ?' (OUI / Pas vraiment / Non) + 'points d'amélioration' + 'niveau de confiance' : ajoute une dimension DISCIPLINE/PROCESS que les transcriptions vidéo mentionnent verbalement mais que ce support opérationnalise en colonnes journalisables.",
+      "Barèmes de scoring 1-5 (win rate et ratio P/P) avec bornes exactes : fournit une échelle de qualité prête à réutiliser pour classer nos backtests (ex. ratio ≥4 = note 5).",
+      "Distinction VALEUR DU POINT selon plateforme (0,1 vs 1 €/pt entre feuille standard et feuille PRT) : rappel concret que le seul paramètre à recaler entre courtiers/plateformes est la valeur du point — point d'attention pour notre calcul de lot MT5.",
+      "RIEN de neuf côté EDGE : la stratégie (Ichimoku + Points Pivots, M15, contre aucune, toujours en tendance) n'apporte aucun signal mesuré/backtesté ; aucun coût, spread, ni statistique OOS. C'est un support de GESTION/JOURNALISATION, pas de recherche d'alpha. La feuille 'rentabilite' (compounding) est cassée et n'ajoute rien."
+    ],
+    "citations": [
+      "C12: Objectif de gains journalier (1% du mon capital, 20 pips,...) — E12: 0.01",
+      "C13: Taille de position - Niveau de risque par trade (0,5%, 1% du capital,…) — E13: Entre 0,5% et 2%",
+      "C14: Nombre de pertes consécutives acceptables (entre 3 et 10) — E14: 3",
+      "C15: Arrêt de la session de trading si perte supérieure à X% du capital — E15: 0.02",
+      "E18: =ROUNDDOWN(((E8*E14)/(E17*E11)),0)   => 100",
+      "I11: =ROUNDDOWN(((($E$8*$E$14))/($E$17*H11)),0)   => 100  (stop 10 pts)",
+      "E22: =E17*E18   => 10 ; E25: =(E21*E22)   => 300 ; E26: =-(E22*E11)   => -100 ; E27: =-(E25/E26)   => 3 ; E28: =E25/E8   => 0.03",
+      "Journal CFD-FOREX — M7: =H7*L7 ; O7: =E3+M7 ; Q7: =(O7-$E$3)/$E$3   => 0.019 ; V7: OUI ; T8: Stop Loss Touché",
+      "PerfomanceMensuel — Y6: =IF(D6=0,'',IF(E6='','',COUNTIF(E6:X6,'<0'))) ; AB6: =...SUMIF(E6:X6,'<0')...=> -8 ; AF6: 20 (objectif points)",
+      "TraderRentable — F7: =IF(AND(D7='',E7=''),'',D7/(D7+E7))   => 0.8 ; G7: =IF(F7<50%,1,...,5)   => 5 ; J7: =IF(I7=0,100,-(H7/I7))   => 1.93 ; K barème ratio ; F38: 0.68 ; J38: 4.10",
+      "rentabilite — B2: =(B1*#REF!)+B1   => #REF!  (feuille de compounding cassée)",
+      "E19: Ichimoku + Points Pivots ; E20: M15 ; E22: Séance de 3h de 9h à 12h ; E23: Toujours en tendance ; E24: Oui à chaque position"
+    ],
+    "qualite": "dense_riche",
+    "_type": "excel_dashboard"
+  },
+  {
+    "source": "Alti Trading — \"Journal de trading - Mental Gagnant.xlsx\" (dump Excel, 4 feuilles : rentabilite, CFD-FOREX, AVANCE, ACTIONS)",
+    "resume": "Classeur Excel de journalisation/discipline de la formation Alti Trading (\"Mental Gagnant\"). Ce n'est PAS un moteur de sizing par risque : il n'y a AUCUNE formule de taille de lot basée sur un % de capital ou un stop-loss, AUCUN R-multiple, AUCUN ATR. Le \"sizing\" y est manuel (on saisit soi-même le Nombre d'unités) et le pilotage du compte repose sur 3 leviers : (1) un OBJECTIF de points fixe par jour, (2) le suivi de KPI par jour/semaine/mois (profit factor, nb gagnants/perdants, jours gagnants/perdants, points cumulés vs objectif), (3) des drapeaux de DISCIPLINE (\"Journée Trading ?\" et \"Respect des règles ?\"). 4 feuilles : (a) 'rentabilite' = projecteur de compounding sur 544 périodes + 12 mois (capital(n)=capital(n-1)×(1+taux), le taux étant une cellule supprimée => #REF!) ; (b) 'CFD-FOREX' = journal mensuel en POINTS, jusqu'à 20 trades/jour, comptage et somme des perdants/gagnants, cumul vs objectif 20 pts/jour ; (c) 'AVANCE' = même logique en hebdo (semaines S18-S21) avec profit factor par jour et points/semaine ; (d) 'ACTIONS' = journal actions avec capital départ 1000, sizing manuel (Montant=Nombre×Prix), P&L=(Sortie−Entrée)×Nombre−Frais, cumul, et rentabilité mensuelle=PnL/Capital. Support orienté MENTAL/DISCIPLINE, formules réelles mais cadre de risque très mince.",
+    "concepts": [
+      {
+        "nom": "Objectif de points fixe par jour (cible mécanique)",
+        "explication": "Colonne AF = 20 points/jour en dur, cumulé via AG=AF+AG(précédent) (20,40,60...400 sur 20 jours). Le trader compare chaque jour ses points réalisés (AD/AE cumulé) à cet objectif linéaire. Logique 'Mental Gagnant' : viser un rythme régulier plutôt qu'un jackpot."
+      },
+      {
+        "nom": "Profit factor comme KPI central",
+        "explication": "AI=IFERROR(gains/|pertes|,2) : somme des trades >=0 divisée par la valeur absolue de la somme des trades <0. Calculé par jour dans la feuille AVANCE (ex : 1.41, 7.39, 0.68, 10.53). Valeur par défaut 2 si division impossible. C'est le seul ratio d'edge du classeur."
+      },
+      {
+        "nom": "Drapeau de discipline 'Journée Trading ?' (D=1/0)",
+        "explication": "Chaque ligne-jour porte un flag D : 1 = jour où l'on a le droit de/on a tradé, 0 = jour off. Toutes les stats (comptages, sommes, profit factor) sont conditionnées à D=1 via IF(D=0,\"\",...). Sert à isoler les vrais jours de trading et à compter les jours actifs (COUNTIF(D,\"1\")=19 en janvier CFD, 21 en AVANCE)."
+      },
+      {
+        "nom": "Drapeau 'Respect des règles ?' (Oui/Non)",
+        "explication": "Feuille ACTIONS, colonne O : sur chaque trade on note Oui/Non selon qu'on a respecté le plan. Levier purement comportemental (le cœur 'Mental Gagnant') : on relie a posteriori les Non aux pertes (ex : trades 'Non' = -3.5, -2.75, -9.95)."
+      },
+      {
+        "nom": "Suivi en POINTS et non en devise (Forex/CFD)",
+        "explication": "Les feuilles CFD-FOREX et AVANCE ne comptabilisent pas des euros mais des POINTS par trade (E:X, jusqu'à 20 trades/jour). Cela découple le journal du sizing : on mesure la qualité d'exécution en points, la taille de position n'est pas modélisée."
+      },
+      {
+        "nom": "Compounding d'un % fixe par période",
+        "explication": "Feuille rentabilite : capital(n)=capital(n-1)×(1+taux), déroulé sur 544 périodes (col A/B) et sur 12 mois (col D/E : Janvier→Décembre). Outil de projection pour visualiser l'effet boule de neige d'un rendement constant. Le taux vivait dans une cellule aujourd'hui supprimée (#REF!), donc les valeurs affichent #REF!."
+      },
+      {
+        "nom": "Segmentation des trades par taille (répartition)",
+        "explication": "Bloc LÉGENDE : COUNTIFS(...,\">-15\",...,\"<0\") isole les PETITES pertes (entre -15 et 0), COUNTIF(...,0) les break-even, COUNTIFS(...,\"<1000\",...,\">0\") les gains. Permet de vérifier que les pertes restent petites (contrôle de la queue de perte)."
+      },
+      {
+        "nom": "Comptage jours gagnants / jours perdants",
+        "explication": "AM=COUNTIFS(AD,\"<0\",D,\"1\") et AN=COUNTIFS(AD,\">0\",D,\"1\") : nombre de journées nettes négatives vs positives (parmi les jours tradés). KPI de régularité."
+      },
+      {
+        "nom": "Rentabilité mensuelle rapportée au capital de départ",
+        "explication": "Feuille ACTIONS : P4=L28/D4 = PnL total du mois / capital de départ (1000) = 0.14615 soit 14,6%. Relie la performance en devise au capital, sans passer par le risque par trade."
+      }
+    ],
+    "regles_chiffrees": [
+      "Capital de départ (feuille ACTIONS) : 1000 (D4)",
+      "Objectif de performance affiché : rentabilité mensuelle = 0.14615 = 14,6 %/mois (P4 = L28/D4)",
+      "Objectif de points en dur : 20 points/jour (colonne AF), cumulé linéairement à +20/jour (20,40,60...400 sur 20 jours)",
+      "Frais par trade actions : 2 (colonne K, constant)",
+      "Nombre de trades suivis par jour : jusqu'à 20 (colonnes E à X)",
+      "Profit factor — valeur par défaut si division impossible : 2 (IFERROR ...,2)",
+      "Seuil 'petite perte' de la légende : perte comprise entre -15 et 0 (COUNTIFS \">-15\" et \"<0\")",
+      "Seuil catégorie gains : entre 0 et 1000 (COUNTIFS \"<1000\" et \">0\")",
+      "Feuille CFD-FOREX janvier : 19 jours tradés (D27), pertes cumulées -9 pts, gains 42 pts, net +33 pts",
+      "Feuille AVANCE (résultat, ligne 49) : 21 jours tradés, 70 trades perdants, 114 trades gagnants, 184 trades au total, somme pertes -336,9, somme gains 1427,1, total points hebdo cumulés 297,3",
+      "Compounding : projection sur 544 périodes (col A/B) et 12 mois (col D/E)",
+      "Convention de comptage : un trade à 0 (break-even) est classé côté GAGNANT (COUNTIF \">=0\" et SUMIF \">=0\")"
+    ],
+    "formules_sizing": [
+      "COMPOUNDING capital (feuille rentabilite) — B2: =(B1*#REF!)+B1  => généralise en capital(n)=capital(n-1)×(1+taux) ; le facteur multiplicatif (taux) est une cellule supprimée d'où #REF!. Déroulé sur 544 lignes. Sert à projeter la croissance d'un % de rendement CONSTANT par période (l'argument marketing du compounding).",
+      "COMPOUNDING mensuel (feuille rentabilite) — E2: =(E1*#REF!)+E1  => même formule appliquée aux 12 mois (Janvier→Décembre, cellules D1:D12).",
+      "SIZING position actions (feuille ACTIONS) — G8: =F8*E8  => Montant investi = Nombre d'unités (F) × Niveau d'entrée/prix (E). IMPORTANT : le Nombre est saisi À LA MAIN, il n'y a PAS de calcul de taille à partir d'un % de risque ni d'un stop.",
+      "P&L d'un trade actions (feuille ACTIONS) — L8: =(-E8*F8+J8*F8)-K8  => Gain/Perte = (Prix de sortie J − Prix d'entrée E) × Nombre F − Frais K. Développé : -Entrée×Qté + Sortie×Qté - Frais.",
+      "P&L CUMULÉ actions — M8: =L8 puis M9: =L9+M8 (cumul glissant du résultat).",
+      "RENTABILITÉ mensuelle — P4: =L28/D4  => PnL total du mois / Capital de départ = 0.14615.",
+      "COMPTAGE perdants/jour — Y7: =IF(D7=0,\"\",IF(E7=\"\",\"\",COUNTIF(E7:X7,\"<0\")))  (nb trades <0) ; gagnants Z7: =...COUNTIF(E7:X7,\">=0\") ; total AA7: =SUM(Y7:Z7).",
+      "SOMME points perdants/gagnants du jour — AB7: =IF(D7=0,\"\",IF(E7=\"\",\"\",SUMIF(E7:X7,\"<0\")))  et  AC7: =...SUMIF(E7:X7,\">=0\") ; net du jour AD7: =SUM(AB7:AC7).",
+      "CUMUL points — AE7: =AD7 puis AE8: =AD8+AE7 (equity curve en points).",
+      "OBJECTIF points cumulé — AG8: =AF8+AG7 (AF fixé à 20).",
+      "PROFIT FACTOR par jour (feuille AVANCE) — AI7: =IFERROR(IF(E7=\"\",\"\",AC7/-AB7),2)  => gains / |pertes|, défaut 2.",
+      "POINTS par semaine (feuille AVANCE) — AJ9: =AD9+AD11+AD13+AD15+AD17 (somme des 5 jours de la semaine).",
+      "RÉPARTITION tailles (légende) — AI8: =COUNTIFS(E7:X26,\">-15\",E7:X26,\"<0\") ; AJ8: =COUNTIF(E7:X26,0) ; AK8: =COUNTIFS(E7:X26,\"<1000\",E7:X26,\">0\").",
+      "JOURNÉES gagnantes/perdantes — AM8: =COUNTIFS(AD7:AD26,\"<0\",D7:D26,\"1\") ; AN8: =COUNTIFS(AD7:AD26,\">0\",D7:D26,\"1\").",
+      "NB jours tradés — D27: =COUNTIF(D7:D26,\"1\")  (=19)."
+    ],
+    "journal_backtest": [
+      "Feuille CFD-FOREX (mensuel, en POINTS) — colonnes : C=Date ; D=Journée Trading ? (1/0) ; E→X=résultat des trades 1 à 20 (en points) ; Y=P (nb perdants) ; Z=G (nb gagnants) ; AA=TOTAL trades ; AB=P (somme pts perdants) ; AC=G (somme pts gagnants) ; AD=TOTAL net jour ; AE=TOTAL cumulé ; AF=Objectif points ; AG=Objectif cumulé.",
+      "Bloc statistiques CFD-FOREX (LÉGENDE) : RÉPARTITION des trades (<0 entre -15 et 0, =0, >0) + JOURNÉES (nb jours perdants / gagnants). Pied de page : nb jours tradés, somme pertes, somme gains, net.",
+      "Feuille AVANCE (hebdomadaire) — mêmes colonnes E→AE, plus B=n° de semaine (S18,S19...), AF/AH=objectif et objectif cumulé, AI=PROFIT FACTOR du jour, AJ=Points de la semaine. Ligne RÉSULTAT (49) agrège : jours tradés, total perdants/gagnants/trades, somme pertes, somme gains, total points, profit factor moyen. Particularité : 2 lignes par jour (résultat réel vs scénario/cumul).",
+      "Feuille ACTIONS (journal actions, en devise) — ENTRÉE : Titre, Date, Niveau d'entrée, Nombre, Montant(=Nb×Prix). SORTIE : Date, Niveau de sortie, Frais, Gains/pertes(=(Sortie−Entrée)×Nb−Frais). Colonne P&L cumulé. COMMENTAIRES : 'Respect des règles ?' (Oui/Non) + 'Divers (stratégie…)'. En-tête : Capital départ=1000, Rentabilité mensuelle=PnL/Capital.",
+      "KPI calculés dans le classeur : nb trades gagnants/perdants, somme points gains/pertes, net journalier, equity cumulée (points et devise), objectif vs réalisé, profit factor (jour + moyen), nb jours gagnants/perdants, nb jours tradés, rentabilité mensuelle, projection compounding.",
+      "Feuille rentabilite = simulateur de compounding (pas un journal) : n° de période (1→544) et capital projeté à taux constant, plus une version 12 mois."
+    ],
+    "nouveau_vs_videos": [
+      "Fournit un GABARIT concret de journal (liste exacte de colonnes et de KPI) réutilisable tel quel pour structurer notre logging de trades — utile comme check-list de ce qu'un journal 'sérieux' suit.",
+      "Introduit deux drapeaux comportementaux/mentaux absents d'un backtest mécanique : 'Journée Trading ?' (jour actif/off) et 'Respect des règles ?' (Oui/Non par trade) — traçabilité de la discipline, cœur du 'Mental Gagnant'.",
+      "Définit le profit factor de façon opérationnelle (gains/|pertes|) et l'applique par jour ET en moyenne — granularité fine (par jour) qu'on peut répliquer dans nos rapports.",
+      "Notion d'OBJECTIF de points linéaire par jour (20 pts/j) comme baromètre de régularité vs performance ponctuelle.",
+      "Segmentation de la queue de pertes (petites pertes -15→0) pour vérifier que les pertes restent bornées — idée de contrôle simple utile à un garde-fou.",
+      "EN REVANCHE, rien de neuf et RIEN d'exploitable côté garde-fous de compte : AUCUNE formule de sizing par % de risque, AUCUN stop-loss, AUCUN R-multiple, AUCUNE taille de lot calculée. Le sizing y est 100% manuel (on tape le Nombre). C'est un outil de discipline/psychologie, pas un moteur de risque — il n'ajoute donc rien au volet 'taille de position/risque' déjà couvert par les vidéos (sizing 1×/jour, risque dosé)."
+    ],
+    "citations": [
+      "ACTIONS!D4: Capital départ = 1000",
+      "ACTIONS!P4: Rentabilité mensuelle =L28/D4 => 0.14615",
+      "ACTIONS!G8: Montant =F8*E8 (Nombre × Niveau d'entrée)",
+      "ACTIONS!L8: Gains/pertes =(-E8*F8+J8*F8)-K8 (=(Sortie−Entrée)×Nombre−Frais)",
+      "ACTIONS!K8: Frais = 2",
+      "ACTIONS!O7/O8: 'Respect des règles ?' => Oui/Non",
+      "CFD-FOREX!D5: 'Journée Trading ?'",
+      "CFD-FOREX!AF7: Objectif = 20 (points/jour) ; AG8 =AF8+AG7 (cumul objectif)",
+      "CFD-FOREX!Y7: =IF(D7=0,\"\",IF(E7=\"\",\"\",COUNTIF(E7:X7,\"<0\"))) => 3 (nb perdants)",
+      "CFD-FOREX!AB7: =IF(D7=0,\"\",IF(E7=\"\",\"\",SUMIF(E7:X7,\"<0\"))) => -9 (somme pertes)",
+      "CFD-FOREX!AI8: =COUNTIFS(E7:X26,\">-15\",E7:X26,\"<0\") (petites pertes)",
+      "CFD-FOREX!D27: =COUNTIF(D7:D26,\"1\") => 19 jours tradés",
+      "AVANCE!AI7: =IFERROR(IF(E7=\"\",\"\",AC7/-AB7),2) => 1.408 (profit factor, défaut 2)",
+      "AVANCE!AJ9: =AD9+AD11+AD13+AD15+AD17 => 257.7 (points semaine)",
+      "AVANCE!ligne49 RÉSULTAT: 21 jours, 70 perdants, 114 gagnants, 184 trades, pertes -336.9, gains 1427.1, points 297.3",
+      "rentabilite!B2: =(B1*#REF!)+B1 (compounding capital(n)=capital(n-1)×(1+taux)), 544 périodes",
+      "rentabilite!E2: =(E1*#REF!)+E1 (compounding mensuel, Janvier→Décembre)"
+    ],
+    "qualite": "moyen",
+    "_type": "excel_journal"
+  },
+  {
+    "source": "Alti Trading — \"MPPEB - Mon Tableau de Bord de Trading v3.xlsm\" (support Excel, dump du classeur). Fichier : C:\\Users\\hp\\AppData\\Local\\Temp\\claude\\C--Users-hp-Documents-PROJET-ULTME\\e36a31e6-f484-478d-99b6-28ccae0abb39\\scratchpad\\corpus\\alti\\MPPEB - Mon Tableau de Bord de Trading v3.xlsx.txt",
+    "resume": "Classeur Excel \"tableau de bord de trading\" pédagogique (niveau débutant/discrétionnaire) à 3 feuilles, entièrement rempli de données d'EXEMPLE. (1) \"Plan de Trading\" = checklist/gabarit de plan (routine pré-session, règles d'entrée MM50/MM200, stop obligatoire, règle d'arrêt de session). (2) \"Calculatrice\" = DEUX calculateurs de taille de position autonomes côte à côte : un pour les ACTIONS (cash, sans levier, plafonné au capital) et un pour le CFD/FOREX (micro-lots, ROUNDDOWN). C'est le coeur opérationnel : formules de sizing risk-based à 1% du capital. (3) \"Journal de Trading\" = journal d'exécution actions (Janvier) avec courbe d'equity cumulée, colonne \"Respect des règles ?\" et KPI de rentabilité mensuelle. Tout est chiffré en exemple (capital 850€ actions / 1000€ forex, risque 1%). C'est un GABARIT à recopier, pas une stratégie mesurée. La valeur pour nos garde-fous = les 2 formules exactes de calcul de lot et la structure du journal.",
+    "concepts": [
+      {
+        "nom": "Sizing risk-based à % fixe du capital (règle du 1%)",
+        "explication": "Le principe directeur des deux calculateurs : on ne choisit PAS la taille de position, on la DÉDUIT d'un risque autorisé fixé en % du capital (ici 1%). La perte au stop est le point de départ ; la taille en découle mécaniquement. Vérifié : perte prévisionnelle actions D20 = 8,50€ = exactement 1% de 850€."
+      },
+      {
+        "nom": "Deux moteurs de sizing distincts (actions vs CFD/forex)",
+        "explication": "Actions : sizing en NOMBRE D'ACTIONS, sur capital cash, PLAFONNÉ à 100% du capital (pas de levier — via un IF). Forex/CFD : sizing en NOMBRE DE MICRO-LOTS, basé sur la valeur du point et la distance de stop en POINTS, arrondi à l'entier inférieur (ROUNDDOWN) — jamais de lot fractionnaire arrondi au-dessus."
+      },
+      {
+        "nom": "Stop distance comme dénominateur du risque",
+        "explication": "La taille = risque_en_€ / distance_de_stop. Actions : distance = (entrée − stop) en €/action. Forex : distance = stop en points × valeur du point/micro-lot. Le stop DOIT exister (feuille Plan : 'Stop : Oui, à chaque position') pour que le calcul ait un sens."
+      },
+      {
+        "nom": "R-multiple implicite (objectif vs perte)",
+        "explication": "Non nommé 'R' dans le fichier mais présent : gain prévisionnel / perte prévisionnelle. Exemple actions = 48,83€ / 8,50€ = 5,74R pour un objectif à 10€ sur une entrée à 7,53€ avec stop 7,10€. Le % d'évolution capital (D19=5,74%) égale le R-multiple car le risque est exactement 1% du capital (1R = 1% ⇒ 5,74R = 5,74%)."
+      },
+      {
+        "nom": "Courbe d'equity cumulée (colonne M)",
+        "explication": "Le journal maintient un P&L cumulé trade après trade (M8 = L8, puis M9 = L9+M8, etc.), reconstituant la courbe de capital réalisé du mois. Levier de lecture du drawdown intra-mois."
+      },
+      {
+        "nom": "Discipline trackée : 'Respect des règles ?'",
+        "explication": "Colonne O du journal (Oui/Non) : séparation explicite entre résultat monétaire et respect du process. Trace le comportement, pas seulement le P&L — brique d'audit de discipline."
+      },
+      {
+        "nom": "Règle d'arrêt de session (kill-switch)",
+        "explication": "Feuille Plan, C34-C35 : 'ARRÊT DE LA SESSION DE TRADING si : Perte supérieure à X% du capital'. Garde-fou de perte journalière/session, laissé paramétrable (X non chiffré dans le gabarit)."
+      },
+      {
+        "nom": "Routine pré-session obligatoire",
+        "explication": "3 étapes avant chaque session (C5-C7) : 1) tendance de fond, 2) supports/résistances, 3) présence de news économiques. Filtre contextuel systématique avant toute exécution."
+      },
+      {
+        "nom": "Entrée mécanique tendance (MM50/MM200)",
+        "explication": "Règle d'exemple : Achat si prix croise à la hausse la MM50 UNIQUEMENT si au-dessus de la MM200 ; Vente si croise à la baisse la MM50 UNIQUEMENT si sous la MM200. Filtre de tendance de fond (MM200) sur signal de croisement (MM50). Rentrer dans le sens de la tendance de fond."
+      }
+    ],
+    "regles_chiffrees": [
+      "% de risque accepté par trade = 0,01 = 1% du capital (actions D12 ET forex I11, identiques)",
+      "Capital exemple actions = 850€ ; capital exemple forex = 1000€",
+      "Perte prévisionnelle actions (au stop) = 8,50€ = 1% de 850€ (confirme le calibrage 1%)",
+      "R-multiple de l'exemple actions ≈ 5,74R (gain 48,83€ / perte 8,50€) ; = +5,74% de croissance capital",
+      "Exemple actions : entrée 7,53 / stop 7,10 / objectif 10,00 → 19,77 actions (non arrondi dans la formule)",
+      "Distance de stop actions = 0,43€/action (7,53 − 7,10)",
+      "Exemple forex/CFD : stop = 70 points ; valeur = 0,1€ par point et par micro-lot (1 micro-lot = 0,1€/point)",
+      "Micro-lots calculés = ROUNDDOWN((1000×0,01)/(0,1×70)) = ROUNDDOWN(10/7=1,428) = 1 micro-lot (risque théorique 10€ ramené à 7€ réel après arrondi vers le bas)",
+      "Représentant / € le point (forex) = 0,1€ (0,1 × 1 lot)",
+      "Journal Janvier : capital départ 1000€, performance mensuelle = +181,65€, rentabilité mensuelle = 18,165% (données d'EXEMPLE, non réalistes/non mesurées)",
+      "Frais fixes par trade dans le journal exemple = 2€ (colonne K, constante sur tous les trades)",
+      "Plafond de taille actions = 100% du capital (IF cappe le nombre à D5/D8 si la position dépasse le capital → aucun levier sur actions)"
+    ],
+    "formules_sizing": [
+      "ACTIONS — Nombre d'actions (D15) : =IF(((((D12/((D8-D9)/D8)*D5))/D8)*D8)>D5, D5/D8, ((D12/((D8-D9)/D8)*D5))/D8)  => 19.76744186046509. Où D5=capital(850), D8=entrée(7,53), D9=stop(7,10), D12=risque%(0,01). LOGIQUE : le coeur ((D12/((D8-D9)/D8)*D5))/D8 se simplifie en (D12×D5)/(D8−D9) = risque_€ / distance_stop_€ = 8,50/0,43 = 19,77 actions. Le IF est un garde-fou anti-levier : si la valeur de la position (nb×D8) dépasse le capital D5, on plafonne à D5/D8 (tout le capital, 0 levier) ; sinon on garde le sizing par le risque.",
+      "FOREX/CFD — Nombre de micro-lots (I15) : =ROUNDDOWN(((I5*I11)/(I14*I8)),0)  => 1. Où I5=capital(1000), I11=risque%(0,01), I14=valeur point/micro-lot(0,1), I8=stop en points(70). LOGIQUE : (capital×risque%) = risque_€ autorisé (10€) ; (valeur_point × stop_points) = perte_€ par micro-lot si stop touché (0,1×70=7€) ; le ratio = nb de micro-lots tenant dans le risque (1,428) ; ROUNDDOWN arrondit à l'entier INFÉRIEUR (1) pour ne jamais dépasser le risque cible.",
+      "ACTIONS — Perte prévisionnelle (D20) : =(D8-D9)*D15  => 8.500000000000002 (distance_stop × nb_actions = risque réel en €).",
+      "ACTIONS — Gain prévisionnel (D21) : =(D18-D8)*D15  => 48.82558139534877 (distance_objectif × nb_actions, D18=objectif 10).",
+      "ACTIONS — % évolution capital (D19) : =D21/D5  => 0.0574418604651162 (gain prévu / capital = croissance % si objectif atteint ; ici = le R-multiple car risque=1%).",
+      "FOREX — Représentant / € le point (I19) : =I14*I15  => 0.1 (valeur point unitaire × nb de lots = € gagnés/perdus par point de mouvement).",
+      "FOREX — Gain prévisionnel (I20) : =(I18*I19)  => 0 (objectif_en_points × €/point ; =0 dans l'exemple car la case objectif I18 est vide/non renseignée)."
+    ],
+    "journal_backtest": [
+      "Structure du journal (feuille 'Journal de Trading', un onglet par MOIS — ici JANVIER, actions) : en-tête Capital départ (D4) + bloc ENTRÉE / bloc SORTIE / bloc COMMENTAIRES.",
+      "Colonnes ENTRÉE EN POSITION : B=n° du trade, C=Titre (nom de l'action), D=Date, E=Niveau d'entrée, F=Nombre (d'actions), G=Montant investi (=F×E).",
+      "Colonnes SORTIE DE POSITION : I=Date de sortie, J=Niveau de sortie, K=Frais, L=Gains/pertes.",
+      "Colonnes COMMENTAIRES : O=Respect des règles ? (Oui/Non), P=Divers (stratégie…).",
+      "Colonne cachée/technique M = P&L CUMULÉ (courbe d'equity) : M(n) = L(n) + M(n-1).",
+      "Formule Montant investi : G8 = F8*E8 (nb × prix d'entrée).",
+      "Formule Gains/pertes par trade : L8 = (-E8*F8 + J8*F8) - K8 = (sortie−entrée)×nombre − frais. Modèle LONG uniquement dans le gabarit (achat puis revente).",
+      "Formule cumul equity : M8 = L8 ; M9 = L9 + M8 ; … (P&L réalisé roulant).",
+      "KPI 1 — Performance mensuelle : L28 = SUM(L8:L27) => 181,65€ (somme des P&L nets du mois, 20 lignes de trades max).",
+      "KPI 2 — Rentabilité mensuelle : P4 = L28/D4 => 0,18165 (18,165%) = perf du mois / capital de départ.",
+      "Pas de KPI avancés (pas de win-rate, pas de PF, pas de drawdown calculé, pas d'espérance) : le gabarit s'arrête à P&L cumulé + rentabilité %. Le suivi du drawdown se fait à l'oeil via la colonne M.",
+      "Aucune méthodologie de BACKTEST au sens strict : c'est un journal d'exécution prospectif rempli d'exemples, pas un protocole de test historique costé/OOS."
+    ],
+    "nouveau_vs_videos": [
+      "AJOUT concret : les DEUX formules Excel exactes de sizing (actions cash sans levier avec plafond IF ; forex micro-lots avec ROUNDDOWN). Les vidéos énoncent souvent 'risque 1%' sans donner la mécanique de calcul du lot — ici on a le calcul complet et vérifiable, directement transposable en garde-fou de compte.",
+      "AJOUT : le garde-fou anti-levier sur actions (IF qui cappe la position à 100% du capital) — logique utile à répliquer côté EA pour empêcher un sur-sizing.",
+      "AJOUT : l'arrondi VERS LE BAS (ROUNDDOWN) du nombre de lots = principe conservateur (on sous-dimensionne plutôt que sur-dimensionne le risque). Détail opérationnel qui manque souvent aux explications vidéo.",
+      "AJOUT : structure de journal avec colonne 'Respect des règles ? (Oui/Non)' séparée du P&L — trace la discipline/process indépendamment du résultat.",
+      "AJOUT : règle d'arrêt de session paramétrable 'Perte > X% du capital' (kill-switch journalier) explicitement dans le plan.",
+      "RIEN DE NEUF / redondant ou en-deçà côté STRATÉGIE : l'entrée MM50/MM200 est un exemple pédagogique générique, sans backtest ni coûts — aucun edge mesuré, très en-dessous du niveau du projet (CHoCH H4, AlphaGo+sweep). La rentabilité mensuelle 18% est une donnée d'exemple irréaliste, à ne PAS prendre pour une performance validée.",
+      "LIMITE vs projet : aucune notion de coûts (spread/commission modélisés), pas de multi-position corrélée, pas de portefeuille, pas d'OOS. Le fichier nourrit uniquement le CADRE DE SIZING/RISQUE et le format de journal, pas la recherche d'edge."
+    ],
+    "citations": [
+      "C12/D12: '% du risque accepté' = 0.01 (actions) ; H11/I11: '% du risque accepté' = 0.01 (forex)",
+      "C15/D15: 'Nombre d'actions à prendre' =IF(((((D12/((D8-D9)/D8)*D5))/D8)*D8)>D5,D5/D8,((D12/((D8-D9)/D8)*D5))/D8) => 19.76744186046509",
+      "H15/I15: 'Nombre de micro lots à prendre' =ROUNDDOWN(((I5*I11)/(I14*I8)),0) => 1",
+      "C20/D20: 'Perte prévisionnelle' =(D8-D9)*D15 => 8.500000000000002",
+      "C21/D21: 'Gain prévisionnel' =(D18-D8)*D15 => 48.82558139534877",
+      "C19/D19: '% évolution capital' =D21/D5 => 0.0574418604651162",
+      "H14/I14: 'un micro lot par point =' 0.1 ; H19/I19: 'Représentant / € le point :' =I14*I15 => 0.1",
+      "L7: 'Gains/pertes' ; L8 =(-E8*F8+J8*F8)-K8 => 28 ; M8 =L8 ; M9 =L9+M8 => 49.55",
+      "K28/L28: 'Performance mensuelle' =SUM(L8:L27) => 181.65000000000006 ; O4/P4: 'Rentabilité mensuelle' =L28/D4 => 0.18165000000000006",
+      "C34-C35 (Plan): 'ARRÊT DE LA SESSION DE TRADING si : Perte supérieure à X% du capital'",
+      "C16-C17 (Plan): 'Achat si : le prix croise à la hausse la MM50 uniquement si au dessus de la MM200 ; Vente si : le prix croise à la baisse la MM50 uniquement si en dessous de la MM200'",
+      "C78/C25 (Calculatrice): 'Ne modifier que les cases en violet.'"
+    ],
+    "qualite": "moyen",
+    "_type": "excel_dashboard"
+  },
+  {
+    "source": "Alti Trading — \"Mon Tableau de Bord de Trading v2\" (classeur Excel .xlsm, 5 feuilles : Plan de Trading, Calculatrice, rentabilite, CFD-FOREX, ACTIONS)",
+    "resume": "Kit de démarrage Excel \"Alti Trading\" pour trader débutant, avec 5 feuilles. (1) Plan de Trading = checklist pré-session + règles génériques (tendance de fond, S/R, news, stop obligatoire, arrêt de session si perte > X%). (2) Calculatrice = LE cœur opérationnel : deux calculateurs de taille de position (CFD/Forex en points, Actions en % de drawdown de prix) + deux projecteurs de rentabilité (jour par jour et mensuel). (3) rentabilite = table de compounding brute (jours 1→544 et mois 1→12) qui alimente les projections. (4) CFD-FOREX = journal mensuel de trading en POINTS (20 slots/jour, comptage gagnants/perdants, objectif 20 pts/jour, cumuls). (5) ACTIONS = journal de trades actions en euros (entrée/sortie/frais, P&L cumulé, colonne \"Respect des règles ? Oui/Non\"). Données d'exemple : capital 1000€, DAX FXCM, exemples 2016. Le fichier délivre exactement le cadre de sizing/risque demandé, MAIS contient deux pièges : une projection de compounding 1%/jour irréaliste (×12/an) et une formule Actions avec un \"/10\" en dur incohérent.",
+    "concepts": [
+      {
+        "nom": "Sizing par risque fixe % du capital (CFD/Forex, points)",
+        "explication": "On fixe d'abord le risque en euros (capital × % risque), puis on déduit le nombre de micro-lots pour que la perte au stop = ce risque. Perte au stop = lots × (valeur € du point par micro-lot) × (distance stop en points). Formule autonome et saine, directement réutilisable comme garde-fou de compte."
+      },
+      {
+        "nom": "Sizing par % de drawdown de prix (Actions)",
+        "explication": "Le risque par action = (entrée − stop)/entrée (chute de prix en % jusqu'au stop). On dimensionne le notionnel = risque€ / ce %, puis on convertit en nombre d'actions. Logique correcte mais l'implémentation Excel divise par 10 en dur au lieu du prix d'entrée (voir pièges)."
+      },
+      {
+        "nom": "Risque défini AVANT l'entrée",
+        "explication": "Dans les deux calculateurs, le % de risque accepté (1%) est un intrant fixé d'avance ; la taille de position est la SORTIE. C'est l'ordre correct pour un garde-fou : le risque pilote le lot, pas l'inverse."
+      },
+      {
+        "nom": "Objectif de séance en points + cumul vs objectif cumulé",
+        "explication": "Le journal CFD fixe un objectif fixe de 20 points/jour (colonne AF) et suit un objectif cumulé (AG) en parallèle du réalisé cumulé (AE). Permet de mesurer l'écart au plan jour après jour."
+      },
+      {
+        "nom": "Auto-audit de discipline (Respect des règles ? Oui/Non)",
+        "explication": "Le journal Actions a une colonne qualitative O 'Respect des règles ?' remplie Oui/Non par trade. Sépare la qualité d'exécution (a-t-on suivi le plan) du résultat P&L — brique de discipline directement transposable au journal du projet."
+      },
+      {
+        "nom": "Daily loss limit (arrêt de séance)",
+        "explication": "Le Plan de Trading pose la règle 'ARRÊT DE LA SESSION DE TRADING si perte supérieure à X% du capital'. C'est un coupe-circuit journalier explicite (valeur X à définir), pertinent pour la Zone 2 (compte réel)."
+      },
+      {
+        "nom": "Compounding géométrique (piège motivationnel)",
+        "explication": "Les feuilles rentabilite/projection appliquent un rendement composé constant (1%/jour ou 1%/mois). Le 1%/jour sur 250-544 jours donne des multiplicateurs fantaisistes (×12 en un an, ×112000 à 544 jours) : c'est un artefact motivationnel, pas un objectif atteignable."
+      }
+    ],
+    "regles_chiffrees": [
+      "% du risque accepté = 0.01 = 1% du capital (E11 pour CFD, E33 pour Actions) — même valeur dans les deux calculateurs",
+      "Capital d'exemple = 1000 (D5 CFD, E26/D4 Actions) ; compte de trading = 500 (K6, projection jour) et 1000 (K27, projection mois)",
+      "Stop = 3.2 points (E8, CFD)",
+      "Valeur 'un micro lot par point' = 0.1 (€/point par micro-lot, E14)",
+      "Objectif CFD = 26.5 points (E18)",
+      "Résultat du sizing CFD = 31 micro-lots (E15) ; €/point de la position = 3.1 (E19) ; gain prévisionnel = 82.15€ (E20)",
+      "Objectif fixe du journal = 20 points/jour (colonne AF, cumulé en AG : 20,40,60...400)",
+      "Rentabilité visée = 1%/jour (K4=0.01) et 1%/mois (K25=0.01)",
+      "Nombre de jours de trading = 250 (K8)",
+      "Projection compounding : 500€ → 616.20€ à 21 jours (K12) → 6016.08€ à 250 jours (K14) ; capital multiplié par 12.03 (K18) ; rentabilité mensuelle simulée = 23.24% (K16=0.2324)",
+      "Projection Actions 1%/mois composé : 1000€ → 1126.83€ à 12 mois (K31) = rentabilité annuelle 12.68% (K33=0.1268)",
+      "Sizing Actions exemple : entrée 13.55, stop 12.85 (risque de prix = 5.17%), objectif 16.26 ; nombre d'actions = 19.357 (E36) ; perte prévisionnelle affichée = 10€ (E41) ; gain prévisionnel = 52.46€ (E42) ; % évolution capital = 5.25% (E40)",
+      "Seuil de répartition du journal CFD = 15 points (petites pertes >−15 ; petits gains <15, via COUNTIFS)",
+      "Journal Actions exemple : 19 trades réalisés, performance mensuelle = 146.15€ (L28), rentabilité mensuelle = 14.615% (P4=0.14615) ; frais par trade = 2€ (colonne K)",
+      "Compteur de jours actifs dans le mois = 19 (D27=COUNTIF(D7:D26,\"1\")) ; table de compounding poussée jusqu'à 544 jours (112149.50€)"
+    ],
+    "formules_sizing": [
+      "CFD/FOREX — Nombre de micro-lots : E15 = ROUNDDOWN(((E5*E11)/(E14*E8)),0). Soit ROUNDDOWN( (Capital × %risque) / (valeur€_du_point_par_microlot × Stop_en_points) ). Calcul : (1000×0.01)/(0.1×3.2)=10/0.32=31.25 → 31. LOGIQUE : le numérateur est le risque en € (10€) ; le dénominateur est la perte en € par micro-lot si le stop est touché (0.32€) ; le quotient est le nombre de lots pour risquer exactement 1%. Formule SAINE, c'est le garde-fou de référence.",
+      "CFD/FOREX — €/point de la position totale : E19 = E14*E15 = 0.1×31 = 3.1. (valeur point par lot × nombre de lots).",
+      "CFD/FOREX — Gain prévisionnel : E20 = E18*E19 = 26.5×3.1 = 82.15€. (objectif en points × €/point).",
+      "ACTIONS — Nombre d'actions : E36 = ((E33/((E29-E30)/E29)*E26))/10 = 19.357. Soit ( %risque / ((entrée−stop)/entrée) × Capital ) / 10. Décomposition : (13.55−12.85)/13.55 = 0.05166 (chute de prix % au stop) ; 0.01/0.05166×1000 = 193.57€ (notionnel à risquer) ; ÷10 = 19.357. ATTENTION : le ÷10 est un diviseur EN DUR, il devrait être le prix d'entrée E29 (193.57/13.55=14.28 actions) — incohérence, voir nouveau_vs_videos.",
+      "ACTIONS — Perte prévisionnelle : E41 = E26*E33 = 1000×0.01 = 10€. (Capital × %risque = risque cible en €).",
+      "ACTIONS — Gain prévisionnel : E42 = (E39-E29)*E36 = (16.26−13.55)×19.357 = 52.4578€. (points de profit × nb actions).",
+      "ACTIONS — % évolution du capital : E40 = E42/E26 = 52.46/1000 = 5.25%.",
+      "ACTIONS — Montant investi par trade (journal) : G = F*E (nombre d'actions × niveau d'entrée).",
+      "ACTIONS — P&L par trade (journal) : L = (-E*F + J*F) - K = (−entrée×nb + sortie×nb) − frais. Ex L8 = (−20×20 + 21×20) − 2 = 18€.",
+      "COMPOUNDING jour : B_n = (B_{n-1}*Calculatrice!K4)+B_{n-1}, avec K4=0.01/jour, amorce B1=(K6×K4)+K6=505. COMPOUNDING mois : E_n = (E_{n-1}*K4)+E_{n-1}, amorce E1=(K27×K25)+K27=1010.",
+      "PROJECTION somme finale : K14 = OFFSET(rentabilite!B1, K8-1, 0) (va chercher la ligne du jour K8=250 → 6016.08€) ; rentabilité mensuelle K16=(K12-K6)/K6 ; multiplicateur K18=K14/K6."
+    ],
+    "journal_backtest": [
+      "JOURNAL CFD-FOREX (base points, 1 feuille = 1 mois). Colonnes : C=Date ; D=Journée Trading ? (1=oui/0=non, filtre les jours actifs) ; E→X = 20 emplacements de trades saisis en POINTS ; Y='P'=COUNTIF(E:X,\"<0\") nb de trades perdants ; Z='G'=COUNTIF(E:X,\">=0\") nb de trades gagnants ; AA=TOTAL=SUM(Y:Z) nb total de trades ; AB='P'=SUMIF(E:X,\"<0\") somme des points perdus ; AC='G'=SUMIF(E:X,\">=0\") somme des points gagnés ; AD=TOTAL=SUM(AB:AC) net points du jour ; AE=TOTAL cum = AD+AE(veille) net cumulé ; AF=objectif=20 pts/jour ; AG=objectif cumulé = AF+AG(veille).",
+      "KPI CFD-FOREX (bloc statistiques). RÉPARTITION : AI8=COUNTIFS(E:X,\">-15\",E:X,\"<0\") petites pertes (moins de 15 pts) ; AJ8=COUNTIF(E:X,0) trades nuls ; AK8=COUNTIFS(E:X,\"<15\",E:X,\">0\") petits gains (moins de 15 pts). JOURNÉES : AM8=COUNTIFS(AD,\"<0\",D,\"1\") journées perdantes ; AN8=COUNTIFS(AD,\">0\",D,\"1\") journées gagnantes. Totaux bas : AB27/AC27/AD27=somme points perdus/gagnés/net du mois ; D27=COUNTIF(D,\"1\") nb de jours tradés (19).",
+      "JOURNAL ACTIONS (base euros, 1 feuille = 1 mois). Colonnes : B=# du trade (1→20) ; C=Titre ; D=Date entrée ; E=Niveau d'entrée ; F=Nombre d'actions ; G=Montant=F*E ; I=Date sortie ; J=Niveau de sortie ; K=Frais ; L=Gains/pertes=(-E*F+J*F)-K ; M=P&L cumulé=L+M(précédent) ; O=Respect des règles ? (Oui/Non) ; P=Divers (stratégie).",
+      "KPI ACTIONS : D4=Capital départ (1000) ; L28=Performance mensuelle=SUM(L8:L27) ; P4=Rentabilité mensuelle=L28/D4. Suivi = courbe de P&L cumulé (colonne M) + taux de respect des règles (colonne O) + rentabilité mensuelle en %.",
+      "MÉTHODO transposable au projet : (1) séparer explicitement objectif vs réalisé et suivre l'ÉCART cumulé (AE vs AG) ; (2) compter journées gagnantes/perdantes, pas seulement le P&L ; (3) journaliser un flag qualitatif 'règles respectées' par trade indépendamment du résultat ; (4) segmenter les résultats par taille (buckets ±15) pour distinguer petites vs grosses pertes."
+    ],
+    "nouveau_vs_videos": [
+      "APPORT RÉEL #1 — Deux formules de position sizing EXACTES et réutilisables telles quelles comme garde-fous : (a) CFD/Forex points = ROUNDDOWN((Capital×%risque)/(€/point×Stop_pts)) ; (b) Actions % = risque€ / ((entrée−stop)/entrée). Le pattern général 'lots = risque€ / (perte_par_unité_au_stop)' est la brique directe pour un cap de risque automatique côté EA.",
+      "APPORT #2 — Daily loss limit formalisé : 'ARRÊT DE LA SESSION si perte > X% du capital'. Coupe-circuit journalier explicite à paramétrer (X à choisir), aligné avec le besoin de garde-fous Zone 2.",
+      "APPORT #3 — Colonne 'Respect des règles ? Oui/Non' : sépare discipline d'exécution et résultat P&L. Métrique de process reproductible dans le journal du projet.",
+      "APPORT #4 — Structure de journal en objectif/cumul (objectif fixe 20 pts/jour vs réalisé cumulé) : cadre simple de suivi d'écart au plan.",
+      "PIÈGE À NE PAS IMPORTER #1 — La projection de compounding 1%/jour est irréaliste : ×12.03 en 250 jours, jusqu'à 112149€ à 544 jours (départ 500€). C'est du motivationnel, cohérent avec le constat du projet (PF plafonne honnêtement à ~1.16 ; forcer plus = surajustement). Ne pas s'en servir comme objectif.",
+      "PIÈGE À NE PAS IMPORTER #2 — Bug dans la formule Actions E36 : le '/10' est un diviseur EN DUR au lieu du prix d'entrée (E29). Résultat : 19.357 actions au lieu de 14.28, et la perte réelle au stop serait 13.55€ alors que la 'perte prévisionnelle' affichée est 10€ — incohérence interne. Ne recopier que la version corrigée (÷ prix d'entrée).",
+      "REDONDANT avec les vidéos — Le Plan de Trading (tendance de fond, S/R, vérifier news, stop obligatoire, rentrer dans le sens de la tendance) est générique/débutant et n'ajoute rien de neuf ; c'est un template Alti Trading standard."
+    ],
+    "citations": [
+      "E15: =ROUNDDOWN(((E5*E11)/(E14*E8)),0)   => 31",
+      "E11: 0.01  (% du risque accepté) ; E8: 3.2 (Stop placé à X points) ; E14: 0.1 (un micro lot par point)",
+      "E19: =E14*E15   => 3.1  ;  E20: =(E18*E19)   => 82.15  (E18=26.5 objectif points)",
+      "E36: =((E33/((E29-E30)/E29)*E26))/10   => 19.357142857142826  (E29=13.55 entrée, E30=12.85 stop, E33=0.01)",
+      "E41: =(E26*E33)   => 10   ;  E42: =(E39-E29)*E36   => 52.45785714285707  ;  E40: =E42/E26   => 0.05245785714285707",
+      "K4: 0.01 (rentabilité par jour) ; K16: =(K12-K6)/K6 => 0.23239194034744606 ; K18: =K14/K6 => 12.032155768297425 ; K14: =OFFSET(rentabilite!B1,Calculatrice!K8-1,0,,) => 6016.077884148713",
+      "B1: =(Calculatrice!$K$6*Calculatrice!$K$4)+Calculatrice!$K$6 => 505 ; Bn: =(B(n-1)*Calculatrice!$K$4)+B(n-1)",
+      "K31: =rentabilite!E12 => 1126.8250301319695 ; K33: =(K31-K27)/K27 => 0.12682503013196947",
+      "AD (journal) : =SUM(AB:AC) net points ; AE: =AD+AE(veille) cumul ; AF: 20 (objectif) ; AG: =AF+AG(veille) objectif cumulé",
+      "Y7: =IF(D7=0,\"\",IF(E7=\"\",\"\",COUNTIF(E7:X7,\"<0\")))  ;  AB7: =...SUMIF(E7:X7,\"<0\")  ;  AI8: =COUNTIFS(E7:X26,\">-15\",E7:X26,\"<0\")",
+      "AM8: =COUNTIFS(AD7:AD26,\"<0\",D7:D26,\"1\")  ;  AN8: =COUNTIFS(AD7:AD26,\">0\",D7:D26,\"1\")  ;  D27: =COUNTIF(D7:D26,\"1\") => 19",
+      "L8: =(-E8*F8+J8*F8)-K8 => 18  ;  L28: =SUM(L8:L27) => 146.15  ;  P4: =L28/D4 => 0.14615",
+      "Plan de Trading — C35: 'Perte supérieure à X% du capital' (sous 'ARRÊT DE LA SESSION DE TRADING si') ; C23: 'À calculer' (Taille de position) ; C26: 'Oui, à chaque position' (Stop)"
+    ],
+    "qualite": "moyen",
+    "_type": "excel_dashboard"
+  },
+  {
+    "source": "Présentation_Alex_-_BOOT_CAMP.pdf (Alti Trading — deck \"BOOT CAMP, un week-end d'accélération\")",
+    "resume": "Deck de présentation d'un séminaire \"BOOT CAMP\" week-end d'Alti Trading (intervenant Alex). C'est un support de vente/motivation événementiel : promesse d'un week-end en hôtel 4 étoiles avec ateliers (Mindset, Daytrading, Analyse technique, Wingtrading), études de cas et plan d'action personnalisé. Le contenu est à ~95% psychologie, mindset, développement personnel et lutte contre la procrastination. Aucune stratégie de trading opérationnelle n'est décrite : pas de setup d'entrée, pas de niveau, pas de timeframe, pas de règle de gestion de position chiffrée exploitable. Les seuls chiffres présents sont soit du marketing (volumes du Forex 2017), soit des ratios de principe (R:R mini 1,5 ; répartition 80% mental / 20% stratégie ; loi 80/20 ; tester un changement sur 10 jours). Cadre pédagogique : \"Triangle de la réussite\" (Objectifs clairs / Psychologie maîtrisée / Amélioration continue) et méthode \"TVM\" (Trading / Vision / Motivation). Rien d'utilisable pour construire ou valider un edge.",
+    "concepts": [
+      {
+        "nom": "Triangle de la réussite (3 leviers)",
+        "explication": "Les 3 piliers présentés comme indispensables pour devenir trader rentable : Objectifs clairs, Psychologie maîtrisée, Amélioration continue. Cadre organisationnel du deck, pas une méthode de trading."
+      },
+      {
+        "nom": "Méthode TVM (Trading / Vision / Motivation)",
+        "explication": "Grille d'introspection : TRADING = revoir chaque trade (pourquoi ouvert/coupé, décisions, émotions ressenties) ; VISION = définir son POURQUOI (combien d'argent/mois pour ses rêves, vie voulue à 1 an et 5 ans) ; MOTIVATION = définir les étapes/briques à mettre en place. Outil de journal émotionnel, pas de setup."
+      },
+      {
+        "nom": "Répartition 80/20 mental vs stratégie",
+        "explication": "Le deck affirme que la réussite dépend à 80% du 'mental du trader' (money mgmt, trade mgmt, gestion émotions, discipline, forme, biais, peur, stress) et à 20% de la stratégie/analyse technique. Croyance de coaching, non mesurée."
+      },
+      {
+        "nom": "Loi de Pareto (80/20)",
+        "explication": "'Travailler intelligemment' : 80% des résultats en 20% du temps. Se concentrer sur les tâches à fort impact. Principe de productivité générique."
+      },
+      {
+        "nom": "Mindset du riche vs mindset du pauvre",
+        "explication": "Opposition inspirée de Kiyosaki : le riche achète de l'actif (ce qui produit de l'argent), sait quand vendre, prend des risques calculés, dit 'comment puis-je me payer cela ?' ; le pauvre achète du passif, évite le risque, dit 'je ne peux pas me payer cela'. Pur développement personnel."
+      },
+      {
+        "nom": "7 causes de procrastination",
+        "explication": "Perfectionnisme, peur de l'inconnu, 'je le ferai plus tard', manque de motivation, ne pas savoir par où commencer, distraction, tâches perçues comme effort/travail. Diagnostic psychologique."
+      },
+      {
+        "nom": "13 habitudes de millionnaires appliquées au trading",
+        "explication": "Liste de 13 travers à éviter (frustration/besoin d'avoir raison, sur-engagement émotionnel, actifs préférés, croire tout savoir, trader à l'intuition, mal gérer pression et pertes ET gains, effet de groupe/moutons, trader par ennui, moyenner à la baisse sur position perdante, technique des 5 secondes pour décider). Catalogue mindset."
+      },
+      {
+        "nom": "Statistique de base en bourse 50/50",
+        "explication": "Affirmation marketing : hausse 50% / baisse 50%. Sert d'accroche ('comment obtenir une miette du gâteau durablement ?'), pas une base statistique exploitable."
+      },
+      {
+        "nom": "Technique des 5 secondes",
+        "explication": "Citée comme solution à la 'difficulté à faire des choix' : agir dans les 5 secondes pour couper l'hésitation. Astuce de décision, non détaillée."
+      },
+      {
+        "nom": "Plan d'action / test sur 10 jours",
+        "explication": "Boucle d'amélioration : identifier ton plus gros problème → décider quoi changer → tester le changement sur 10 jours → analyser les résultats. Cadre d'itération, pas de protocole de backtest chiffré."
+      }
+    ],
+    "regles_chiffrees": [
+      "Ratio Risk/Rendement (R:R) : éviter un ratio 'inférieur à 1,5' — présenté comme une erreur (donc viser R:R >= 1,5). Seule règle de trading chiffrée du document.",
+      "Répartition affichée : Mental du trader = 80% / Stratégie = 20% de la réussite.",
+      "Loi 80/20 : '80% de vos résultats en seulement 20% du temps'.",
+      "Tester un changement sur '10 JOURS' puis analyser les résultats (boucle plan d'action).",
+      "Amélioration continue recommandée : '15 min à 1h/jour'.",
+      "Croissance annuelle moyenne du marché citée : '+4,5%' (chiffre marketing, contexte macro).",
+      "Volumes journaliers Forex 2017 (marketing) : 5300 Milliards $ (Forex) ; 437 Milliards $ et 191 Milliards $ (actions / CFD) ; '6000 milliards de dollars échangés chaque jour'.",
+      "Statistique d'accroche : hausse 50% / baisse 50%.",
+      "Règles de gestion citées sans chiffre : mettre un STOP LOSS, se fixer un objectif de gains, money management 'strict', ne pas prendre 'trop de risques', ne pas moyenner à la baisse."
+    ],
+    "formules_sizing": [],
+    "journal_backtest": [
+      "Journal émotionnel (méthode TVM/TRADING) : pour chaque trade, noter — Pourquoi ai-je ouvert la position ? Pourquoi n'ai-je pas coupé plus tôt/plus tard ? Quelles décisions ai-je prises et pour quel résultat ? Qu'ai-je ressenti avant et pendant le trade ? Puis 3 questions de recadrage : que peut-il m'arriver de pire en cas de perte ? qu'est-ce que ça me prouve d'avoir raison ? que puis-je faire pour mieux faire ?",
+      "Backtesting cité comme levier de CONFIANCE ('augmenter votre confiance avec le backtesting manuel OU auto') mais AUCUNE méthodologie, aucune métrique (PF, DD, win rate, R) n'est donnée.",
+      "Boucle d'amélioration continue : analyser l'existant (UN SEUL problème à la fois) → corriger/améliorer sur des preuves → tester sur 10 jours → analyser. Cadre qualitatif, pas de KPI défini."
+    ],
+    "nouveau_vs_videos": [
+      "Rien de neuf sur le plan opérationnel/edge : ce deck n'apporte aucune stratégie, aucun setup, aucune règle d'entrée/sortie, aucun paramètre chiffré nouveau par rapport aux transcriptions vidéo. C'est un support d'événement (BOOT CAMP) purement mindset/motivation/développement personnel.",
+      "Le seul chiffre 'trading' (R:R >= 1,5) est un rappel de principe générique, non spécifique et déjà couvert ailleurs ; il est d'ailleurs très en-deçà du travail du projet (edge validé PF ~1.16, exits FIX 1R mesurés).",
+      "Confirme la tonalité coaching d'Alti (Triangle de la réussite, TVM, mindset riche/pauvre, 80/20) sans jamais descendre au niveau technique exploitable pour un EA/backtest.",
+      "Aucune donnée réutilisable pour le projet (pas de money-management chiffré, pas de % de risque par trade, pas de formule de sizing, pas de protocole de backtest)."
+    ],
+    "citations": [
+      "«Votre réussite dépend de votre psychologie — MENTAL DU TRADER 80% / STRATÉGIE 20%»",
+      "«...avoir un ratio RISK RENDEMENT inférieur à 1,5» (cité comme erreur à éviter)",
+      "«TESTE le changement sur 10 JOURS / ANALYSE les résultats»",
+      "«80% de vos résultats en seulement 20% du temps»",
+      "«Les émotions prennent le dessus et je crame tout mon capital»",
+      "«6000 Milliards de dollars échangés chaque jour !»",
+      "«MÉTHODE TVM : VISION / TRADING / MOTIVATION»",
+      "«The most dangerous distractions are the ones you love, but that don't love you back. - Warren Buffett»",
+      "«Améliorez en continu votre trading et vos habitudes de vie (15min à 1h/jour)»",
+      "«Ne pas chercher à manger le gâteau entier, seulement quelques miettes régulièrement»"
+    ],
+    "qualite": "pauvre_motivationnel",
+    "_type": "pdf_bootcamp"
+  },
+  {
+    "source": "Alti Trading — \"BOOT CAMP - Erika\" (Présentation_Erika_-_BOOT_CAMP.pdf.txt), deck de présentation daytrading Ichimoku, ~10 KB / 253 lignes extraites",
+    "resume": "Deck de présentation d'un \"BOOT CAMP week-end d'accélération\" animé par Erika (trader référent Alti Trading, ex-salariée en Suisse, formée chez Alti en 2018, référente en 2019). Le support est un mélange de storytelling (parcours salariée→trader) et d'un vrai cours technique structuré. Le coeur opérationnel = STRATÉGIE DAYTRADING sur ICHIMOKU KINKO HYO : les 6 paramètres de l'indicateur sont définis un par un (Tenkan, Kijun, Nuage Kumo, Senkou Span A, Senkou Span B, Chikou Span), puis les signaux d'entrée/sortie via cassures de Kijun et cassures de Tenkan (classés Valide / Non Valide / Risqué). Ajoute une technique de sortie par Points Pivots (1 pivot + 2 supports + 2 résistances), une check-list de convergence multi-UT avant entrée, un module money management (1% par trade, stop loss obligatoire, bannir le levier) et une démonstration de compounding (1%/jour vs 1%/mois). Se termine sur un tableau de choix de profil Day trading vs Swing trading. Contenu technique réel mais présenté en puces éparses de slides ; la partie mentale/parcours est motivationnelle (les \"5 étapes du trader\", \"80% mental / 20% stratégie\").",
+    "concepts": [
+      {
+        "nom": "Les 6 paramètres d'Ichimoku Kinko Hyo",
+        "explication": "Tenkan = point moyen du plus haut/plus bas des 9 dernières périodes (alerte santé/volatilité du mouvement). Kijun = point moyen sur 26 périodes (support/résistance majeur, signal principal d'entrée/sortie, avertit d'un retournement). Nuage Kumo = projeté à t+26, composé de SSA et SSB ; dernier support, cassure = changement de tendance, prix DANS le nuage = indécision ; haussier si SSA au-dessus de SSB, baissier si SSB au-dessus de SSA. Senkou Span A = moyenne Tenkan/Kijun, projetée +26 (équilibre court/moyen terme). Senkou Span B = point moyen haut/bas sur 52 périodes, projetée +26 (droite la plus forte d'Ichimoku, cassure confirme le changement de tendance). Chikou Span = clôture actuelle retardée de 26 périodes ('mémoire du marché', 'clé de voûte')."
+      },
+      {
+        "nom": "Signaux d'entrée : cassures de Kijun",
+        "explication": "Entrée à la cassure de Kijun quand la Tenkan est cassée en même temps ou avant. VALIDE : cassure franche de Kijun + Tenkan, sortie du nuage. NON VALIDE : cassure due seulement à la dynamique des prix, cassure faible/non franche. RISQUÉ : cassure en fin de tendance, Tenkan baissière."
+      },
+      {
+        "nom": "Signaux d'entrée : cassures de Tenkan",
+        "explication": "Entrée à la cassure de Tenkan en début ou milieu de tendance (signal fort). VALIDE : cassure de Tenkan haussière + bougie précédente qui fait une 'touchette' de Kijun + cassure S1 horaire (signal fort en début/milieu de tendance). NON VALIDE : cassure non franche, Tenkan et Kijun plates, fin de tendance (faux signaux). RISQUÉ : cassure Kijun PUIS Tenkan (probabilité plus faible), Tenkan/Kijun plates, Kijun baissière, prix n'a pas cassé les derniers plus hauts."
+      },
+      {
+        "nom": "Sortie par Points Pivots",
+        "explication": "Indicateur à 5 niveaux (1 pivot + 2 supports + 2 résistances), calculable sur n'importe quelle UT. Au-dessus du PP : achat à privilégier ; au-dessous : vente à privilégier. Sert d'objectifs fiables connus à l'avance (paliers de validation) et de sécurisation en cas de retournement."
+      },
+      {
+        "nom": "Les 5 phases / étapes du trader",
+        "explication": "Modèle de progression psychologique : Phase 1-2 = débuts (non-respect du plan, overtrading) ; Phase 3 = stagnation ; Phases 4-5 = premiers gains. Sert à 'savoir dans quelle phase on se situe' pour agir en conséquence."
+      },
+      {
+        "nom": "Plan de trading en 5 parties",
+        "explication": "P1 = routine de début de séance ; P2 = règles de money management ; P3 = règles de la stratégie gagnante ; P4 = règles d'ouverture d'un trade (achat/vente) ; P5 = règles de clôture des trades."
+      },
+      {
+        "nom": "Profil Day trading vs Swing trading",
+        "explication": "Day trading : générer des revenus réguliers, petit capital (<5.000€), besoin de 30 min à 2h par séance, exige discipline/respect des règles. Swing trading : faire fructifier son capital chaque mois, capital ≥5.000€, plus relax/moins stressant, 30 min par semaine suffisent."
+      },
+      {
+        "nom": "Répartition mental / stratégie",
+        "explication": "'80% de votre réussite dépend de votre MENTAL', 20% stratégie — thèse psychologique centrale du deck (couper vite les pertes, laisser courir les gains, ne pas rentrer sur frustration/impulsion/ennui)."
+      }
+    ],
+    "regles_chiffrees": [
+      "Risque par trade : 1% du capital par trade (question ouverte : 'est-ce possible de mettre plus de 1% si on est rentable ?' — posée mais non chiffrée dans le texte)",
+      "Exemple DAX 30 : capital 1 000 euros → 1% = 10 euros",
+      "Perte journalière : 'se fixer une perte journalière' (règle citée, montant non chiffré)",
+      "Seuil d'arrêt psychologique : '3 trades perdants / gagnants consécutifs'",
+      "Durée de session : 'Trader 1h - 1h30 maximum'",
+      "Profil day trading : besoin de 30 minutes à 2h par séance ; petit capital 'moins de 5.000€'",
+      "Profil swing trading : capital 'd'au moins 5.000 €' ; '30 minutes par semaine suffisent'",
+      "Ichimoku Tenkan = 9 dernières périodes (9 bougies)",
+      "Ichimoku Kijun = 26 dernières périodes (26 bougies)",
+      "Ichimoku Nuage Kumo / Chikou / projections = décalage de 26 périodes (t+26 ou -26)",
+      "Ichimoku Senkou Span B = 52 dernières périodes",
+      "Timing d'entrée : 'Entrer en position 5 secondes avant la clôture de la bougie'",
+      "Sortie fractionnée : 'Sortir de position en plusieurs fois (70% - 30%)'",
+      "Check-list convergence : 'Si 3 UT sont convergentes = forte probabilité ; si 3 UT divergentes = faible probabilité'",
+      "Money management : réinvestir 100% de ses gains",
+      "Compounding 1% par mois : capital départ 1000€ → après 12 mois 1126,83€ → gains +126,83€ → rentabilité +12,68%",
+      "Compounding 1% par jour : capital départ 1000€ → après 12 jours 1126,83€ → après 1 an 12 032,16€ → gains +11 032,16€ → rentabilité +1103% ; 'par mois : +22%'",
+      "Capital de départ conseillé en réel : 20 000 euros / 1 000 euros ('débuter avec un petit capital')",
+      "Paliers de capital évoqués pour 'vivre du trading' : 20 000€ / 50 000€ / 100 000€",
+      "Répartition réussite : 80% mental / 20% stratégie",
+      "Allocation : '1% de capital par trade, que faire des 99% restants ?' (question posée sur l'utilité de les laisser chez le courtier — non résolue dans le texte)"
+    ],
+    "formules_sizing": [
+      "Taille de position (risque fixe) : 1% du capital par trade. Exemple explicite : DAX 30, capital 1 000€ → risque = 1% = 10€ par trade. Sert à plafonner la perte par trade et à dimensionner la position via le stop.",
+      "Compounding mensuel (intérêts composés à 1%/mois) : 1000€ × (1,01)^12 = 1126,83€ sur 12 mois, soit +12,68%/an. Illustre l'effet du réinvestissement de 100% des gains à cadence mensuelle.",
+      "Compounding journalier (1%/jour) : 1000€ × (1,01)^12 = 1126,83€ en 12 jours ; extrapolé à ~1 an → 12 032,16€ (+1103%), équivalent ~+22%/mois. Sert à démontrer la puissance (théorique) du réinvestissement quotidien. NB : chiffre marketing, ne modélise ni pertes ni drawdown ni coûts.",
+      "Règle de money management (3 règles verbatim) : 1) calculer le risque AVANT d'ouvrir une position et bannir l'effet de levier ; 2) toujours utiliser un STOP LOSS à l'ouverture ; 3) le money management = ensemble des règles de gestion du risque/capital. (Pas de formule R:R ni de multiple R fourni dans le support.)"
+    ],
+    "journal_backtest": [
+      "Aucun journal de trading structuré ni méthodologie de backtest n'est enseigné dans ce support (pas de colonnes de suivi, pas de KPI de type PF/win-rate/expectancy/drawdown, pas de protocole out-of-sample).",
+      "Le plus proche d'une trace opérationnelle = le 'Plan de trading en 5 parties' (routine de séance, money management, stratégie, règles d'ouverture achat/vente, règles de clôture) — c'est un cadre de discipline, pas un journal chiffré.",
+      "Check-list pré-trade fournie (à cocher avant chaque entrée) : (1) analyser la convergence des marchés — 3 UT convergentes = forte probabilité, 3 UT divergentes = faible ; (2) vérifier l'absence d'annonce économique pendant la session ; (3) analyser le sens du marché — achat si prix au-dessus du nuage, vente si prix en dessous ; (4) analyser les obstacles possibles sur les UT supérieures ; (5) n'entrer que sur cassure de Kijun (Tenkan cassée avant/en même temps) ou cassure de Tenkan en début/milieu de tendance."
+    ],
+    "nouveau_vs_videos": [
+      "Apporte un cours Ichimoku spécifique et paramétré (9 / 26 / 52 / décalage 26) avec le rôle détaillé de chacun des 6 tracés — matériel technique concret, pas seulement du discours.",
+      "Apporte une TAXONOMIE de qualité de signal propre à Ichimoku : cassures de Kijun et cassures de Tenkan classées Valide / Non Valide / Risqué avec les conditions précises de chaque cas (touchette de Kijun, cassure S1 horaire, franchise de la cassure, position dans la tendance).",
+      "Apporte la technique de sortie par Points Pivots (5 niveaux, biais achat/vente selon PP) comme méthode d'objectif et de sécurisation.",
+      "Apporte des micro-règles d'exécution opérationnelles : entrer 5 secondes avant la clôture de bougie, sortie fractionnée 70%/30%, ne pas re-rentrer immédiatement après une position, trader 1h-1h30 max, ne rentrer que sur signaux forts.",
+      "ATTENTION — la valeur ajoutée réelle par rapport aux transcriptions vidéo ne peut pas être confirmée ici : je n'ai pas eu accès aux transcriptions vidéo dans cette tâche. Sous réserve, les règles de money management (1% par trade, stop loss obligatoire, bannir le levier, réinvestir 100%, exemples de compounding 1%/jour et 1%/mois, capitaux 20k/50k/100k, split day/swing 5.000€) sont probablement redondantes avec un cours généraliste et à dédupliquer côté orchestrateur.",
+      "Le compounding 1%/jour → +1103%/an est un chiffre marketing non réaliste (n'intègre ni pertes, ni jours sans trade, ni coûts, ni drawdown) : à traiter comme argument commercial, pas comme edge mesurable."
+    ],
+    "citations": [
+      "'80% votre réussite dépend de votre MENTAL !' (80% mental / 20% stratégie)",
+      "'1% par jour — Capital de départ : 1000€ — Après 12 jours : 1126,83€ — Après 1 an : 12 032,16€ — Gains : +11032,16€ — Rentabilité : +1103% — par mois : +22%'",
+      "'1% par mois — Capital de départ : 1000€ — Après 12 mois : 1126,83€ — Gains : +126,83€ — Rentabilité : +12,68%'",
+      "'DAX 30 - capital : 1 000 euros - 1% de son capital = 10 euros'",
+      "'Les 3 règles de base pour un Money Management efficace : 1 Calculer le risque avant d'ouvrir une position et bannir l'effet de levier ; 2 Toujours utiliser un STOP LOSS quand vous ouvrez un trade ; 3 [définition]'",
+      "'Entrer en position 5 secondes avant la clôture de la bougie'",
+      "'Sortir de position en plusieurs fois (70% - 30%)'",
+      "'Si 3 UT sont convergents : forte probabilité / Si 3 UT sont divergents : faible probabilité'",
+      "'Trader 1h - 1h30 maximum' ; 'Ne pas re-rentrer après une position' ; 'Prendre moins de trade, privilégier les forts signaux'",
+      "'Tenkan : point moyen du plus haut et du plus bas des 9 dernières périodes' ; 'Kijun : ... 26 dernières périodes' ; 'Senkou Span B : ... 52 dernières périodes' ; 'Chikou Span : clôture des prix actuels retardée de 26 périodes'",
+      "'Day trading : moins de 5.000€, 30 minutes à 2h par séance' / 'Swing trading : au moins 5.000€, 30 minutes par semaine suffisent'",
+      "'Se fixer une perte journalière' ; 'Ne plus déplacer le STOP' ; 'Ne plus attendre que le STOP soit touché'"
+    ],
+    "qualite": "moyen",
+    "_type": "pdf_bootcamp"
+  },
+  {
+    "source": "Alti Trading — \"BOOT CAMP - Francois\" (deck PDF Analyse Technique, ~13 KB, type pdf_bootcamp)",
+    "resume": "Deck de présentation d'un \"week-end d'accélération\" en ANALYSE TECHNIQUE animé par François (ex-prof de maths devenu trader chez Alti Trading). Structure : (1) parcours personnel/motivationnel, (2) \"pourquoi vos résultats stagnent\" (4 questions d'introspection), (3) fondamentaux d'analyse technique sans indicateurs (chandeliers japonais : dojis, figures de continuation et de retournement), (4) la tendance et ses secrets (3 tendances, théorie de Dow, lignes de tendance, 5 phases d'une tendance), (5) analyse multi-unités de temps (M15/H1/H4 avec table de conclusions), (6) stratégie de trading en range \"DTP\" avec placement SL/TP et paramètres, (7) macroéconomie et horaires de trading, (8) résumé + 6 étapes d'une bonne analyse technique. C'est un support pédagogique d'analyse technique classique (chartisme + chandeliers + multi-timeframe + gestion du range), orienté débutant/intermédiaire. Aucune formule de sizing, aucun R:R chiffré, aucun % de risque précis, aucune méthodo de backtest. Contenu opérationnel réel sur le range et le multi-UT, mais noyé dans du chartisme générique et une partie parcours motivationnelle.",
+    "concepts": [
+      {
+        "nom": "4 questions de post-mortem d'un trade stagnant",
+        "explication": "Cadre d'introspection : (1) avais-tu bien identifié le sens de la tendance à l'entrée, quel était ton niveau de certitude, qu'est-il arrivé à la tendance en cours de journée (retournement tardif ou tendance fausse dès l'activation) ; (2) y a-t-il eu un élément externe / news économique ayant renversé la tendance ; (3) quel a été le dynamisme (volumes) de la journée (journée dynamique vs plate) ; (4) [4e question tronquée dans l'extrait]. Conclusion : si tu te reconnais, la solution est d'améliorer ton analyse technique."
+      },
+      {
+        "nom": "Analyse technique sans indicateurs (price action pure)",
+        "explication": "Thèse du deck : pas besoin d'indicateur technique ; on se focalise sur la base d'un actif, son prix, pour filtrer les faux signaux et prévoir les meilleurs moments pour trader. L'AT donne un signal d'entrée ET de sortie, s'appuie sur la psychologie de masse."
+      },
+      {
+        "nom": "Chandeliers japonais — le Doji et ses variantes",
+        "explication": "Doji = ouverture égale à clôture, signe d'hésitation forte. Cinq variantes : Doji en croix = signal baissier dans une tendance haussière ; Doji en croix inversée = signal haussier dans une tendance baissière ; Doji porteur d'eau = hésitation totale ; Doji dragon = retournement haussier dans une tendance baissière ; Doji pierre tombale = retournement baissier dans une tendance haussière."
+      },
+      {
+        "nom": "Figures de continuation",
+        "explication": "Trois méthodes ascendantes/descendantes (important que la dernière bougie casse le dernier plus haut) ; structure 'en dessous de plat' (analogue aux trois méthodes) ; ligne de séparation haussière/baissière (préférable d'attendre une confirmation pour la séparation haussière)."
+      },
+      {
+        "nom": "Figures de retournement",
+        "explication": "Marteau (retournement haussier en phase baissière, renforcé si corps vert) et Pendu (retournement baissier en phase haussière, renforcé si corps rouge) ; Avalements (vert = départ tendance haussière, rouge = départ baissière) ; Harami (2e bougie entièrement incluse dans la 1re, inverse de l'avalement) ; Marteau inversé (retournement haussier) et Étoile filante (retournement baissier)."
+      },
+      {
+        "nom": "Les 3 tendances + théorie de Dow",
+        "explication": "Haussière = points hauts et bas de plus en plus hauts ; baissière = points hauts et bas de plus en plus bas ; range = pas de direction. Dow : tendance haussière = un point plus haut que le plus haut précédent, suivi d'un plus bas plus haut que le plus bas précédent."
+      },
+      {
+        "nom": "Les 5 phases d'une tendance",
+        "explication": "Phase 1 = range ; Phase 2 = début de tendance (probabilité de réussite ÉLEVÉE) ; Phase 3 = milieu de tendance (probabilité MOYENNE/ÉLEVÉE) ; Phase 4 = fin de tendance (probabilité MOYENNE/FAIBLE) ; Phase 5 = consolidation ou nouvelle tendance (besoin d'une nouvelle analyse de marché). Objectif : nouvelle résistance."
+      },
+      {
+        "nom": "Analyse multi-unités de temps (UT-0 / UT+1 / UT+2)",
+        "explication": "La tendance d'une UT courte n'est pas forcément celle d'une UT grande (ex. M15 baissier, H1 baissier, H4 haussier). On analyse sur 3 UT : UT de trading (M15) + UT+1 (H1) + UT+2 (H4). Plus les 3 UT sont alignées, plus la tendance est fortement marquée ; certaines combinaisons sont des situations à ÉVITER (voir règles chiffrées)."
+      },
+      {
+        "nom": "Stratégie DTP de trading en range",
+        "explication": "3 règles : (1) identifier les niveaux techniques (support = borne basse, résistance = borne haute) ; (2) identifier la tendance de fond long terme (hausse ou baisse) ; (3) positionner SL/TP. Le range dangereux = prix rebondit trop vite entre les bornes ; range acceptable = prix navigue tranquillement. Garder les 'Warning' activés, rester prudent, éviter si on ne le sent pas."
+      },
+      {
+        "nom": "Cassure + pull back",
+        "explication": "La meilleure chose à faire face à un range est finalement d'attendre la cassure d'une borne PUIS le pull back (retour sur le niveau cassé) avant d'entrer, plutôt que de trader à l'intérieur du range."
+      },
+      {
+        "nom": "Gestion de la macroéconomie",
+        "explication": "Suivre un calendrier économique (ForexFactory en anglais, Investing.com en français), rester attentif aux nouvelles éco/politiques (faillite, événement politique, guerre). Pour débuter : éviter de trader pendant les news importantes, ne regarder que les news importantes, se concentrer sur EUR/USD/GBP/YEN ; une fois maîtrisé, profiter des tendances générées par les news."
+      },
+      {
+        "nom": "Horaires de trading (sessions)",
+        "explication": "Sessions présentées en heure de Paris : Sydney, Tokyo, Singapour, bourses européennes, Londres et New York. Londres et New York sont les fenêtres à privilégier (voir parts de volume chiffrées)."
+      },
+      {
+        "nom": "6 étapes d'une bonne analyse technique",
+        "explication": "(1) Analyser les UT supérieures (D1, H4, H1, m15, m5, m1) et valider la tendance ; (2) analyser figures de chandeliers + figures chartistes sur m15/m5/m1 ; (3) repérer les niveaux techniques via droites de tendance, Fibonacci et chandeliers ; (4) début de session : appliquer la stratégie DTP ; (5) prendre conscience des news économiques importantes ; (6) fin de session : analyser sa session via journal de trading (captures d'écran, vidéos, enregistrements audio)."
+      }
+    ],
+    "regles_chiffrees": [
+      "Ligne de tendance : 3 contacts minimum nécessaires pour la valider",
+      "Trading en range — limite de pertes consécutives : arrêter après 3 pertes (ex. mettre une limite de 3 trades perdants) pour limiter la perte de capital",
+      "Bourse de Londres = 35% des volumes FOREX",
+      "Bourse de New York = 20% des volumes FOREX",
+      "5 phases d'une tendance ; Phase 2 (début) = proba de réussite ÉLEVÉE ; Phase 3 (milieu) = MOYENNE/ÉLEVÉE ; Phase 4 (fin) = MOYENNE/FAIBLE",
+      "3 tendances (haussière / baissière / range) ; analyse sur 3 UT (UT-0 = M15, UT+1 = H1, UT+2 = H4)",
+      "6 étapes d'une bonne analyse technique ; 4 questions de post-mortem",
+      "Parcours : ~5 ans d'études (2011), 1er job ingénieur (2016), prof de maths (2017) avec salaire de 1469,88€ et 200 euros d'essence ; formation PRA juillet 2017 ; rejoint Alti Trading mars 2019"
+    ],
+    "formules_sizing": [],
+    "journal_backtest": [
+      "Journal de trading évoqué uniquement à l'étape 6 (fin de session) : consigner via captures d'écran, vidéos ou enregistrements audio, plus 'impressions'. Aucune colonne ni KPI défini, aucun format structuré.",
+      "Aucune méthodologie de backtest enseignée dans ce support."
+    ],
+    "nouveau_vs_videos": [
+      "Table de décision multi-UT explicite (M15/H1/H4) : classe chaque combinaison de tendances en 'faiblement / moyennement / fortement marquée' et désigne 2 combinaisons comme 'situations à ÉVITER' (ex. M15 haussier + H1 neutre + H4 baissier = retournement potentiel en cours ; M15 haussier + H1 baissier + H4 baissier = consolidation en tendance de fond baissière, et symétriques). Grille de confluence directionnelle utilisable telle quelle.",
+      "Paramétrage opérationnel spécifique au range (stratégie DTP) : risque par trade TRÈS faible en range, cap de 3 pertes consécutives, SL sur les bornes (basse et haute) placé rapidement et trade bien suivi, et surtout NE PAS utiliser le breakeven en range (réduirait les chances de réussite) — recommandation contre-intuitive et concrète.",
+      "Placement fin SL/TP en range asymétrique : si tendance de fond haussière et trade long dans le range, SL légèrement SOUS la borne basse, TP placé SOUS la borne haute (pas sur la borne, pour sécuriser la sortie avant le rejet).",
+      "Chiffres de parts de volume FOREX par session (Londres 35%, New York 20%) — donnée factuelle chiffrée pour prioriser les fenêtres horaires.",
+      "Taxonomie fine des chandeliers (5 types de doji nommés avec leur signal directionnel, avalements/harami/marteau/pendu/marteau inversé/étoile filante) — utile comme référentiel de nommage, mais standard.",
+      "Rien d'autre de véritablement neuf côté edge : le reste (3 tendances, Dow, 3 contacts pour une trendline, éviter les news, ForexFactory/Investing, Fibonacci, 5 phases) est du chartisme générique probablement déjà couvert par les transcriptions vidéo. Aucun apport sur le sizing chiffré, le R:R, ni le backtest."
+    ],
+    "citations": [
+      "'3 contacts minimum sont nécessaires pour valider une ligne de tendance !'",
+      "'Le Risque par Trade doit être très faible quand on est en range pour limiter l'exposition du capital.'",
+      "'Vous devez limiter le nombre de trades perdants, en mettant une limite (3 par exemple) pour arrêter après 3 pertes'",
+      "'Ne pas utiliser la technique du Breakeven car cela va réduire encore vos chances de réussir vos trades.'",
+      "'Le STOP LOSS doit être positionné légèrement en-dessous de la BORNE BASSE ... Le TAKE PROFIT doit être positionné en-dessous de la BORNE HAUTE'",
+      "'Finalement la meilleure chose à faire est d'attendre la cassure puis le pull back'",
+      "'BOURSE DE LONDRES (35% des volumes FOREX) ... BOURSE DE NEW YORK (20% des volumes FOREX)'",
+      "'La tendance sur une UT courte n'est pas nécessairement la tendance de l'UT grande… En H1, la tendance est baissière Alors qu'en H4, la tendance est haussière'",
+      "'HAUSSIÈRE / NEUTRE / BAISSIÈRE : Situation à éviter car retournement potentiellement en cours'",
+      "'Pas besoin d'indicateur technique pour faire une bonne analyse technique.'",
+      "'2017 - 1469,88€ comme salaire avec 200 euros d'essence …'"
+    ],
+    "qualite": "moyen",
+    "_type": "pdf_bootcamp"
+  },
+  {
+    "source": "Alti Trading — \"BOOT CAMP - Viken\" (Présentation_Viken_-_BOOT_CAMP.pdf.txt, deck de présentation, ~4 KB / 107 lignes)",
+    "resume": "Deck de présentation d'un week-end \"Boot Camp\" animé par Viken, trader pour compte propre depuis 2006, spécialiste du SWING TRADING sur ACTIONS US (pas du forex ni de l'algo). Thèse centrale : on ne peut PAS prédire les marchés, donc on construit une \"stratégie intemporelle\" en deux volets — (1) investir sur des actifs à potentiel haussier, (2) se couvrir contre le risque de marché — via une allocation 50% actions haussières / 50% couverture (obligations d'État long terme, ETF TLT). La sélection d'actions repose sur l'univers S&P 500 filtré par une stratégie Value fondée sur le ratio Book/Market (B/M). Le deck présente un track record annuel 2006-2018 (portefeuille vs S&P 500) et une seconde partie \"VOS QUESTIONS\" qui n'est qu'une liste d'intitulés de questions (broker, cryptos, calendrier économique, etc.) SANS réponses transcrites. Aucune règle d'exécution (entrées/sorties précises), aucun sizing, aucun stop, aucune méthodo de journal/backtest. Contenu conceptuel (allocation + value investing) plus qu'opérationnel.",
+    "concepts": [
+      {
+        "nom": "Stratégie intemporelle (2 volets)",
+        "explication": "Refus de prédire le marché. On combine (1) investir sur des actifs à potentiel haussier et (2) se couvrir contre le risque de marché. Objectif : robustesse quel que soit le régime."
+      },
+      {
+        "nom": "Allocation 50/50",
+        "explication": "Répartition du capital : 50% actions haussières / 50% couverture. C'est le cœur opérationnel du deck (la seule 'règle' de répartition donnée)."
+      },
+      {
+        "nom": "Couverture par obligations d'État long terme (TLT)",
+        "explication": "La poche couverture est investie en obligations d'État long terme via l'ETF TLT (iShares 20+ Year Treasury Bond), présenté comme décorrélé/anti-corrélé du SP500 en cas de crise (illustré par des graphes TLT vs SP500)."
+      },
+      {
+        "nom": "Risque de marché & stat des '40 meilleurs jours'",
+        "explication": "Argument que le timing est vain : rater les 40 meilleures séances sur 20 ans (~2 jours/an) fait chuter la perf du CAC 40 de 10,01%/an à 1,6%/an. Justifie de rester investi + couvert plutôt que de prédire."
+      },
+      {
+        "nom": "Sélection Value par le ratio B/M",
+        "explication": "Sur l'univers S&P 500, filtrage Value via ratio Book/Market. B = book value (valeur nette comptable = Actifs - Dettes = valeur réelle). M = market value (capitalisation = nb d'actions en circulation × cours le plus récent = valeur estimée par le marché). Permet de comparer des sociétés de tailles différentes et de juger si le marché les évalue correctement."
+      },
+      {
+        "nom": "Lecture du B/M",
+        "explication": "B/M élevé = prix bas = action sous-évaluée (à acheter) ; B/M faible = prix haut = action sur-évaluée. Détection des sociétés sur/sous-estimées par le marché."
+      },
+      {
+        "nom": "Swing trading actions US / compte propre",
+        "explication": "Positionnement de l'intervenant : trader compte propre depuis 2006, spécialiste swing sur actions américaines. Horizon swing (pas day/scalp), marché actions US."
+      }
+    ],
+    "regles_chiffrees": [
+      "Allocation portefeuille : Actions haussières 50% / Couverture 50%",
+      "Stat INSEE : en retirant les 40 meilleures journées de cotation (~2 jours/an), la performance annuelle moyenne du CAC 40 sur 20 ans passe de 10,01 %/an à 1,6 %/an (citée 2 fois dans le deck)",
+      "Couverture = ETF TLT (iShares 20+ Year Treasury Bond)",
+      "Univers de sélection = S&P 500",
+      "Track record — Moyenne annuelle 2006-2018 : Portefeuille 22,06 % vs S&P 500 7,02 % (écart moyen +15,04 %)",
+      "2006 : Portef. 44,37 / S&P 13,62 / écart 30,75",
+      "2007 : 14,36 / 3,53 / 10,83",
+      "2008 : -8,24 / -38,49 / 30,25 (année de crise : portef. limite la perte)",
+      "2009 : 5,78 / 23,45 / -17,67 (année où le portef. sous-performe fortement)",
+      "2010 : 41,84 / 12,78 / 29,06",
+      "2011 : 19,22 / 0 / 19,22",
+      "2012 : 35,33 / 13,41 / 21,92",
+      "2013 : 38,3 / 29,6 / 8,7",
+      "2014 : 32,44 / 11,39 / 21,05",
+      "2015 : 12,45 / -0,73 / 13,18",
+      "2016 : 4,7 / 9,54 / -4,84 (2e année de sous-performance)",
+      "2017 : 38,18 / 19,42 / 18,76",
+      "2018 : 8,02 / -6,24 / 14,26",
+      "Trader pour compte propre depuis 2006"
+    ],
+    "formules_sizing": [
+      "Ratio B/M = Book value / Market value (formule de sélection value, PAS de sizing de position)",
+      "Book value (B) = Actifs (ce que la société possède) − Dettes (ce qu'elle doit)",
+      "Market value (M) = Nombre d'actions en circulation × Cours le plus récent",
+      "Écart de performance (colonne du track record) = Performance Portefeuille − Performance S&P 500 (ex. 2006 : 44,37 − 13,62 = 30,75)",
+      "AUCUNE formule de taille de position, de risque par trade, de R multiple, ni d'objectif de gain n'est présente dans ce support."
+    ],
+    "journal_backtest": [
+      "Aucune méthodologie de journal de trading ni de protocole de backtest n'est enseignée.",
+      "Le seul élément quantifié est un track record annuel présenté (2006-2018) comparant le portefeuille au S&P 500, colonnes : Année / Performance Portefeuille / Performance S&P500 / Écart — mais sans détail de méthode de calcul, d'échantillon, de coûts, ni de reproductibilité."
+    ],
+    "nouveau_vs_videos": [
+      "Domaine ENTIÈREMENT différent des transcriptions vidéo du projet (forex/algo, CHoCH, AlphaGo/sweep, EA MT5) : ici c'est du SWING sur ACTIONS US + investissement Value. Non transposable directement à l'edge forex/algo.",
+      "Idée de couverture structurelle par allocation 50/50 avec obligations d'État long terme (TLT) anti-corrélées aux actions — un angle 'hedge de portefeuille' qui rejoint conceptuellement le pilier du projet 'flux décorrélés / portefeuille multi-flux', mais sur une autre classe d'actifs (bonds vs devises).",
+      "Sélection fondamentale Value (ratio B/M sur S&P 500) : totalement absent des vidéos, qui sont techniques/mécaniques. Non pertinent pour un EA forex.",
+      "Argument statistique '40 meilleurs jours' (CAC 40 : 10,01%→1,6%) contre le market timing — cohérent avec la posture 'ne pas prédire' du projet mais appliqué à du buy&hold actions.",
+      "N'apporte RIEN d'opérationnel au système forex/algo : ni règle d'entrée/sortie, ni sizing, ni gestion du risque par trade, ni méthodo de backtest costé. C'est un deck commercial/pédagogique de niveau introductif."
+    ],
+    "citations": [
+      "« Comment gagner en bourse sans avoir besoin de prédire l'avenir ? »",
+      "« Une stratégie intemporelle : 1 – Investir sur des actifs ayant un potentiel haussier / 2 – Se couvrir contre le risque de marché »",
+      "« Répartition entre les 2 classes : Actions haussières 50% / Couverture 50% »",
+      "« Obligations d'Etat Long Terme — TLT : iShares 20+ Year Treasury Bond »",
+      "« En retirant les 40 meilleures journées de cotation (2 jours/an), la performance annuelle moyenne du CAC 40 sur 20 ans passe de 10,01 %/an à 1,6 %/an »",
+      "« B/M élevé = prix de l'action bas, action sous-évaluée ; B/M faible = prix de l'action haut, action sur-évaluée »",
+      "« B : Book value (valeur nette comptable) = Actifs – Dettes ; M : Market value (capitalisation boursière) = Nombre d'actions en circulation × Cours le plus récent »",
+      "« Moyenne : Portefeuille 22,06 / S&P500 7,02 / Écart 15,04 » (2006-2018)",
+      "« Trader pour compte propre depuis 2006, Spécialiste Swing Trading actions US »"
+    ],
+    "qualite": "moyen",
+    "_type": "pdf_bootcamp"
+  },
+  {
+    "source": "Supports - BOOSTER MON PATRIMOINE.pdf.txt (Alti Trading, formation \"Booster Mon Patrimoine\", 6 modules, type pdf_support ~34 KB)",
+    "resume": "Support de cours d'Alti Trading dédié à l'investissement en ACTIONS via PEA/Compte-titres (marché actions cash, pas Forex/CFD), en swing trading sur unité de temps journalière. C'est une méthode discrétionnaire manuelle « BMP » présentée comme « automatisée » au sens où l'analyse graphique et l'exécution sont assistées par ProRealTime + ordres programmés (pas d'algo/EA). Structure : Module 1 intro ; Module 2 fondamentaux (choix support fiscal PEA vs CTO, courtier en ligne, ProRealTime, tendance, UT journalière, 3 règles d'or) ; Module 3 stratégie des « 2M » (croisement/rebond prix sur MM50 filtré par MM200, sorties, objectifs) ; Module 4 gestion du risque (stop loss, breakeven, position sizing via « CALCULATRICE BMP », pyramidalisation, intérêts composés, séance boursière, gaps/mèches, sélection d'actions, alertes) ; Module 5 quiz 20 questions ; Module 6 conclusion. Contenu essentiellement PÉDAGOGIQUE/QUALITATIF : peu de chiffres durs, la plupart des « réglages » (MM50/MM200, risque 1-2 %) sont classiques. Aucune preuve de performance, aucun backtest, aucune espérance mesurée — c'est du matériel de formation grand public, pas une spec d'edge. Domaine (actions/PEA long, swing D1) hors du périmètre du projet (Forex/XAU intraday-H4 sur MT5).",
+    "concepts": [
+      {
+        "nom": "Stratégie des « 2M » (cœur de la méthode)",
+        "explication": "Deux moyennes mobiles combinées : MM200 = filtre de TENDANCE DE FOND (on ne trade QUE si prix au-dessus / tendance haussière), MM50 = signal d'ENTRÉE et de SORTIE. But affiché : identifier la vraie tendance, supprimer les faux signaux. C'est un système de suivi de tendance long-only classique (croisement/pullback sur MM), rien de propriétaire."
+      },
+      {
+        "nom": "Règle du sens unique long-only",
+        "explication": "On ne garde QUE les tendances haussières (achat d'actions au comptant en PEA — pas de vente à découvert). Ne jamais anticiper un retournement."
+      },
+      {
+        "nom": "Unité de temps journalière (D1) comme référence unique",
+        "explication": "Le support hiérarchise les UT : M1/M5/M15/H1 = scalping/day trading rejetés (stress, faux signaux, non adaptés débutants) ; D1 = signaux fiables + opportunités suffisantes (le sweet spot) ; W1/M1 mensuel = trop lents, opportunités insuffisantes. Filtre de tendance de confirmation en hebdomadaire (W1)."
+      },
+      {
+        "nom": "Entrée : pente MM50 + croisement/rebond",
+        "explication": "Séquence : 1) repérer tendance haussière, 2) vérifier que la PENTE de la MM50 est haussière, 3) attendre le croisement OU le rebond du prix sur la MM (prix qui recroise/rebondit au-dessus de la MM50) = entrée valide."
+      },
+      {
+        "nom": "Sortie : cassure inverse de la MM sur clôture",
+        "explication": "On sort quand le prix casse la MM dans le sens inverse ; condition impérative = ATTENDRE LA CLÔTURE DE LA BOUGIE (D1) avant d'acter la cassure (évite les faux signaux intra-journée)."
+      },
+      {
+        "nom": "Objectif « dernier plus haut »",
+        "explication": "Fixer la cible de sortie au niveau du dernier plus haut. Avantage : gains conséquents ; inconvénient : risque de sortir trop tôt, avant une période de stagnation."
+      },
+      {
+        "nom": "Objectif « chiffre rond »",
+        "explication": "Les chiffres ronds (ex. 15€, 18€) agissent comme forts supports/résistances ; on place l'objectif juste avant. Avantage : gains « certains » ; inconvénient : sortie potentiellement trop tôt."
+      },
+      {
+        "nom": "Ordre à cours limité pour sortie auto",
+        "explication": "Programmer un ordre à cours limité à l'objectif (ex. sortie auto à 27€) pour sortir tout ou une partie de la position sans surveiller. Ordre de sortie = « ordre à cours limité »."
+      },
+      {
+        "nom": "Stop loss obligatoire à un niveau d'invalidation",
+        "explication": "Le stop est OBLIGATOIRE ; type d'ordre = « ordre à seuil de déclenchement ». Placé ni trop près (chasse aux stops) ni trop loin (rogne les gains), uniquement à un niveau technique d'invalidation du scénario."
+      },
+      {
+        "nom": "Breakeven (mise à zéro du risque)",
+        "explication": "Remonter le stop au prix d'ouverture de la position pour ne plus rien risquer. Quand : dès que le prix a parcouru au moins la « hauteur » entrée→stop (soit un gain égal au risque initial, ~1R). Présenté comme réduisant les pertes potentielles de 50 % / « risque à ZÉRO »."
+      },
+      {
+        "nom": "Pyramidalisation",
+        "explication": "Ajouter une 2e position (ou plus) sur la MÊME action UNIQUEMENT si la 1re est déjà sécurisée (breakeven). Séquence : prise position N°1 → breakeven N°1 → sur nouveau signal, sortir 2/3 de N°1 puis ouvrir N°2 → remonter le SL de N°1 au niveau de N°2 → sécuriser N°2, etc. Auto-financement de la nouvelle position, cumul de positions gagnantes."
+      },
+      {
+        "nom": "Intérêts composés (réinvestir 100 % des gains)",
+        "explication": "Réinvestir 100 % des gains chaque mois ; effet boule de neige illustré par 3 scénarios chiffrés (voir regles_chiffrees)."
+      },
+      {
+        "nom": "PEA vs Compte-Titres Ordinaire (optimisation fiscale)",
+        "explication": "PEA = exonération fiscale (après conditions de détention), plafond 150 000€, actions européennes/trackers/OPCVM éligibles, 1 par personne / 2 par foyer fiscal, retrait = clôture. CTO = pas de plafond, tous produits (actions, obligations, SICAV, FCP, trackers, dérivés), fonds toujours disponibles, mais fiscalisé. Le support pousse le PEA pour ne pas être imposé sur les gains."
+      },
+      {
+        "nom": "Courtier en ligne vs banque physique",
+        "explication": "Passer par une banque en ligne pour réduire les frais de courtage ~80 %. Banque physique ≈ 5× plus chère (voir chiffres)."
+      },
+      {
+        "nom": "ProRealTime comme outil",
+        "explication": "Plateforme recommandée pour : passer les ordres sur le graphique, faire l'analyse technique, établir des stratégies. Applications live : installation, remplissage de couleur prix/MM200 pour lire la tendance d'un coup d'œil, alertes, listes de suivi."
+      },
+      {
+        "nom": "Remplissage couleur prix/MM200",
+        "explication": "Astuce d'affichage : colorer la zone entre le prix et la MM200 pour identifier instantanément tendance haussière vs baissière."
+      },
+      {
+        "nom": "Gaps (haussier / baissier)",
+        "explication": "Gap haussier = ouverture au-dessus de tous les cours de la veille → renforce fortement la tendance haussière, très fréquent sur actions (manque de liquidité ou annonces type résultats). Gap baissier = ouverture sous tous les cours de la veille → alerte ponctuelle mais ne remet pas en cause la tendance de fond."
+      },
+      {
+        "nom": "Grandes mèches",
+        "explication": "Causes : annonce importante (résultats), test d'un support. Une grande mèche basse qui rejette un support donne de la force à la tendance haussière (effet « lance-pierre »)."
+      },
+      {
+        "nom": "Sélection d'actions (privilégier/négliger)",
+        "explication": "Privilégier : forts volumes, actions qui « répondent bien » aux moyennes mobiles, tendance haussière en UT hebdomadaire. Négliger : faibles volumes, actions erratiques (« partent dans tous les sens »), en correction/range, en tendance baissière."
+      },
+      {
+        "nom": "Séance boursière & ordres programmés",
+        "explication": "Structure de journée (Euronext) : pré-ouverture 7H15–9H00, séance 9H01–17H30, pré-clôture 17H30–17H35, fixing de clôture 17H35 ; lun–ven, aucun ordre exécuté le week-end. On programme ses ordres hors séance pour la séance suivante → « méthode en 10 minutes par semaine »."
+      },
+      {
+        "nom": "Alertes & liste de suivi",
+        "explication": "Créer des alertes (mail, SMS, app smartphone) + liste de suivi pour ne surveiller que les actions sélectionnées → permet d'investir en travaillant à temps plein."
+      },
+      {
+        "nom": "Psychologie / « trader comme un robot »",
+        "explication": "Traiter le trading comme une entreprise qui doit être profitable (Money Management strict), s'entraîner en DÉMO avant d'investir, objectif technique réaliste, sécuriser les positions dès que possible, ne pas être impatient."
+      }
+    ],
+    "regles_chiffrees": [
+      "Risque par position : « Généralement 1%, max : 2% » du capital (verbatim).",
+      "Position sizing = fonction de 3 facteurs : Taille du capital (ex : 1000€) × Risque maximum en % du capital ÷ Distance du Stop Loss.",
+      "Intérêts composés — scénario 1%/mois : capital départ 1000€ → après 12 mois 1126,83€, gains 126,83€, rentabilité annuelle 12,68%.",
+      "Intérêts composés — scénario 5%/mois : 1000€ → 1795,86€ après 12 mois, gains 795,86€, rentabilité annuelle 79,59%.",
+      "Intérêts composés — scénario 10%/mois : 1000€ → 3138,43€ après 12 mois, gains 2138,43€, rentabilité annuelle 213,84%.",
+      "Moyennes mobiles : MM50 (signal entrée/sortie) + MM200 (tendance de fond) ; remplissage couleur calé sur la MM200.",
+      "Breakeven déclenché lorsque le prix a atteint au moins la « hauteur en gains » = distance prix/stop loss (soit ~1R) ; réduit les pertes potentielles de 50%.",
+      "Pyramidalisation : sortir 2/3 de la position N°1 au nouveau signal d'achat avant d'ouvrir la position N°2.",
+      "Frais de courtage — banque physique : Crédit Agricole ~10€/ordre → 20€ l'aller-retour (achat + vente).",
+      "Frais de courtage — banque en ligne : Boursorama ~1,99€/ordre → 3,98€ l'aller-retour ; banque physique = 5 fois plus chère ; réduction des frais ~80%.",
+      "PEA : plafond de versement 150 000€ ; 1 ouverture par personne, 2 par foyer fiscal ; CTO : pas de plafond, nombre illimité.",
+      "Séance Euronext : pré-ouverture 7H15–9H00, séance 9H01–17H30, pré-clôture 17H30–17H35, fixing de clôture 17H35 ; lun–ven, rien le week-end.",
+      "Objectif chiffres ronds illustré : niveaux 15€ / 18€ ; exemple sortie auto (ordre à cours limité) à 27€.",
+      "Quiz de validation : 20 questions.",
+      "Objectif de progression affiché : « augmenter ses gains chaque mois » / méthode applicable « en 10 minutes par semaine »."
+    ],
+    "formules_sizing": [
+      "Formule de sizing NON écrite explicitement dans le support — elle est seulement décrite par ses 3 facteurs et déléguée à un outil (« CALCULATRICE BMP »). Facteurs listés verbatim : (1) Taille du capital = argent sur le compte (ex : 1000€) ; (2) Risque maximum souhaité = en % du capital (généralement 1%, max 2%) ; (3) Distance du Stop Loss = niveau de prix du SL.",
+      "Formule implicite reconstituée (standard, cohérente avec les 3 facteurs) : Nombre d'actions = (Capital × %risque) ÷ (Prix d'entrée − Prix du Stop Loss). Le montant risqué € = Capital × %risque ; la perte par action = distance entrée→stop. Le support ne donne pas cette équation ni de R-multiple ni de ratio R:R chiffré — pas de notion d'espérance/gain cible en R.",
+      "Aucune formule de R multiple, de gain cible en R, ni de ratio risque/rendement chiffré n'est fournie. Les objectifs de sortie sont géographiques (dernier plus haut / chiffre rond), pas exprimés en multiples du risque."
+    ],
+    "journal_backtest": [
+      "Aucun journal de trading structuré, aucune méthodologie de backtest, aucun KPI (PF, win rate, drawdown, espérance) n'est enseigné dans ce support.",
+      "Seule brique proche : recommandation de s'entraîner en compte DÉMO avant d'investir de l'argent réel, et de « voir son trading comme une entreprise qui doit être profitable » (Money Management strict) — c'est de l'exhortation, pas une procédure de mesure.",
+      "Le seul instrument de calcul mentionné est la « CALCULATRICE BMP » (outil de position sizing), pas un outil de suivi de performance ni de backtest.",
+      "Validation des acquis = quiz de 20 questions (pédagogie), pas suivi statistique de résultats."
+    ],
+    "nouveau_vs_videos": [
+      "Domaine NOUVEAU par rapport au projet (qui est Forex/XAU intraday-H4 sur MT5, edges CHoCH/AlphaGo) : ce support porte sur les ACTIONS au comptant, en PEA/CTO, swing trading long-only sur D1 via ProRealTime. Rien ne se transfère directement au périmètre MT5 verrouillé.",
+      "Apport fiscal/pratique inédit : comparatif PEA vs Compte-Titres (plafond 150 000€, exonération, 1/pers 2/foyer), optimisation frais courtier en ligne (~80% d'économie, banque physique 5× plus chère). Absent des travaux forex.",
+      "Système technique = MM50/MM200 croisement+pullback long-only, filtre W1, sorties sur cassure MM en clôture. C'est un trend-following classique différent du CHoCH/Order Block du projet, mais conceptuellement voisin (suivi de tendance sur clôture de bougie). N'AJOUTE PAS d'edge mesuré : aucun backtest, aucun chiffre de performance.",
+      "Spécificités actions utiles à connaître (mais non applicables au XAU/FX du projet) : gaps d'ouverture (fréquents sur actions, inexistants en continu FX), séance Euronext avec fixing, ordres programmés hors séance, sélection par volume.",
+      "Tables d'intérêts composés chiffrées (1/5/10%/mois → 12,68/79,59/213,84%/an) : illustration pédagogique du compounding — cohérent avec la thèse projet « croître = compounding × risque dosé », mais les cadences 5-10%/mois sont irréalistes/motivationnelles, pas un objectif mesuré.",
+      "Confirmation de règles déjà tenues pour acquises dans le projet, sans rien y ajouter : stop obligatoire à niveau d'invalidation, risque 1% (max 2%), breakeven à ~1R, sortie FIX au niveau technique (pas de runner sophistiqué) — cohérent avec le finding projet « FIX 1R domine, trailing/partiel rejetés ». Le partiel/pyramidalisation ici est affirmé sans preuve, à l'opposé du finding mesuré du projet.",
+      "VERDICT : quasi rien d'opérationnel de neuf pour le système MT5 du projet. Valeur = culture actions/PEA + rappel discipline. Redondant sur la gestion de risque, hors-sujet sur l'instrument."
+    ],
+    "citations": [
+      "« En % du capital. (Généralement 1%, max : 2%) »",
+      "« Un stop loss est OBLIGATOIRE pour sécuriser au maximum son trading. Le stop ne doit pas être placé trop près (chasse aux stops) ni trop loin (réduit le montant des gains). »",
+      "« Le stop doit être placé à un niveau technique d'invalidation de notre scénario et nulle part ailleurs. »",
+      "« Le breakeven consiste à remonter le Stop Loss au niveau du prix d'ouverture de la position […] Lorsque le prix a au moins atteint la hauteur en gains (prix/stop loss). »",
+      "« Pyramidaliser consiste à rentrer une deuxième position (ou plus) sur la même action uniquement si notre première position est sécurisée. »",
+      "« Sortir 2/3 de la position N°1 au signal d'achat »",
+      "« MM50 : Signal d'entrée et de sortie / MM200 : Tendance de fond »",
+      "« On attend la cassure inverse de la MM / Attendre la clôture de la bougie »",
+      "« 1% par mois → Après 12 mois : 1126,83 € / Gains : 126,83€ / Rentabilité annuelle : 12,68 % »",
+      "« 5% par mois → 1795,86 € / 795,86€ / 79,59 % » ; « 10% par mois → 3138,43 € / 2138,43€ / 213,84 % »",
+      "« Plafond de versement 150000€ » (PEA) ; « Une par personne, deux par foyer fiscal »",
+      "« Banque physique = 5 fois plus cher » ; « Mon secret pour réduire de 80% ses frais de courtage »",
+      "« Crédit Agricole : environ 10€ par ordre => Soit 20€, achat + vente » vs « Boursorama : environ 1,99€ par ordre => Soit 3,98€, achat + vente »",
+      "« Les chiffres ronds sont de forts supports et résistances, à ne pas négliger. » ; « Sortie automatique à 27€ »",
+      "« S'entraîner en DEMO avant d'investir son argent […] Voir son trading comme une entreprise qui doit être profitable et non comme un simple jeu »",
+      "« Ce sont des conseils et en aucun cas des recettes miracles pour devenir riche. Je ne saurais être en aucun cas tenu pour responsable des pertes que vous pourriez subir en Bourse. »",
+      "Séance : « 7H15 à 9H00 » pré-ouverture, « 9H01 à 17H30 » séance, « 17H30 à 17H35 » pré-clôture, « 17H35 » fixing de clôture"
+    ],
+    "qualite": "moyen",
+    "_type": "pdf_support"
+  },
+  {
+    "source": "Supports - DÉCUPLER MES REVENUS BOURSIERS.pdf.txt (support PDF de la formation Alti-Trading, 6 modules, ~922 lignes de texte extrait de slides)",
+    "resume": "Support de cours slides d'Alti-Trading \"Décupler mes revenus boursiers\", structuré en 6 modules : (1) Introduction/promesses, (2) Environnement de trading (plateformes Trading Station FXCM + ProRealTime, bases analyse technique : chandeliers japonais, tendances, lignes de tendance, supports/résistances), (3) Stratégie graphique = LE cœur, une méthode 100% Ichimoku Kinko Hyo : signal d'entrée sur cassure de la Kijun hors du nuage dans le sens du nuage, sortie sur cassure inverse de la Kijun, objectifs via Points Pivots, plus 5 pièges/faux signaux à éviter, (4) Sécurisation : placement du stop loss, breakeven, taille de position (money management), journal de trading, (5) Bonus quiz 20 questions, (6) Conclusion + upsell coaching. C'est une méthode discrétionnaire retail classique Ichimoku + Points Pivots + money management 1%, orientée indices (DAX) et Forex/CFD en day trading et swing. Le texte est du contenu de slides : squelettique par endroits (figures manquantes) mais les règles opérationnelles clés sont toutes présentes et chiffrées.",
+    "concepts": [
+      {
+        "nom": "Ichimoku Kinko Hyo (indicateur central)",
+        "explication": "Présenté comme l'indicateur 'parfait', suffisant à lui seul pour tendance, niveaux clés, entrées, objectifs et timing sur n'importe quel marché/UT. Composé de 5 droites : Tenkan (moyenne haut/bas 9 périodes, santé/volatilité du mouvement CT), Kijun (moyenne haut/bas 26 périodes, S/R majeur + signal principal d'entrée/sortie, avertit du retournement), Senkou Span A (moyenne Tenkan+Kijun projetée +26, S/R futurs), Senkou Span B (moyenne haut/bas 52 périodes projetée +26, droite la plus forte, confirme le changement de tendance), Chikou Span (clôture actuelle décalée -26 périodes, 'mémoire du marché', clé de voûte)."
+      },
+      {
+        "nom": "Nuage / Kumo",
+        "explication": "Zone entre SSA et SSB projetée dans le futur (t+26). Dernier support du marché ; sa cassure = changement de tendance. SSA au-dessus de SSB = nuage/tendance haussière ; SSB au-dessus de SSA = baissier ; prix DANS le nuage = indécision (ne pas trader)."
+      },
+      {
+        "nom": "Signal d'entrée Kijun",
+        "explication": "La cassure de la Kijun par les prix EN CLÔTURE indique un potentiel changement OU une continuation de tendance. C'est le signal d'entrée principal de la méthode."
+      },
+      {
+        "nom": "Chandeliers japonais",
+        "explication": "Base d'analyse : montant (vert/bleu) vs descendant (rouge/noir), corps = ouverture/clôture, mèches = plus haut/plus bas ; renseignent sur la psychologie des intervenants et l'essoufflement de tendance."
+      },
+      {
+        "nom": "Les 3 configurations de marché",
+        "explication": "Haussière (points bas de plus en plus hauts), baissière (points hauts de plus en plus bas), sans tendance/range (points hauts et bas confondus)."
+      },
+      {
+        "nom": "Lignes de tendance & S/R",
+        "explication": "Une ligne de tendance nécessite 3 contacts minimum pour être validée. Un support cassé devient résistance et inversement. Importance des chiffres ronds (10, 15...) comme niveaux psychologiques."
+      },
+      {
+        "nom": "Points Pivots (PP)",
+        "explication": "Indicateur d'objectifs automatiques : 5 niveaux (1 pivot, 2 supports S1/S2, 2 résistances R1/R2), calculables sur toute UT. Au-dessus du PP = achats à privilégier ; en dessous = ventes. Servent à fixer des objectifs de sortie connus à l'avance et sécuriser en cas de retournement."
+      },
+      {
+        "nom": "Stop Loss technique",
+        "explication": "SL OBLIGATOIRE, placé à un niveau technique d'invalidation du scénario et nulle part ailleurs : juste au-dessus (vente) / juste en dessous (achat) de la bougie qui a cassé la Kijun. Ni trop près (chasse aux stops) ni trop loin (réduit les gains)."
+      },
+      {
+        "nom": "Breakeven",
+        "explication": "Remonter le SL au prix d'ouverture de la position pour ne plus rien risquer, une fois que le prix a parcouru au moins la distance équivalente au risque initial (hauteur prix/stop loss, soit 1R)."
+      },
+      {
+        "nom": "Money management / taille de position",
+        "explication": "Taille de position (nb d'actions ou de lots) déterminée par 3 facteurs : capital, risque max en % (généralement 1%, max 2%), distance du stop loss. Vision 'trading = entreprise à rendre profitable', pas un jeu."
+      },
+      {
+        "nom": "Journal de trading",
+        "explication": "Fichier numérique (Excel) offert avec la formation, pour suivre les positions jour après jour et analyser ses performances : présenté comme 'la clé pour gagner durablement'."
+      },
+      {
+        "nom": "Discipline / trader comme un robot",
+        "explication": "Objectif 1%/jour via règles mécaniques : arrêter après 3 pertes consécutives, objectif réaliste (20 points DAX/jour), un seul actif maîtrisé, arrêt dès objectif atteint (anti-overtrading), journal systématique, money management strict."
+      }
+    ],
+    "regles_chiffrees": [
+      "Tenkan = point moyen du plus haut et du plus bas des 9 dernières périodes (9 bougies)",
+      "Kijun = point moyen du plus haut et du plus bas des 26 dernières périodes (26 bougies)",
+      "Senkou Span A = moyenne entre Tenkan et Kijun, projetée +26 périodes dans le futur",
+      "Senkou Span B = point moyen entre plus haut et plus bas des 52 dernières périodes, projeté +26 périodes",
+      "Chikou Span = clôture actuelle retardée de -26 périodes",
+      "Nuage (Kumo) projeté à l'instant t+26",
+      "Ligne de tendance : 3 contacts minimum pour être validée",
+      "Points Pivots : 5 niveaux (1 pivot + 2 supports + 2 résistances)",
+      "Risque par position : généralement 1% du capital, maximum 2%",
+      "Objectif de gain : 1% de gains par jour",
+      "Objectif chiffré exemple : 20 points sur le DAX par jour",
+      "Arrêter de trader après 3 trades perdants consécutifs (intraday)",
+      "Horaires intraday à ÉVITER : entre 12h et 14h, et après 19h (marché stagnant) ; marché dynamique entre 8h et 12h",
+      "1 lot = 100 000 euros (Devises & CFD) OU souvent 100 actions (CFD actions)",
+      "1 mini-lot = 10 000 euros / 10 actions",
+      "1 micro-lot = 1 000 euros / 1 action",
+      "Breakeven déclenché quand le prix a atteint au moins la hauteur en gains = distance prix/stop loss (soit 1R)",
+      "Quiz bonus = 20 questions",
+      "Upsell : 20% de remise sur coaching individuel, code DMRB20"
+    ],
+    "formules_sizing": [
+      "Pas de formule algébrique explicite dans le support : la taille de position est décrite comme fonction de 3 facteurs = (1) taille du capital, (2) risque max souhaité en % du capital, (3) distance du stop loss. Le calcul lui-même est délégué à un outil externe : 'la calculatrice automatique de Mon Tableau de bord de Trading'.",
+      "Risque monétaire par trade (implicite) = Capital x % de risque (ex : 1000€ x 1% = 10€ de risque max).",
+      "Formule implicite de la taille : Taille de position = Risque monétaire autorisé / Distance du stop loss (en points/valeur du point) — non écrite noir sur blanc mais c'est la logique des 3 facteurs.",
+      "Seuil de breakeven (formule implicite) = déplacer le SL à l'entrée dès que Gain latent >= distance initiale entrée-stop (ratio 1:1, soit 1R)."
+    ],
+    "journal_backtest": [
+      "Journal de trading fourni au format numérique (Excel) 'offert' avec la formation ; but : suivre les positions jour après jour et analyser les performances.",
+      "Usage prescrit : noter CHAQUE trade pour prendre du recul, suivre l'évolution du compte de trading, et annoter les graphiques.",
+      "Pas de liste explicite de colonnes ni de KPI calculés dans le texte extrait (le contenu réel du fichier n'est pas dans le PDF) ; le support ne détaille ni taux de réussite calculé, ni espérance, ni profit factor — le journal est présenté comme un outil de suivi/discipline plutôt qu'un dispositif de backtest chiffré.",
+      "Aucune méthodologie de backtest formelle (pas d'échantillon OOS, pas de coûts, pas de nombre de trades minimum) : approche purement discrétionnaire en temps réel, pas de validation statistique."
+    ],
+    "nouveau_vs_videos": [
+      "Système d'ENTRÉE différent des edges du projet : ici l'entrée est une cassure de la Kijun (Ichimoku) hors du nuage, alors que les edges validés du projet sont SMC (CHoCH H4 + Order Block, AlphaGo+sweep). C'est une alternative de signal, non testée/costée dans le projet — statut : hypothèse non prouvée, à ne pas confondre avec un edge mesuré.",
+      "Ajout concret : paramètres Ichimoku exacts (9/26/52, projection 26) — utiles si on veut coder un flux Ichimoku de comparaison en Zone 1 (backtest/démo).",
+      "Ajout concret : Points Pivots comme méthode d'objectif de sortie automatique connu à l'avance (PP + S1/S2/R1/R2), avec mapping UT->quel PP utiliser (m1-H1 scalping = PP H1+journaliers ; intraday = PP journaliers ; swing H4-W1 = PP journaliers+hebdo). Le projet a mesuré que 'FIX 1R domine' et rejeté trailing/partiel — les PP sont une 3e famille de sortie non testée, à traiter comme candidat Zone 1, pas comme amélioration acquise.",
+      "Ajout concret : filtre horaire intraday précis (éviter 12h-14h et après 19h ; fenêtre active 8h-12h) — filtre de session testable, cohérent avec l'idée de filtrer par contexte, mais orienté indices européens (DAX) pas Forex/XAU du portefeuille.",
+      "Convergence forte avec le projet sur le money management : risque 1% (max 2%), SL obligatoire à l'invalidation technique, breakeven à 1R, arrêt après 3 pertes, anti-overtrading, journal — cela CONFIRME la doctrine sizing/risque du projet (rôle IA = risque/sizing 1x/jour) plutôt que d'ajouter du neuf.",
+      "Rien de neuf côté IA/ML/news : le support est 100% discrétionnaire, aucune automatisation, aucun EA — n'apporte rien au volet architecture IA déjà clos (DeepSeek/XGBoost inutiles).",
+      "Globalement : le support est un cours retail Ichimoku grand public. Il n'apporte AUCUN chiffre de performance vérifié (pas de PF, DD, win rate mesurés), donc rien qui puisse remplacer ou renforcer les backtests costés du projet. Sa valeur = catalogue d'hypothèses de signaux/sorties (Kijun, PP, filtre horaire) à éventuellement tester en Zone 1, et confirmation de la discipline money management."
+    ],
+    "citations": [
+      "'Ichimoku est un indicateur technique. Il est à lui seul suffisant pour analyser et trader n'importe quel marché financier sur n'importe quelle unité de temps.'",
+      "'une cassure de la Kijun par les prix (en clôture) indique un potentiel changement de tendance ou continuation de tendance.'",
+      "CONDITIONS D'ENTRÉE achat : 'Attendre la clôture de la bougie / Tendance haussière / La clôture s'effectue hors du nuage / Nuage haussier / Le prix casse franchement la Kijun'",
+      "'N'ouvrir une position que si la Tenkan est DÉJÀ CASSÉE' ; 'Ne pas ouvrir de position à contre tendance' ; 'Ne pas ouvrir de positions dans le nuage'",
+      "HORAIRES À ÉVITER : 'Entre 12h et 14h / Après 19h' ; 'Entre 8h et 12h = Marché dynamique' ; 'RESTER EN DEHORS DU MARCHÉ LORS DES NEWS IMPORTANTES'",
+      "'Le stop doit être placé à un niveau technique d'invalidation de notre scénario et nulle part ailleurs.' ; 'Juste au-dessus/en dessous de la bougie qui a cassé la Kijun.'",
+      "'Le breakeven consiste à remonter le Stop Loss au niveau du prix d'ouverture de la position... Lorsque le prix a au moins atteint la hauteur en gains (prix/stop loss).'",
+      "Ma méthode pour 1% de gains/jour : 'arrêter de trader après 3 trades perdants consécutifs', 'objectif réaliste (20 points sur le DAX par jour)', 'Trader le même actif (DAX)', 'Arrêter de trader dès que l'objectif fixé est atteint : éviter l'overtrading', 'Appliquer un Money Management Strict'",
+      "'Risque maximum que vous souhaitez prendre : En % du capital. (Généralement 1%, max : 2%)'",
+      "'1 lot = 100 000 euros ou devise correspondante ; 1 mini-lot = 10 000 euros ; 1 micro-lot = 1000 euros'",
+      "'20% de remise valable peu importe la durée du coaching avec le code : DMRB20'",
+      "'Ce sont des conseils et en aucun cas des recettes miracles pour devenir riche. Je ne saurais être en aucun cas tenu pour responsable des pertes que vous pourriez subir en Bourse.'"
+    ],
+    "qualite": "moyen",
+    "_type": "pdf_support"
+  },
+  {
+    "source": "Supports - MES PREMIERS PAS EN BOURSE.pdf.txt (support de cours PDF, Alti-Trading)",
+    "resume": "Support diapositif d'une formation \"débutant absolu\" (6 modules : Introduction, Comprendre l'investissement, Techniques de pro, Gérer son capital, Bonus/Quiz, Conclusion). Contenu très pédagogique et généraliste, orienté marchés Actions / Forex / CFD via plateformes FXCM (Trading Station) et ProRealTime. Il couvre : le rôle de la Bourse (marché primaire/secondaire), le choix du marché (actions vs Forex vs CFD), le choix du courtier, l'ouverture d'un compte démo puis PEA/CTO, les bases de l'analyse technique (chandeliers japonais, tendances, lignes de tendance, supports/résistances, chiffres ronds), un seul indicateur (moyenne mobile simple MM20/50/200), la gestion émotionnelle, et surtout un bloc money management opérationnel : stop loss systématique, risque 1% (max 2%), bannir l'effet de levier, calcul de taille de position par 3 facteurs, réinvestissement 100% des gains (compounding), et journal de trading Excel. Beaucoup de slides sont des renvois \"APPLICATION EN LIVE\" (vidéos non incluses dans le texte). Se termine par un upsell (formation \"DÉCUPLER MES REVENUS BOURSIERS\", code promo DMRB10 = -10%).",
+    "concepts": [
+      {
+        "nom": "Marché primaire vs secondaire",
+        "explication": "Primaire = titres proposés pour la 1re fois ; secondaire = titres échangés entre investisseurs. Le prix évolue par confrontation offre/demande sur le secondaire."
+      },
+      {
+        "nom": "Choix du marché (Actions / Forex / CFD)",
+        "explication": "Actions : plus lent, frais élevés, dividendes si conservé >=1 an, adapté à ceux qui ont peu de temps. Forex : ~une dizaine de paires, 24h/24 lun-ven, achat ET vente, forte liquidité, frais très faibles. CFD : produits dérivés (actions/devises/indices), frais roll-over quotidiens, non réglementé, achat/vente, frais faibles, levier disponible."
+      },
+      {
+        "nom": "Type de compte Actions : PEA vs Compte Titres Ordinaire (CTO)",
+        "explication": "PEA : personnes physiques majeures domiciliées en France, 1 par personne / 2 par foyer fiscal, plafond 150 000 EUR, actions européennes + trackers/OPCVM éligibles, avantage fiscal, retrait = clôture. CTO : ouvert à tous (mineurs, personnes morales), illimité, sans plafond, tous produits (actions, obligations, SICAV, FCP, trackers, dérivés), fonds toujours disponibles."
+      },
+      {
+        "nom": "Choisir son courtier",
+        "explication": "Éviter les banques, privilégier les spécialistes ; vérifier les frais (spread, commissions) ; se méfier des bonus de bienvenue (frais cachés) ; vérifier plateforme, notoriété, avis, sécurité des retraits ; bannir tout courtier figurant sur la liste noire AMF."
+      },
+      {
+        "nom": "Analyse technique vs fondamentale",
+        "explication": "L'AT (étude des graphiques/prix) est privilégiée car elle reflète la psychologie de masse, donne des signaux d'entrée/sortie et est plus simple pour le débutant. Le fondamental (données éco, bilans) est jugé imprécis et trop difficile court terme (info parfaite inexistante, délits d'initiés)."
+      },
+      {
+        "nom": "Chandeliers japonais",
+        "explication": "Représentent l'évolution du prix sur une UT (m1/m5/H1/D1/W1). Montant = vert/bleu (clôture au-dessus de l'ouverture), descendant = rouge/noir. Corps entre ouverture et clôture, mèches jusqu'aux plus haut/plus bas. Renseignent sur la psychologie et l'essoufflement de tendance."
+      },
+      {
+        "nom": "Les 3 configurations de marché",
+        "explication": "Tendance haussière = points bas de plus en plus hauts ; tendance baissière = points hauts de plus en plus bas ; marché sans tendance (range) = points hauts et bas confondus."
+      },
+      {
+        "nom": "Lignes de tendance",
+        "explication": "Droite reliant les points de retournement ; 3 contacts minimums nécessaires pour valider une ligne de tendance (haussière ou baissière)."
+      },
+      {
+        "nom": "Supports et résistances",
+        "explication": "Support = niveau sur lequel le marché s'est appuyé plusieurs fois ; résistance = niveau où le marché a buté plusieurs fois. Un ancien support cassé devient résistance et inversement. Les chiffres ronds (ex. 10, 15) jouent un rôle de S/R."
+      },
+      {
+        "nom": "Moyenne mobile simple (indicateur unique enseigné)",
+        "explication": "Indicateur de suivi de tendance = lissage du prix sur n périodes, recalculé à chaque clôture. Sert à vérifier la santé de la tendance et à entrer dans le sens de la tendance dominante. Les plus utilisées : MM20, MM50, MM200."
+      },
+      {
+        "nom": "Biais psychologiques destructeurs",
+        "explication": "Excès de confiance, euphorie/cupidité, avarice, peur/stress mènent à l'autodestruction du capital via erreurs : augmenter son exposition, précipitation/impulsivité, couper ses gains, paralysie."
+      },
+      {
+        "nom": "Discipline + maîtrise des émotions",
+        "explication": "Formule affichée : Discipline + Maîtrise des émotions = 80% de la réussite en Bourse. Adage : 'Laissez courir vos gains et coupez vos pertes rapidement'."
+      },
+      {
+        "nom": "Money Management",
+        "explication": "Ensemble des règles pour gérer le risque et le capital, indispensable pour survivre. 3 règles de base : stop loss dans TOUS les cas, bannir l'effet de levier, calculer le risque avant d'ouvrir une position."
+      },
+      {
+        "nom": "Taille de position",
+        "explication": "Nombre d'actions (ou de lots en Forex) à acheter, déterminé par 3 facteurs : taille du capital, risque maximum souhaité (en % du capital), distance du stop loss."
+      },
+      {
+        "nom": "Compounding / réinvestissement 100%",
+        "explication": "Réinvestir 100% des gains pour faire croître le capital de façon exponentielle ; la démonstration compare 1%/mois vs 1%/jour sur un capital de départ de 1000 EUR."
+      },
+      {
+        "nom": "Styles de trading et unités de temps",
+        "explication": "Scalping (très court terme, m1-m5-m15) : stress élevé, non adapté débutants, beaucoup de faux signaux. Day trading (court terme, m15-H1-H4) : adapté débutants, moins de faux signaux. Swing/Moyen-long terme (H4-D1-W1) : non adapté débutants car pas assez de signaux pour progresser vite. Choix guidé par 4 questions : personnalité, disponibilité, temps, marché tradé."
+      },
+      {
+        "nom": "Journal de trading",
+        "explication": "Fichier numérique (ex. Excel) pour suivre ses positions jour après jour et analyser ses performances ; présenté comme 'la clé pour gagner durablement'. Modèle téléchargeable fourni."
+      },
+      {
+        "nom": "Professionnaliser son trading",
+        "explication": "Équipement adapté (ordinateur performant, accès marché en toute situation) et alertes (mail, SMS, applications smartphone) pour ne pas rester devant l'écran."
+      }
+    ],
+    "regles_chiffrees": [
+      "Risque par position : généralement 1% du capital, maximum 2%",
+      "Stop Loss dans TOUS les cas (règle absolue)",
+      "Bannir l'effet de levier",
+      "3 contacts minimums pour valider une ligne de tendance",
+      "Moyennes mobiles paramétrables : 14, 50 ou 200 périodes ; les plus utilisées MM20, MM50, MM200",
+      "Discipline + Maîtrise des émotions = 80% de la réussite en Bourse",
+      "Devenir spécialiste : 2 à 3 actifs maximum",
+      "Une session de trading = maximum 3 heures",
+      "PEA : plafond de versement 150 000 EUR ; 1 ouverture par personne, 2 par foyer fiscal",
+      "Chiffres ronds comme supports/résistances : ex. 10, 15",
+      "Capital de départ des exemples : 1000 EUR",
+      "Compounding 1% par mois : après 12 mois = 1126,83 EUR, gains 126,83 EUR, rentabilité 12,68%",
+      "Compounding 1% par jour : après 12 jours = 1126,83 EUR ; après 1 an = 12032,16 EUR, gains 11032,16 EUR, rentabilité 1103,22%, soit 22% par mois",
+      "Conserver une action au moins 1 an pour toucher des dividendes (marché actions)",
+      "Upsell : 10% de remise sur 'DÉCUPLER MES REVENUS BOURSIERS' avec le code DMRB10",
+      "Quiz débutant : 20 questions"
+    ],
+    "formules_sizing": [
+      "Moyenne Mobile Simple = (somme des n clôtures) / (n périodes) — moyenne sur le cours de clôture de chaque UT, recalculée à chaque nouvelle clôture (seule formule mathématique explicite du support)",
+      "Taille de position = fonction de 3 facteurs : (1) taille du capital [ex. 1000 EUR], (2) risque maximum en % du capital [1%, max 2%], (3) distance du Stop Loss [niveau de prix du SL]. Le montant risqué en euros se déduit = capital x risque% (ex. 1000 EUR x 1% = 10 EUR risqués), puis le nombre d'actions/lots = montant risqué / distance au SL. (Le support énonce les 3 facteurs mais ne recopie pas l'équation finale ; le calcul détaillé est renvoyé à un 'APPLICATION EN LIVE' vidéo non inclus.)",
+      "Compounding (réinvestir 100% des gains) : Capital_final = Capital_initial x (1 + r)^n, illustré avec r=1% : n=12 mois -> 1126,83 EUR ; n=365 j (1%/jour) -> 12032,16 EUR. Formule non écrite algébriquement mais démontrée par les résultats chiffrés."
+    ],
+    "journal_backtest": [
+      "Journal de trading sous format numérique (Excel) : suivre ses positions jour après jour et analyser ses performances — présenté comme LA clé pour gagner durablement",
+      "Modèle de journal téléchargeable fourni avec la formation (contenu des colonnes non détaillé dans le texte extrait)",
+      "Objectif du journal : suivre l'évolution de son compte de trading et sa rentabilité",
+      "Aucune méthodologie de backtest formelle enseignée : le support est un cours débutant, il n'aborde ni période de test, ni échantillon, ni KPI type PF/DD/win rate. Seule métrique de performance évoquée : la rentabilité en % (via le compounding)"
+    ],
+    "nouveau_vs_videos": [
+      "Redondant à ~90% avec un cours débutant standard ; peu d'apport pour un projet déjà au stade portefeuille costé + OOS (CHoCH H4, AlphaGo+sweep).",
+      "Seul élément numérique un peu neuf : la démonstration chiffrée du compounding 1%/jour vs 1%/mois (1000 EUR -> 12032,16 EUR = +1103,22%/an à 1%/jour) — illustre l'effet du réinvestissement, mais irréaliste comme cible (1%/jour composé). À traiter comme pédagogie, pas comme objectif.",
+      "Confirme (sans rien ajouter de mesuré) la règle de sizing déjà retenue au projet : risque 1% (max 2%), SL systématique, effet de levier banni, taille de position = capital x risque% / distance SL.",
+      "Cadres 'lifestyle/discipline' non chiffrés côté edge : 2-3 actifs max, session <= 3h, 'discipline + émotions = 80% de la réussite'. Cohérent avec la doctrine du projet mais non actionnable en backtest.",
+      "Rien sur : IA/ML, news, order blocks, CHoCH, sweep de liquidité, portefeuille multi-flux décorrélés, coûts d'exécution/spread réalistes. Le support ne touche aucun des leviers spécifiques du projet.",
+      "Contexte marché différent : orienté Actions/PEA + FXCM/ProRealTime, alors que le projet est MT5/Forex+XAU. Les parties PEA/CTO/courtier sont hors périmètre.",
+      "Verdict : support motivationnel-pédagogique ; utile éventuellement pour vulgariser la gestion du risque, mais n'apporte aucun edge ni chiffre exploitable au-delà de ce qui est déjà validé."
+    ],
+    "citations": [
+      "En % du capital. (Généralement 1%, max : 2%)",
+      "Utiliser un Stop Loss dans TOUS les cas",
+      "Bannir l'effet de levier / Calculer le risque avant d'ouvrir une position",
+      "Discipline + Maîtrise des émotions = 80% de la réussite en Bourse",
+      "3 contacts minimums sont nécessaires pour valider une ligne de tendance",
+      "Les moyennes mobiles les plus utilisées sont : MM20, MM50 et MM200",
+      "Moyenne Mobile Simple = somme des n clôtures / n périodes",
+      "Un ancien support cassé devient résistance et vice versa",
+      "L'importance des chiffres ronds comme support et résistances: 10, 15…",
+      "Devenir un spécialiste : 2/3 actifs max, Une session de trading = Max 3 heures",
+      "Plafond de versement 150000€ (PEA) ; Une par personne, deux par foyer fiscal",
+      "Capital de départ : 1000 € ... Après 12 jours : 1126,83 € ... Après 1 an : 12032,16 € ... Rentabilité : 1103,22 % ... par mois : 22 %",
+      "Réinvestir 100% de ses gains",
+      "La taille de la position correspond au nombre d'actions ou nombre de lots pour le Forex que l'on doit acheter",
+      "N'investissez que l'argent que vous êtes prêt à perdre",
+      "10% de remise valable sur DÉCUPLER MES REVENUS BOURSIERS, avec le code : «DMRB10»"
+    ],
+    "qualite": "moyen",
+    "_type": "pdf_support"
+  },
+  {
+    "source": "18 images \"plan d'action\" / modules de la formation Alti Trading DAYTRADER PRO (Alexandre Leclair), dossier C:\\Users\\hp\\Videos\\4K Video Downloader+\\ALTI TRADING DAYTRADER PRO ALEXANDRE LECLAIR\\...",
+    "resume": "Ce sont des captures d'écran de l'espace membre de la formation DAYTRADER PRO : le fil d'Ariane des niveaux, la liste des modules, la page \"Matériel de formation\", et surtout les fiches \"VOTRE PLAN D'ACTION\" placées en fin de chaque module (checklists d'exercices à faire avant de continuer). Contenu essentiellement STRUCTUREL et pédagogique (quoi installer, quoi entraîner en démo), PAS de règles chiffrées de trading. Aucune valeur de risque %, aucun R:R, aucun seuil, aucune formule n'apparaît sur ces fiches. La stratégie repose sur 3 indicateurs/concepts : Ichimoku (paramètres standards), Points Pivots, et une \"méthode des 3 unités de temps (3 UT)\" déclinée en 3 configurations (convergence des UT / \"Intraday Rapide\" / \"Scalping Gourmand\"), avec une entrée en \"4 conditions\", puis gestion via Stop Loss et Breakeven. Outils fournis : livre numérique, tableau de bord, fiche d'analyse, fichier PLAN DE TRADING, fichier CALCULATEUR (sizing par pip), journal de trading. Presque tout doit être testé en compte DÉMO. Note : les fiches renvoient vers des fichiers téléchargeables (calculateur, plan de trading) que je n'ai PAS ici — les formules de sizing y sont mais ne sont pas visibles sur les images.",
+    "concepts": [
+      {
+        "nom": "Parcours en 4 niveaux (image 0.JPG)",
+        "explication": "Fil d'Ariane du cursus Alti : NIVEAU 1 'Mes premiers pas en bourse' (débuter avec succès) -> NIVEAU 2 'DAYTRADER PRO' (stratégie court terme, position actuelle 'vous êtes ici') -> NIVEAU 2 'SWINGTRADER PRO' (stratégie long terme) -> NIVEAU 3 'MENTAL GAGNANT' (booster ses résultats). DAYTRADER PRO = brique court terme du cursus."
+      },
+      {
+        "nom": "Structure des modules (MODULES.JPG)",
+        "explication": "7 étapes + 1 bonus. ETAPE 1 : Se préparer à utiliser cette stratégie rentable (6 cours). ETAPE 2 : La stratégie rentable DAYTRADER PRO (9 cours). ETAPE 3 : Je gère efficacement mes trades (5 cours). ETAPE 4 : J'utilise la stratégie au quotidien (5 cours). ETAPE 5 : Je me lance et je progresse (4 cours). ETAPE 6 : Les techniques avancées (8 cours). ETAPE 7 : Continuer à progresser dans votre trading. BONUS : Une semaine de trading live (1 cours)."
+      },
+      {
+        "nom": "Matériel de formation (materiels.JPG)",
+        "explication": "3 téléchargements fournis : le livre numérique, le tableau de bord, la fiche d'analyse. (Le calculateur et le plan de trading sont fournis plus loin dans les étapes 4.)"
+      },
+      {
+        "nom": "Étoile du Trader Rentable (Étape 1)",
+        "explication": "Outil d'auto-évaluation : on mesure son niveau de trading actuel avec 'l'étoile du Trader Rentable', puis on progresse dessus. Cours du module 1 : 1) Progressez avec l'étoile du Trader Rentable ; 2) Les étapes pour appliquer cette stratégie ; 3) Quels marchés & quels moments pour l'utiliser ; 4) Les règles à respecter avec cette stratégie ; 5) Comment bien choisir votre UT (unité de temps) de trading ; + Quiz."
+      },
+      {
+        "nom": "Ichimoku (Étape 2)",
+        "explication": "Premier bloc de la stratégie : installer l'indicateur Ichimoku 'avec les paramètres standards' dans son logiciel de trading. Aucun paramètre custom donné (donc valeurs standard 9-26-52)."
+      },
+      {
+        "nom": "Stratégie d'entrée en 4 conditions (Étape 2)",
+        "explication": "Le coeur du signal : 'Utilisez cette stratégie pour identifier les signaux d'entrée en respectant les 4 conditions pour rentrer.' Objectif : savoir repérer d'un seul coup d'oeil un signal à l'achat ou à la vente. Les 4 conditions elles-mêmes ne sont pas détaillées sur la fiche (elles sont dans les vidéos du cours)."
+      },
+      {
+        "nom": "Points Pivots (Étape 2)",
+        "explication": "Outil de clôture/objectifs : installer les Points Pivots dans le logiciel, comprendre le lien entre les Points Pivots et l'évolution passée des prix d'un actif, puis s'en servir pour clôturer des trades (tester en démo)."
+      },
+      {
+        "nom": "Méthode des 3 unités de temps (3 UT) (Étape 3)",
+        "explication": "Cadre multi-timeframe central de la gestion. Cours étape 3 : 1) La méthode des 3 UT pour trouver des 'trades de l'espace' ; 2) La méthode des 3 UT en configuration 'Intraday Rapide' ; 3) La méthode des 3 UT en configuration 'Scalping Gourmand' ; 4) Comment bien placer son Stop Loss ; 5) Réduire ses pertes avec le Breakeven. On cherche une CONVERGENCE des 3 UT pour valider un trade."
+      },
+      {
+        "nom": "Configurations Intraday Rapide et Scalping Gourmand (Étape 3)",
+        "explication": "Deux jeux de 3 unités de temps différents selon le style : 'Intraday Rapide' et 'Scalping Gourmand'. Pour chacun on met en place les 3 UT correspondantes et on s'entraîne à lire les mouvements de marché entre ces 3 UT pour trouver des signaux. Les valeurs exactes des UT ne sont pas écrites sur les fiches."
+      },
+      {
+        "nom": "Stop Loss & Breakeven (Étape 3/4)",
+        "explication": "Gestion du risque : bien positionner le Stop Loss, vérifier a posteriori si les SL ont été touchés et s'ils étaient bien placés ; puis utiliser la technique du Breakeven pour réduire les pertes ET sécuriser les gains d'un trade (mettre le SL au point d'entrée une fois le trade en profit)."
+      },
+      {
+        "nom": "Plan de trading (Étape 4)",
+        "explication": "Fichier 'PLAN DE TRADING' à télécharger puis à personnaliser : créer son premier plan de trading en définissant ses propres paramètres."
+      },
+      {
+        "nom": "Calculateur de position (Étape 4)",
+        "explication": "Fichier 'CALCULATEUR' à télécharger : sert à ouvrir une position avec la bonne taille en déterminant 'la bonne valeur par pip'. C'est l'outil de money management / sizing de la formation (formules dans le fichier, non visibles sur l'image)."
+      },
+      {
+        "nom": "Journal de trading (Étape 4)",
+        "explication": "Après chaque trade clôturé, remplir SYSTEMATIQUEMENT son journal de trading. Se familiariser d'abord avec le fichier et sa façon de l'utiliser."
+      }
+    ],
+    "regles_chiffrees": [
+      "Aucune règle chiffrée de trading n'apparaît sur ces 18 images (pas de % de risque, pas de R:R, pas de seuil, pas d'objectif chiffré).",
+      "Seuls chiffres présents = comptage de cours par module : Étape 1 = 6 cours, Étape 2 = 9 cours, Étape 3 = 5 cours, Étape 4 = 5 cours, Étape 5 = 4 cours, Étape 6 = 8 cours, Bonus = 1 cours.",
+      "'4 conditions pour rentrer' = nombre de conditions du signal d'entrée (conditions non explicitées sur la fiche).",
+      "'3 UT' = 3 unités de temps à faire converger (méthode multi-timeframe), déclinées en configurations 'Intraday Rapide' et 'Scalping Gourmand'.",
+      "Objectif temporel suggéré à l'apprenant : se fixer un objectif à atteindre 'dans six mois' (Étape 1)."
+    ],
+    "formules_sizing": [
+      "Aucune formule de sizing n'est visible sur les images. Le fichier CALCULATEUR (Étape 4, plan 4.JPG) contient la logique de dimensionnement mais n'est pas dans le lot : la fiche dit seulement 'Apprenez à utiliser le calculateur pour ouvrir une position. Déterminez la bonne valeur par pip.' -> le sizing se fait via 'valeur par pip', mais la formule exacte reste dans le fichier Excel non fourni ici."
+    ],
+    "journal_backtest": [
+      "Journal de trading obligatoire : 'A partir de maintenant, après chaque trade clôturé, remplissez systématiquement votre journal de trading' (Étape 4, plan 4.JPG). Fichier fourni, colonnes/KPI non visibles sur l'image.",
+      "Méthode d'auto-mesure amont : 'Mesurez votre niveau de trading actuel avec l'étoile du Trader Rentable' (Étape 1) — évaluation de niveau plutôt que backtest quantifié.",
+      "'Boucle' d'entraînement récurrente sur chaque brique : faire des trades en compte DEMO puis 'regarder/analyser les résultats' (répété pour la stratégie 4 conditions, les Points Pivots, les techniques de clôture, la convergence des 3 UT, le placement du Stop Loss, le Breakeven).",
+      "Exercice d'analyse de convergence : 'Analyser les tendances sur les 3 UT de plusieurs actifs financiers et trouver le plus intéressant à trader', puis 'Trouvez plusieurs trades quand vous avez une convergence des UT et analysez le résultat' (Étape 3)."
+    ],
+    "nouveau_vs_videos": [
+      "Ces images sont des fiches de PLAN D'ACTION (checklists d'exercices) + pages d'index de l'espace membre, pas de nouvelles transcriptions vidéo. Elles confirment/cartographient la structure mais n'ajoutent quasiment aucune règle opérationnelle chiffrée.",
+      "Apport structurel utile : cartographie complète des 7 étapes + bonus et du nombre de cours, et la liste nominative des cours des modules 1 et 3.",
+      "Apport conceptuel : nomme explicitement les 3 briques de la stratégie DAYTRADER PRO — Ichimoku (params standards) + Points Pivots + méthode des 3 UT — avec entrée en '4 conditions' et gestion Stop Loss/Breakeven. Utile pour savoir QUOI chercher dans les vidéos.",
+      "Signale l'existence de 3 fichiers outils (plan de trading, calculateur 'valeur par pip', journal + fiche d'analyse + tableau de bord + livre numérique) : ce sont EUX qui contiendraient d'éventuelles formules/règles chiffrées — à récupérer séparément.",
+      "Pertinence pour le projet MT5 : rien d'exploitable comme edge mesurable. Style discrétionnaire multi-timeframe (Ichimoku + pivots), non backtestable en l'état sans les '4 conditions' précises. Cohérent avec le constat du ledger : approche indicatrice classique, à traiter avec prudence (pas de preuve d'espérance positive fournie ici)."
+    ],
+    "citations": [
+      "'Mesurez votre niveau de trading actuel avec l'étoile du Trader Rentable' — Plan d'action Étape 1",
+      "'Fixez vous un objectif que vous voulez atteindre dans six mois' — Plan d'action Étape 1",
+      "'Installez l'indicateur Ichimoku avec les paramètres standards dans votre logiciel de trading' — Plan d'action Étape 2",
+      "'Utilisez cette stratégie pour identifier les signaux d'entrée en respectant les 4 conditions pour rentrer' — Plan d'action Étape 2",
+      "'Apprenez à repérer d'un seul coup d'oeil des signaux à l'achat et à la vente' — Plan d'action Étape 2",
+      "'Installer les Points Pivots dans votre logiciel de trading' / 'Comprenez le lien entre les Points Pivots et l'évolution passé des prix d'un actif' / 'Testez cette technique en compte démo pour clôturer des trades' — Plan d'action Étape 2",
+      "'La méthode des 3 UT pour trouver des trades de l'espace' — Cours Étape 3",
+      "'La méthode des 3 UT en configuration Intraday Rapide' / 'Scalping Gourmand' — Cours Étape 3",
+      "'Analyser les tendances sur les 3 UT de plusieurs actifs financiers et trouvez le plus intéressant à trader' / 'Trouvez plusieurs trades quand vous avez une convergence des UT et analysez le résultat' — Plan d'action Étape 3",
+      "'Comment bien placer son Stop Loss' / 'Réduire ses pertes avec le Breakeven' — Cours Étape 3",
+      "'Utilisez le Breakeven pour sécuriser les gains de vos trades' — Plan d'action Étape 3",
+      "'Téléchargez le fichier de PLAN DE TRADING' / 'Créez votre premier plan de trading en définissant vos propres paramètres' — Plan d'action Étape 4",
+      "'Apprenez à utiliser le calculateur pour ouvrir une position. Déterminez la bonne valeur par pip' — Plan d'action Étape 4",
+      "'A partir de maintenant, après chaque trade clôturé, remplissez systématiquement votre journal de trading' — Plan d'action Étape 4"
+    ],
+    "qualite": "moyen",
+    "_type": "images"
+  }
+]

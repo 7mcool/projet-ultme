@@ -1,0 +1,16 @@
+; EA_GOLD - AlphaGo + filtre liquidite, OR (XAUUSDz) uniquement. Backtest/Demo. Commission reelle Zero (=0 modelisee).
+RequireSweepContext=true||false||0||true||N
+RequireVolContext=false||false||0||true||N
+ExitMode=0||0||1||2||N
+RiskReward=1.0||1.0||0.200000||1.0||N
+SL_ATR_Multiplier=2.0||2.0||0.200000||2.0||N
+Swing_Left_Bars=2||2||1||2||N
+Swing_Right_Bars=2||2||1||2||N
+RiskPercentBase=1.0||1.0||0.200000||1.0||N
+CommissionPerLotPerSide=0.0||0.0||0.350000||0.0||N
+EnablePortfolioCap=true||false||0||true||N
+MaxAggregateRiskPct=20.0||20.0||2.000000||20.0||N
+MaxDrawdownPercent=12.0||12.0||1.200000||12.0||N
+MaxTradesPerDay=3||3||1||3||N
+AllowDemoOnly=true||false||0||true||N
+DiagnosticOnly=false||false||0||true||N

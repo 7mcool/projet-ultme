@@ -1,0 +1,358 @@
+[
+  {
+    "lentille": "DEJA-vs-MANQUANT : confrontation des 28 formations (SMC/ICT, Ichimoku/DTP, indices, gestion du risque, psycho) a la realite MESUREE d'OMNI. Ancrage honnete : ce que les cours enseignent qu'OMNI fait deja et qui est confirme par nos chiffres, ce que nos mesures contredisent frontalement (avec le PF/R), et ce qui manque et vaut un test shadow/demo avant tout reel.",
+    "deja_dans_omni": [
+      "VETO biais H4 = le consensus top-down N.1 de TOUTES les formations ('jamais a contre-tendance') et c'est notre meilleur edge mesure : CONTRA biais = PF 0.705, trader contre le biais a coute -36R/16j, TC aligne = PF 1.27. OMNI l'implemente deja (jamais contre biais H4).",
+      "Biais par la STRUCTURE (CHoCH/BOS + htf_bias), pas par la liquidite : accord exact avec Roland Trading. OMNI logge deja CHoCH et htf_bias et s'en sert comme porte.",
+      "CHoCH restreint au H4 : les formations disent 'H4 -> M15' ; nous avons mesure que CHoCH n'est valide QU'EN H4 (EURUSD 1.36 / USDJPY 1.27 coste), neutre/negatif en H1. OMNI trade deja le CHoCH en H4.",
+      "FVG proche peu mitigee = fraicheur de zone (imbalance SMC) : consensus fort des formations, et c'est notre pepite mesuree (near=Y & mit<=1 => PF 1.65). OMNI logge deja FVG + mitigation.",
+      "Order Block en confluence : les formations exigent une zone d'attaque valide ; le Portefeuille B verrouille utilise deja EURUSD FILTRE Order Block.",
+      "Ne pas chaser le prix / TP raisonnable au plus proche (obstacle) : martelement Roland ; nous mesurons entree limite profonde -0.70 ATR > marche, chasing = perdant. OMNI n'entre pas loin du niveau.",
+      "SL/TP structurel fixe : FIX 1R domine chez nous ; les formations placent le SL au point d'invalidation (au-dela du pic/creux/zone). OMNI utilise un stop structurel fixe.",
+      "Risque/sizing dose 1x/jour + kill-switches (spread, news/macro perimes) : les formations font de la gestion du risque LE pilier ; OMNI a deja un module sizing et des kill-switches.",
+      "Flux decorreles / diversification (les formations : 10-12 titres, jamais un seul actif) : Portefeuille B = EURUSD(OB)+USDJPY+XAU decorreles, PF 1.16, DD 18.3%, notre seul edge reellement prouve.",
+      "Deux portes d'execution alignees au biais (gate_src TC/TV, jamais contre H4) : materialise le 'confluence de plusieurs elements independants' des formations.",
+      "Logger sweep / OTE / OB / displacement : OMNI journalise deja tous ces marqueurs SMC, ce qui permet justement de les tester en shadow sans les trader."
+    ],
+    "manquant_a_ajouter": [
+      {
+        "quoi": "Filtre de QUALITE du displacement/ERC sur le CHoCH : n'accepter le CHoCH H4 que si le CORPS cloture >=50% au-dela du niveau (cassure violente), avec >=2 bougies ERC (corps>50% amplitude).",
+        "pourquoi": "Consensus absolu des formations (corps vs meche = fake-out/ramassage de liquidite). OMNI logge deja CHoCH mais ne semble pas trier par force de displacement ; c'est le levier le plus plausible pour pousser le CHoCH H4 (deja 1.27-1.36) sans surajuster.",
+        "comment_tester": "Rejouer en shadow tous les CHoCH H4 deja logges, calculer % du corps au-dela du niveau + nb de bougies ERC, segmenter le PF par bucket de displacement (fort vs faible). Ne passer en demo que si le bucket 'displacement fort' bat nettement le bucket faible sur n suffisant.",
+        "priorite": "haute"
+      },
+      {
+        "quoi": "Combo SWEEP (liquidite ramassee) + FVG proche peu mitigee comme setup unique, plutot que FVG near seule.",
+        "pourquoi": "FVG near peu mitigee = deja PF 1.65 chez nous ; les formations disent que le sweep/Judas precede le vrai mouvement. Empiler les deux marqueurs deja logges pourrait concentrer l'edge (comme l'OB a concentre le CHoCH).",
+        "comment_tester": "Sur les logs existants, croiser flag sweep=Y avec near=Y & mit<=1, comparer PF/avgR du combo vs FVG-near seule vs sweep seul. Shadow only ; demo si le combo domine et garde un n exploitable.",
+        "priorite": "haute"
+      },
+      {
+        "quoi": "Developper et mesurer explicitement une famille MEAN-REVERSION (entrees contra-impulsion vers un niveau, dans le sens du biais H4).",
+        "pourquoi": "C'est la SEULE famille de setups positive mesuree (PF 1.23) mais n faible ; toutes les autres familles H1 sont a ~49-50% (pile ou face). C'est la piste la plus sous-exploitee et coherente avec 'acheter en discount / vendre en premium'.",
+        "comment_tester": "Backtest coste + OOS d'un jeu de setups mean-reversion parametres (distance au niveau, retracement, filtre biais H4), augmenter n avant toute conclusion. Puis shadow sur VPS demo. Rester lucide : n faible = ne pas conclure trop vite.",
+        "priorite": "haute"
+      },
+      {
+        "quoi": "Garde-fous de perte session/mois : arret journalier a -X% (ex 2-3%), stop apres 3 pertes consecutives, plafond d'exposition mensuel 5-10%, reduction du risque apres serie gagnante.",
+        "pourquoi": "Consensus quasi unanime des formations (calcul de survie, munitions, anti-exces-de-confiance). OMNI a des kill-switches techniques mais pas forcement ces garde-fous de capital ; indispensables AVANT tout passage reel (Zone 2).",
+        "comment_tester": "Implementer en variables globales EA, tester en demo qu'ils declenchent bien (forcer des series perdantes simulees), verifier qu'ils ne coupent pas d'edge en backtest (la courbe long terme ne doit pas etre amputee des rebonds). Log-only d'abord.",
+        "priorite": "haute"
+      },
+      {
+        "quoi": "Zonage premium/discount du range (0-25% = entree forte, 25-50% acceptable, >50% interdit) comme FILTRE de qualite d'entree, pas comme signal.",
+        "pourquoi": "Regle chiffree precise et transversale (SMC + Fibonacci). Proche de notre 'entree limite profonde -0.70 ATR' deja gagnante ; formaliser le zonage pourrait affiner le point d'entree sur les setups retenus.",
+        "comment_tester": "Sur les entrees logges, calculer la position dans le range/impulsion (% Fibo) au moment de l'entree, segmenter le PF par bucket 0-25 / 25-50 / >50. Comparer a la regle -0.70 ATR. Shadow avant demo.",
+        "priorite": "moyenne"
+      },
+      {
+        "quoi": "Filtre de REGIME de volatilite (VIX pour indices, ATR/percentile pour FX-XAU) : activer/desactiver ou doser selon calme (10-20) vs nerveux/crise (>30).",
+        "pourquoi": "Les formations font du VIX un thermometre (inverse des actions). OMNI dose deja le lot mais n'a pas de filtre regime ; un bucket de volatilite pourrait expliquer une part de la dispersion des resultats.",
+        "comment_tester": "Ajouter le percentile ATR (ou VIX pour indices) au log, segmenter le PF des edges existants par regime. Si un regime est nettement perdant, tester un kill-switch de regime en shadow puis demo.",
+        "priorite": "moyenne"
+      },
+      {
+        "quoi": "Filtre horaire / killzones (London, NY AM/PM, overlap) et exclusion des heures creuses.",
+        "pourquoi": "Consensus 'trader au volume' ; peut retirer du bruit intraday. Complementaire au biais H4 (le H4 est peu sensible a l'heure, mais l'execution de l'entree l'est).",
+        "comment_tester": "Tagger l'heure NY de chaque signal deja logge, segmenter PF/avgR par fenetre horaire. Si des creneaux sont clairement perdants, tester leur exclusion en shadow. Attention : ne pas sur-decouper (data mining).",
+        "priorite": "moyenne"
+      },
+      {
+        "quoi": "Score d'alignement multi-UT (D1 + H4 + H1) plutot que biais H4 seul ('trade de l'espace' / nb d'UT alignees).",
+        "pourquoi": "DTP et SMC : le meilleur setup = toutes les UT convergentes. On sait deja que le biais H4 est un veto puissant ; ajouter D1 comme sur-filtre pourrait ne garder que les meilleurs jours.",
+        "comment_tester": "Calculer un biais D1 et H1 sur les signaux logges, segmenter le PF par nombre d'UT alignees (1/2/3). Ne retenir que si '3 alignees' bat nettement 'H4 seul' sans trop reduire n. Shadow puis demo.",
+        "priorite": "moyenne"
+      },
+      {
+        "quoi": "TP dynamique sur la liquidite/obstacle le plus proche (Draw on Liquidity : equal highs/lows, PDH/PDL) comme alternative comparee au FIX 1R.",
+        "pourquoi": "Les formations visent l'obstacle proche. On a mesure que FIX 1R domine, donc c'est un challenger a faible espoir, mais l'infra sweep/liquidite est deja loggee -> test quasi gratuit.",
+        "comment_tester": "Backtest apparie : meme entrees, TP=1R vs TP=liquidite-proche. Comparer PF net coste. Ne remplacer 1R que si le challenger gagne franchement (probable echec au vu de nos mesures).",
+        "priorite": "basse"
+      },
+      {
+        "quoi": "Journal d'ECART execution (resultat reel vs 'si le plan avait ete respecte') pour la Zone 2 reelle, + reduction du risque apres gains.",
+        "pourquoi": "OMNI est deja mecanique (peu de biais psycho), mais en reel un journal d'ecart mesure le cout du slippage/latence/interventions manuelles et alimente l'ancrage honnete.",
+        "comment_tester": "Comparer en demo/reel les fills reels au signal theorique (slippage, delai), logguer l'ecart en R. Utile surtout au moment du basculement reel decide par l'utilisateur.",
+        "priorite": "basse"
+      }
+    ],
+    "contredit_par_nos_mesures": [
+      {
+        "concept_enseigne": "OTE / golden pocket / premium-discount comme SIGNAL d'entree (retracements 0.62-0.819, entrer en discount).",
+        "notre_mesure": "Le golden pocket/OTE SEUL = zero valeur mesuree. La vraie pepite est la FVG proche peu mitigee (PF 1.65), pas le niveau Fibo.",
+        "verdict": "Garder l'OTE uniquement comme co-facteur/zonage, JAMAIS comme declencheur. Enseigne partout, sterile isole chez nous."
+      },
+      {
+        "concept_enseigne": "Scalping M1/M5 et killzones sniper (DTP 'scalping gourmand', entrees M1 tres serrees).",
+        "notre_mesure": "SCALP = mort, PF 0.789. ~127 000 setups H1 -> toutes familles ~49-50% d'atteinte 1R (pile ou face) ; WR universel ~35% a tue V1->V7.",
+        "verdict": "Mort mesure. Ne pas scalper. L'edge est en H4/swing, pas en intraday rapide."
+      },
+      {
+        "concept_enseigne": "Course au gros R:R (1:10 a 1:100) via stops tres serres 1-2 pips (SMC sniper).",
+        "notre_mesure": "FIX 1R domine ; pas de runner exploitable ; le WR reel ne supporte pas les grands R:R.",
+        "verdict": "Illusion. Le 1R fixe est superieur ; les stops 1-2 pips se font sortir par les meches (nos entrees profondes le confirment)."
+      },
+      {
+        "concept_enseigne": "Trailing stop par paliers, break-even, sortie partielle 70/30 pour 'laisser courir'.",
+        "notre_mesure": "Trailing / partiel / runner tous rejetes ; FIX 1R domine dans les tests appareilles.",
+        "verdict": "N'ameliore rien de mesure. Ajoute de la complexite sans gain. Rester en 1R fixe."
+      },
+      {
+        "concept_enseigne": "Trader autour des news (entrer 2-3 min apres, straddle sur sous-compte, doser selon les news).",
+        "notre_mesure": "News-sizing = mirage (ruine au slippage). Filtre news / IA-news : AUC ~0.50, n'ajoute rien.",
+        "verdict": "Rester DEHORS. Kill-switch news est le bon comportement ; l'exploitation des news est destructrice chez nous."
+      },
+      {
+        "concept_enseigne": "Pyramidalisation (empiler jusqu'a 5 positions) / grid / martingale / moyenner.",
+        "notre_mesure": "Grid/martingale RUINE le compte (mesure et clos).",
+        "verdict": "Interdit. Aucune montee en position ; une position = un risque borne."
+      },
+      {
+        "concept_enseigne": "Confirmation obligatoire en TF inferieur : descendre H4 -> M15 -> M1, attendre un CHoCH LTF avant d'entrer.",
+        "notre_mesure": "CHoCH valide QU'EN H4 ; en H1 il est neutre/negatif. Roland lui-meme note que la confirmation LTF resserre le stop et fait prendre des SL meme quand le prix finit bien.",
+        "verdict": "NON acquis. La confirmation LTF n'est pas prouvee chez nous et le CHoCH sous-H4 degrade ; a tester en shadow avant, ne pas l'ajouter par principe."
+      },
+      {
+        "concept_enseigne": "Entree serree a la proximal line avec stop minuscule pour maximiser le R:R affiche.",
+        "notre_mesure": "Entree limite PROFONDE (-0.70 ATR sous le prix) > limite -0.35 ATR > marche (comparaison appariee) ; ne pas entrer loin du niveau non plus.",
+        "verdict": "Entrer plus PROFOND (meilleur fill), pas plus serre. Le R:R gonfle artificiellement des formations ne survit pas aux couts/meches."
+      },
+      {
+        "concept_enseigne": "'Trader comme les institutions' / lire l'order flow institutionnel / anticiper la manipulation.",
+        "notre_mesure": "Aucun signal exploitable de ce type mesure ; l'IA en filtre d'entree oui/non = inutile (AUC 0.50, p=0.86).",
+        "verdict": "Non-observable et non actionnable chez nous. Rejoint la critique de Roland ; se limiter aux marqueurs lisibles deja logges (structure, FVG, OB, sweep)."
+      }
+    ],
+    "a_tester_prioritaire": [
+      "Filtre de displacement/ERC (>=50% corps au-dela) sur les CHoCH H4 deja logges : segmenter le PF fort vs faible en shadow.",
+      "Combo sweep + FVG proche peu mitigee (near=Y & mit<=1) vs FVG-near seule (deja PF 1.65) sur les logs existants.",
+      "Developper et mesurer la famille MEAN-REVERSION (seule famille positive, PF 1.23, n faible) en backtest coste+OOS avant toute demo.",
+      "Zonage premium/discount 0-25% comme filtre de qualite d'entree, compare a la regle -0.70 ATR deja gagnante.",
+      "Garde-fous de perte capital (daily stop -2/3%, 3 pertes consecutives, plafond mensuel) implementes et valides en demo AVANT tout basculement Zone 2 reelle."
+    ]
+  },
+  {
+    "lentille": "ANCRAGE-HONNETE : confronter ce que les 28 formations enseignent a NOS mesures shadow (OMNI). Regle : aucun concept vendu par une formation n'est admis sans chiffre. Ce qui contredit nos donnees est dit avec le chiffre ; ce qui les confirme est souligne ; ce qui manque et semble prometteur est assorti d'un protocole de test shadow/demo AVANT tout reel.",
+    "deja_dans_omni": [
+      "VETO biais H4 : OMNI n'execute JAMAIS contre le biais H4 (gate 'jamais contre biais H4'). C'est exactement le seul edge robuste mesure (TC ALIGNED PF 1.27 vs CONTRA TC PF 0.705). Le meilleur enseignement des formations ('toujours dans le sens de la tendance de fond') est deja code et deja notre meilleure brique.",
+      "Logger SMC complet (CHoCH, FVG, OB, sweep, OTE, htf_bias) : les concepts SMC/ICT des formations sont deja captes en shadow, ce qui permet justement de les FALSIFIER un a un.",
+      "Filtre Order Block sur EURUSD (Portefeuille B) : la 'zone valide = a casse la zone opposee + imbalance' est deja operationnalisee et concentre l'edge CHoCH H4.",
+      "Multi-timeframe / biais sur gros TF : CHoCH n'est trade qu'en H4 (EURUSD PF 1.36, USDJPY PF 1.27), conforme au 'top-down' des formations.",
+      "FIX 1R sans trailing/partiel/runner : deja notre defaut ; correspond a l'ecole ICT (1:1-1:2, taux de reussite eleve) plutot qu'a l'ecole 'gros R:R'.",
+      "Sizing/risque 1x/jour : seul role IA defendable, deja le module de sizing (pas de filtre d'entree IA).",
+      "Kill-switches spread + macro/news perimes : recoupe le 'ne pas trader en news' des formations.",
+      "Deux portes d'execution TC/TV + etiquette gate_src : la 'confluence de plusieurs infos' des formations est deja tracee (mais voir contradictions : la confluence n'ajoute pas d'edge mesure)."
+    ],
+    "manquant_a_ajouter": [
+      {
+        "quoi": "Erin la famille MEAN-REVERSION comme setup de premiere classe (pas seulement loggee)",
+        "pourquoi": "C'est la SEULE famille de setups positive qu'on ait mesuree (PF 1.23), mais n faible. Les formations Roland/SMC la sous-enseignent (elles rejettent Wyckoff et simplifient le range en 'imprevisible'). C'est peut-etre l'edge le plus sous-exploite du corpus.",
+        "comment_tester": "En shadow : etiqueter chaque signal mean-reversion (retour vers moyenne / bornes de range) vs momentum, accumuler n>=200 signaux resolus, comparer PF appaire, verifier robustesse hors jour chanceux (comme le test 09/07). Ne passer en demo que si PF>1.1 tient sur 2 sous-periodes.",
+        "priorite": "haute"
+      },
+      {
+        "quoi": "Transformer la 'pepite FVG' en porte d'execution explicite : FVG proche & peu mitigee (near=Y & mit<=1)",
+        "pourquoi": "Deja logguee, elle mesure PF 1.65 - de loin le meilleur chiffre du projet apres le veto H4. Les formations disent 'FVG fraiche = zone valide' et NOS donnees le confirment, contrairement a l'OTE seul. On log sans encore trader dessus.",
+        "comment_tester": "Shadow gate additif : parmi les signaux deja alignes au biais H4, marquer ceux avec FVG near&mit<=1 ; comparer PF du sous-ensemble vs reste sur n>=150. Verifier que le PF 1.65 n'est pas porte par 2-3 trades. Puis demo au lot mini.",
+        "priorite": "haute"
+      },
+      {
+        "quoi": "Systematiser l'entree en LIMITE PROFONDE (-0.70 ATR sous le prix) comme mode d'execution par defaut sur les setups retenus",
+        "pourquoi": "Mesure appaire : limite -0.70 ATR > limite -0.35 ATR > entree au marche. Les formations enseignent premium/discount (entrer en discount 0-25% du range) - ici NOS donnees valident la version chiffree. Gain 'gratuit' sur des setups deja pris.",
+        "comment_tester": "Shadow : pour chaque signal, simuler les 3 modes d'entree (marche, -0.35, -0.70 ATR) avec taux de non-fill, comparer PF net de fill manque. Attention au biais de survie (trades non remplis = signaux evites). Confirmer en demo que le fill-rate reel tient.",
+        "priorite": "haute"
+      },
+      {
+        "quoi": "Garde-fous de session/mois formalises : stop journalier -2%, arret apres 3 pertes consecutives, plafond mensuel",
+        "pourquoi": "Enseignement quasi-unanime et le plus solide des formations cote survie. OMNI a des kill-switches spread/news mais pas (visiblement) de limite de perte journaliere/serie. C'est la brique qui empeche une serie noire de casser le compounding - le vrai levier de croissance.",
+        "comment_tester": "En shadow/demo : simuler l'equity avec vs sans stop journalier -2% et arret 3-pertes sur l'historique OMNI ; mesurer effet sur DD max et sur PF (verifier que le garde-fou ne coupe pas des rebonds gagnants). A activer en demo avant tout reel.",
+        "priorite": "moyenne"
+      },
+      {
+        "quoi": "Filtre horaire/killzone (overlap Londres-NY) teste comme variable, pas adopte par foi",
+        "pourquoi": "Toutes les formations intraday jurent par les killzones. On ne l'a pas mesure sur nos setups H4. Peut n'avoir aucun effet (nos edges sont H4, pas intraday) - d'ou l'interet de le falsifier plutot que de l'ignorer.",
+        "comment_tester": "Shadow : segmenter les signaux resolus par fenetre horaire d'entree, comparer PF. Hypothese nulle probable (H4 insensible a l'heure). Ne coder un filtre que si l'ecart est net et tient hors jour chanceux.",
+        "priorite": "basse"
+      },
+      {
+        "quoi": "Compounding + flux decorreles au niveau portefeuille (rebalance annuel style ALTI/BONUS)",
+        "pourquoi": "Le seul edge prouve (Portefeuille B, PF 1.16) croit par compounding x risque dose x decorrelation, pas par un PF reve. Les formations patrimoniales (allocation, rebalance, comparaison a l'indice) donnent le cadre de croissance qui manque a une vision trade-par-trade.",
+        "comment_tester": "Backtest/shadow : simuler compounding a risque fixe sur Portefeuille B, mesurer sensibilite du DD 18.3% au %-risque, tester une regle de reduction de risque apres +10% mensuel (enseignee par les formations). Valider la stabilite de la decorrelation EUR/JPY/XAU sur OOS avant reel.",
+        "priorite": "moyenne"
+      }
+    ],
+    "contredit_par_nos_mesures": [
+      {
+        "concept_enseigne": "SCALPING / setups sniper M1-M5, killzones intraday (ecole Ichimoku DTP, SMC sniper) : viser 15-20 pts, R:R 1:10-1:30 sur petit TF",
+        "notre_mesure": "SCALP = PF 0.789 (mort). CHoCH n'est valide QU'EN H4 (PF 1.27-1.36) ; en H1 il est neutre/negatif. ~127 000 setups H1 : toutes familles ~49-50% d'atteinte 1R (pile ou face).",
+        "verdict": "CONTREDIT. Le scalp et l'intraday fin detruisent l'edge chez nous. L'edge existe en H4, pas en dessous. Ne pas descendre sous H4 pour 'confirmer'."
+      },
+      {
+        "concept_enseigne": "OTE / golden pocket / premium-discount comme declencheur d'entree precis (retracements 0.62 / 0.819)",
+        "notre_mesure": "Le golden pocket / OTE SEUL = zero valeur mesuree. En revanche FVG proche & peu mitigee = PF 1.65.",
+        "verdict": "CONTREDIT en tant que signal autonome. L'OTE seul ne trie rien ; ce qui trie, c'est la fraicheur de FVG + l'alignement au biais H4. Garder la FVG, jeter l'OTE-seul."
+      },
+      {
+        "concept_enseigne": "Gros R:R 1:5 a 1:100 avec stops tres serres (1-2 pips) - ecole SMC/ICT sniper",
+        "notre_mesure": "Win rate universel ~35% et ~50% d'atteinte 1R sur toutes familles. FIX 1R domine ; le PF plafonne honnetement ~1.16, le forcer plus haut = surajustement.",
+        "verdict": "CONTREDIT. Un R:R 1:30 sur un taux d'atteinte pile-ou-face = ruine par les m.eches. Le R:R modeste FIX est ce qui survit."
+      },
+      {
+        "concept_enseigne": "Trailing stop par paliers, break-even, sortie partielle 70/30 ou 50/50, laisser courir le runner",
+        "notre_mesure": "FIX 1R domine ; trailing / partiel / runner tous rejetes a la mesure.",
+        "verdict": "CONTREDIT. La sophistication de sortie coute au lieu de rapporter chez nous. Sortie mecanique FIX."
+      },
+      {
+        "concept_enseigne": "Exploiter les news (straddle, entrer 2-3 min apres publication) et moduler la taille selon la news",
+        "notre_mesure": "News-sizing = mirage : ruine au slippage. Kill-switch macro/news deja en place.",
+        "verdict": "CONTREDIT pour l'execution. Rester dehors en news (ce que la moitie des formations disent aussi) ; ne jamais sizer sur la news."
+      },
+      {
+        "concept_enseigne": "Confluence / empiler plusieurs confirmations independantes (et par extension tout filtre additionnel 'intelligent') fiabilise l'entree",
+        "notre_mesure": "L'IA en filtre d'entree oui/non = AUC 0.50, permutation p=0.86. L'IA qui coupe les perdants = -188$/11 trades. Le filtrage IA/ML/news 'ne marche pas' (XGBoost 2208 signaux AUC~0.50).",
+        "verdict": "CONTREDIT partiellement. Empiler des filtres au moment de l'entree n'ajoute pas d'edge mesurable. Le seul 'filtre' qui paie est structurel et anterieur : le veto biais H4."
+      },
+      {
+        "concept_enseigne": "Grid / martingale / pyramidalisation (empiler jusqu'a 5 positions) pour accelerer",
+        "notre_mesure": "Grid/martingale = ruine le compte (mesure).",
+        "verdict": "CONTREDIT sans appel. A garder uniquement en Zone 1 (demo) pour filmer la courbe de ruine, jamais en reel."
+      },
+      {
+        "concept_enseigne": "Confirmation LTF obligatoire (descendre H4->M15->M1, CHoCH avec displacement) pour resserrer le stop",
+        "notre_mesure": "Entree en limite profonde (-0.70 ATR) > entree au marche ; H1 CHoCH neutre/negatif ; ne pas entrer LOIN du niveau (chasing = perdant).",
+        "verdict": "NUANCE / plutot CONTREDIT. La cascade de confirmation en TF bas n'est pas validee ; ce qui paie, c'est une entree limite profonde au niveau, pas une confirmation qui fait courir apres le prix."
+      },
+      {
+        "concept_enseigne": "'Trader comme les institutions' / lire l'order flow institutionnel et anticiper la manipulation de liquidite (base du SMC/ICT)",
+        "notre_mesure": "Toutes familles de patterns ~49-50% brut ; l'edge net vient d'un VETO (ne pas jouer contre H4), pas d'une lecture predictive des intentions.",
+        "verdict": "CONTREDIT - et rejoint la critique interne de Roland Trading. On ne mesure aucune capacite predictive 'institutionnelle' ; on mesure seulement qu'aller CONTRE la structure coute (-36R/16j)."
+      }
+    ],
+    "a_tester_prioritaire": [
+      "Falsifier/valider la famille MEAN-REVERSION en shadow (seul PF>1 hors veto : 1.23 mais n faible) - accumuler n>=200 et verifier robustesse hors jour chanceux avant toute demo.",
+      "Promouvoir la pepite FVG near&mit<=1 (PF 1.65) en porte d'execution shadow additive sur les signaux deja alignes H4, en verifiant que le chiffre ne repose pas sur 2-3 trades.",
+      "Confirmer en shadow le gain de l'entree limite profonde -0.70 ATR (net du taux de non-fill et du biais de survie) avant de l'imposer comme mode d'entree par defaut.",
+      "Simuler les garde-fous de survie (stop journalier -2%, arret 3 pertes, plafond mensuel) sur l'historique OMNI : effet sur DD max et PF, sans couper les rebonds gagnants.",
+      "Falsifier le filtre killzone/horaire sur nos setups H4 (hypothese nulle probable) pour eviter d'importer par foi un dogme intraday non pertinent en H4.",
+      "Mesurer la sensibilite du DD 18.3% du Portefeuille B au %-risque et tester la reduction de risque post +10% mensuel, pour piloter le compounding sans casser la decorrelation."
+    ]
+  },
+  {
+    "lentille": "NOUVEAUX-TESTS : extraire des 28 formations les idées concrètes à monter en mesure (shadow/démo) AVANT tout réel, en les confrontant à notre réalité mesurée. Garder ce que les chiffres confirment (aligner au biais H4, ne pas chasser le prix, flux décorrélés), écarter ce qu'ils réfutent (OTE seul, scalp, runner, news-sizing), et ne mettre en file de test QUE ce qui est mesurable avec un seuil pré-enregistré et un verdict binaire. Ancrage honnête : chaque idée porte le chiffre qui la soutient ou la tue.",
+    "deja_dans_omni": [
+      "Trader dans le sens de la tendance de fond / jamais à contre-tendance = c'est notre VETO biais H4, le meilleur edge mesuré du projet (CONTRA biais H4 PF 0.705, double-contra TC+H4 PF 0.210 t=-4.59 ; TC ALIGNED PF 1.27, avg +0.13R).",
+      "Analyse multi-timeframe top-down (biais gros TF, exécution) = CHoCH validé UNIQUEMENT en H4 (EURUSD PF 1.36 / USDJPY PF 1.27 costé) ; neutre/négatif en H1, exactement la hiérarchie H4->exécution des cours.",
+      "CHoCH avec displacement (cassure au corps, pas mèche) = loggé par le module SMC OMNI (clé CHoCH, htf_bias).",
+      "FVG / imbalance = loggé (fvg_near, fvg_mit) depuis le 06/07.",
+      "Order Block comme zone d'attaque = filtre OB câblé sur EURUSD dans le Portefeuille B verrouillé.",
+      "SL obligatoire sur niveau d'invalidation, pas en pips arbitraires = FIX 1R (distance SL = 2xATR), et FIX 1R DOMINE en costé.",
+      "Sizing = capital x %risque / distance stop = module sizing OMNI (dosage 1x/jour, seul rôle IA défendable).",
+      "Confluence de plusieurs éléments avant d'entrer = 2 portes d'exécution (avis Trading Central OU note TV >=0.5).",
+      "Ne pas trader avant/pendant une news importante = kill-switch macro/news périmés (MACRO_STALE = 0 gagnant/16, ~13-15R sauvés).",
+      "Filtre de spread / rejeter le coût broker excessif = garde spread (skip si spread >10% de 2xATR, remonte le PF net de 0.746 à 0.799).",
+      "Diversification / jamais une seule ligne / flux peu corrélés = Portefeuille B (EURUSD-OB + USDJPY + XAU) décorrélé, PF 1.16, DD 18.3%, +39.9%/5 ans — SEUL edge réellement prouvé, et c'est LE levier de croissance.",
+      "Killzones / filtre horaire = kill-switches session (Sydney 21-22h PF 0.39, dimanche 3/3 perdant déjà identifiés toxiques).",
+      "Ne pas chasser le prix, entrer à la proximal line = mesuré et confirmé (limite profonde -0.70 ATR > limite -0.35 ATR > entrée au marché ; entrer LOIN du niveau = perdant)."
+    ],
+    "manquant_a_ajouter": [
+      {
+        "quoi": "FVG proche ET fraîche (near=Y & mit<=1) comme filtre POSITIF de confluence",
+        "pourquoi": "Convergence rare formation<->mesure : les cours SMC exigent une FVG soutenue par une vraie zone, dans le sens du biais et non-mitigée ('fraîche') ; nos données donnent +0.411R/trade, PF 2.04, win 55.6% (n=54), avec dégradation monotone par mitigation (mit=0 PF 2.76 > mit=1 1.60 > mit=2 0.72). C'est le candidat n°1 du bloc SMC.",
+        "comment_tester": "Le flag est déjà loggé depuis le 06/07. Re-mesurer sur >=150 signaux résolus HORS famille SCALP (pour dé-confondre : aujourd'hui 82% des near=Y sont des SCALP), seuil pré-enregistré PF>=1.5 & t clusterisé-jour >=2. Shadow uniquement, verdict binaire, pas de repêchage.",
+        "priorite": "haute"
+      },
+      {
+        "quoi": "Filtre NÉGATIF : ne pas chasser une FVG lointaine dans son sens (WITH & near=N)",
+        "pourquoi": "Double convergence formation<->mesure : les cours disent 'jamais de FVG isolée dans le vide' et 'entrer à la proximal line', et notre mesure donne -0.210R/trade, PF 0.67 (n=248) qui EMPIRE en S2 (PF 0.46). C'est le poison massif du bloc SMC, symétrique à notre fait 'chasser = perdant'.",
+        "comment_tester": "Logger la distance à la FVG au signal ; en shadow, marquer 'skip' les WITH&near=N et comparer l'équité du flux avec/sans ce malus sur >=200 signaux. Seuil : le flux filtré doit améliorer l'avg_r net sans réduire n de plus de 40%.",
+        "priorite": "haute"
+      },
+      {
+        "quoi": "Garde-fous de COMPTE issus de toutes les formations : stop journalier -2%, arrêt après 3 pertes consécutives, cap d'exposition simultanée (max ~2 positions / ~2R par heure-cluster)",
+        "pourquoi": "Consensus le PLUS unanime des 28 formations (gestion du risque > stratégie) et NON encore câblé dans OMNI. Nos mesures le réclament frontalement : risque réel par CLUSTER (jusqu'à 4 exécutables simultanés, 63.7% de co-mouvement intra-heure vs 52.7% attendu) => le DD réel sera PIRE que le bootstrap iid. Ce sont des caps, pas des paris.",
+        "comment_tester": "Rejeu backtest/shadow des 16 jours + fenêtre plus longue : mesurer le maxDD et le pire jour AVEC vs SANS ces caps. Aucun seuil à battre (protection, pas edge). À activer AVANT tout passage réel — c'est le garde-fou le moins cher du projet.",
+        "priorite": "haute"
+      },
+      {
+        "quoi": "Qualité du displacement du CHoCH H4 (corps >=50% au-delà du niveau, idéal bougie entière) comme filtre de sélection",
+        "pourquoi": "C'est le consensus formation le plus fort (cassure valide = CORPS pas mèche, displacement violent), et OMNI logge le CHoCH mais ne mesure PAS encore la FORCE du displacement. Piste directe pour trier les CHoCH H4 qui paient de ceux qui sont du bruit (rappel : ~127 000 setups H1 = ~49-50% d'atteinte 1R, pile ou face ; le tri de qualité est ce qui manque).",
+        "comment_tester": "Ajouter au logger le ratio (corps au-delà du niveau / amplitude bougie) à la cassure ; en shadow, bucketiser fort/moyen/faible et mesurer l'espérance par bucket sur >=200 CHoCH H4, seuil pré-enregistré (le bucket 'fort' doit avoir avg_r net > bucket 'faible' avec t-jour >=2).",
+        "priorite": "moyenne"
+      },
+      {
+        "quoi": "Zone d'attaque valide = a d'abord cassé/éliminé la zone opposée (BOS préalable) ET contient de l'imbalance",
+        "pourquoi": "Règle de validité de zone commune à TOUTES les formations SMC (une zone ne vaut que si elle a cassé la précédente). Aujourd'hui NON MESURABLE chez nous : ob_ctx=Y sur 99.1% des lignes, ob_age figé à 2 (variance nulle), sweep jamais loggé — c'est un défaut du logger, pas un verdict marché.",
+        "comment_tester": "D'abord RÉPARER l'instrumentation (ob_age réellement calculé, clé sweep= ajoutée — déjà à l'agenda étape 1), atteindre 100% de couverture des clés sur >=14 jours consécutifs, PUIS tester 'OB ayant cassé la zone opposée' comme filtre. Rien à décider avant re-mesure complète.",
+        "priorite": "moyenne"
+      },
+      {
+        "quoi": "Isoler et costé un flux MEAN-REVERSION décorrélé pour l'ajouter au portefeuille",
+        "pourquoi": "Seule famille de setups positive mesurée (PF 1.23, n faible) quand TREND (-22.26R/157) et SCALP perdent ; et notre plus gros levier PROUVÉ est la décorrélation des flux (Portefeuille B). Un flux mean-rev propre et peu corrélé au CHoCH-H4/XAU est l'ajout le plus rentable possible.",
+        "comment_tester": "Backtest costé dédié (outils run_suite) sur les paires du portefeuille ; mesurer PF net + corrélation des rendements journaliers avec CHoCH-H4 et XAU. N'ajouter que si PF net >=1.15 ET corrélation <0.3 (le critère du Portefeuille B), sinon rejeter.",
+        "priorite": "moyenne"
+      },
+      {
+        "quoi": "Position premium/discount (moitié du range de l'impulsion) comme filtre directionnel — DISTINCT de l'OTE seul (réfuté)",
+        "pourquoi": "Enseigné par presque toutes les formations (acheter en discount <50%, vendre en premium ; zonage 0-25% fort, >50% interdit). Distinct de l'OTE seul qui, lui, est réfuté. Signal cousin ote_dir montre une piste (+0.055R dans son sens vs -0.201R contre, t=2.20) mais entièrement confondue au régime récent — donc à isoler proprement.",
+        "comment_tester": "Logger la position du prix dans le range premium/discount au signal ; mesurer l'espérance par zone (0-25% / 25-50% / >50%) sur >=300 signaux PAR CÔTÉ, hors SCALP, en contrôlant le régime (au moins 2 sous-périodes séparées, exiger la stabilité S1/S2).",
+        "priorite": "moyenne"
+      },
+      {
+        "quoi": "Éviter le 1er signal après un range/écart, privilégier le 2e-3e (effet élastique Ichimoku)",
+        "pourquoi": "Consensus inter-écoles (Alti bootcamp, DTP étape 3, Ichimoku) jamais testé chez nous, potentiellement complémentaire au veto 'ne pas chasser'. Attention : le SMC dit l'INVERSE (vouloir la 1re impulsion après casse de structure) — tension à trancher par la mesure, pas par l'opinion.",
+        "comment_tester": "Logger le rang du signal depuis la dernière sortie de range ; mesurer l'espérance par rang (1er / 2e / 3e+) sur >=300 signaux. Test one-shot, seuil écrit avant les données, verdict binaire.",
+        "priorite": "basse"
+      },
+      {
+        "quoi": "Kill-switch phase de manipulation (amd=MANIP, Power of 3)",
+        "pourquoi": "Formation AMD/Power of 3 (accumulation->manipulation->distribution) ; mesure prometteuse mais non concluante : PF 0.15, win 8.7% (n=23), 23/23 en session London, mais 11/23 le même jour (confound).",
+        "comment_tester": "Re-mesurer sur fenêtre >=30 jours ; exiger n>=50 ET PF<0.5 HORS le cluster du 08/07 avant d'en faire un veto. One-shot, un seul test, seuil pré-enregistré.",
+        "priorite": "basse"
+      }
+    ],
+    "contredit_par_nos_mesures": [
+      {
+        "concept_enseigne": "OTE / golden pocket / nombre d'or (retracements 0.618-0.819) comme déclencheur d'entrée — martelé par SMC/ICT et la 'Stratégie rentable'",
+        "notre_mesure": "ote=Y : avg -0.085R vs -0.092R pour ote=N, t=0.03 (indiscernable, n=26) ; et sur ~127 000 setups H1 toutes les familles de patterns donnent ~49-50% d'atteinte 1R (pile ou face brut, winrate universel ~35%)",
+        "verdict": "Le retracement doré SEUL n'a AUCUNE valeur prédictive mesurée — c'est ce qui a tué V1->V7. Seule la DIRECTION de la zone (ote_dir) est une piste, mais entièrement confondue au régime récent (écart NUL du 06 au 09/07). Ne jamais l'embarquer seul."
+      },
+      {
+        "concept_enseigne": "Scalping M1/M5 ('scalping gourmand' Ichimoku, setups sniper M1 à gros R:R)",
+        "notre_mesure": "SCALP PF 0.789 ; le 'SCALP réparé' est un artefact du seul 09/07 (hors 09/07 : -31.29R/153, PF 0.682)",
+        "verdict": "Le scalping est MORT dans nos données. La seule exception robuste est SCALP TC-ALIGNED (PF 2.13, hors 09/07 PF 1.89) — mais c'est l'ALIGNEMENT au biais qui paie, pas le scalp. Le scalp seul reste à proscrire en réel."
+      },
+      {
+        "concept_enseigne": "Gros R:R via runner / laisser courir (1:5 à 1:100, sortie sur cassure inverse Kijun, 'laisser courir le 1/3')",
+        "notre_mesure": "FIX 1R (TP 1.5R) DOMINE en backtest costé ; distribution quasi binaire (44% SL pleins -1R / TP moyens +1.33R) ; runner/trailing/partiel tous rejetés",
+        "verdict": "Le runner ne paie pas chez nous. Le gros R:R serré des formations SMC n'est pas viable sans plan de sécurisation — ce que les formations SMC reconnaissent elles-mêmes en le critiquant. FIX 1R reste la référence."
+      },
+      {
+        "concept_enseigne": "Trailing stop + break-even + sortie partielle 70/30 comme sécurisation quasi universelle",
+        "notre_mesure": "FIX 1R domine ; trailing, partiel et BE tous rejetés (exits-portfolio-findings)",
+        "verdict": "Techniques de confort psychologique, PAS un edge mesuré chez nous. Détail honnête : une formation (divergence RSI H4) INTERDIT le BE — l'exception qui rejoint nos mesures. Ne pas complexifier la sortie sans mesure préalable."
+      },
+      {
+        "concept_enseigne": "Exploiter la news : straddle / entrer 2-3 min après la publication pour prendre le mouvement",
+        "notre_mesure": "news-sizing = mirage, ruine au slippage (spreads news observés jusqu'à 15 pts) ; news_flag positif ne repose que sur ~4 événements corrélés, aucune règle",
+        "verdict": "À éviter en réel. La news est chez nous un KILL-SWITCH (rester dehors : MACRO_STALE = 0 gagnant/16), pas un edge exploitable. Le straddle sur sous-compte 'à perdre' des cours reste du hasard costé."
+      },
+      {
+        "concept_enseigne": "Pyramidalisation / empiler jusqu'à 5 positions (Booster mon patrimoine) ; martingale / grid",
+        "notre_mesure": "grid/martingale ruine le compte ; risque réel par CLUSTER (63.7% de co-mouvement intra-heure, jusqu'à 4 exécutables simultanés)",
+        "verdict": "Empiler AMPLIFIE le risque de cluster déjà mesuré comme le vrai danger. À proscrire ; il faut au contraire CAPER l'exposition simultanée, l'inverse exact de la pyramidalisation."
+      },
+      {
+        "concept_enseigne": "Moduler le risque à la HAUSSE selon la conviction / la confiance du setup ('meilleur setup = plus gros lot')",
+        "notre_mesure": "TC STRONG (conf 80-100) : PF 0.435, t=-2.78 ; ALIGNED conf 70-79 PF 2.01 vs conf 80-100 PF 0.65",
+        "verdict": "Chez nous la confiance MAXIMALE est un drapeau de PRUDENCE, pas de sur-risque. Contredit frontalement l'idée d'augmenter le lot sur le 'meilleur' setup. Le sizing doit rester dosé, jamais gonflé sur conviction."
+      }
+    ],
+    "a_tester_prioritaire": [
+      "FVG near=Y & mit<=1 re-mesurée HORS SCALP sur n>=150, seuil pré-enregistré PF>=1.5 & t-jour>=2 (candidat n°1 SMC, seule cellule où formation et mesure convergent fort).",
+      "Câbler AVANT le réel les garde-fous de compte que TOUTES les formations exigent : stop journalier -2%, arrêt à 3 pertes consécutives, cap 2 positions / 2R par heure-cluster (le risque-cluster est mesuré à 63.7% de co-mouvement — ce sont des caps, pas des paris).",
+      "Filtre négatif 'chasser une FVG lointaine' (WITH & near=N, PF 0.67 qui empire en S2) en malus, A/B shadow sur >=200 signaux.",
+      "A/B/C/D des plans d'entrée (limite profonde -0.70 ATR vs -0.35 vs marché) via le logging simultané v2.14 déjà en cours — trancher ce que les cours martèlent : 'ne pas chasser, entrer à la proximal line'.",
+      "Qualité du displacement du CHoCH H4 (ratio corps>=50% au-delà du niveau) comme filtre de tri — après réparation du logger (ob_age/sweep) et 100% de couverture sur >=14 jours."
+    ]
+  }
+]

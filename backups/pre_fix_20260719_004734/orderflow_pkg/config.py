@@ -1,0 +1,99 @@
+"""Configuration Order Flow, lue depuis l'environnement (.env)."""
+from __future__ import annotations
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", case_sensitive=False)
+
+    crypto_exchange: str = "binance"
+    crypto_market: str = "spot"
+    crypto_symbols: str = "BTCUSDT,ETHUSDT"
+
+    crypto_candle_seconds: int = 60
+    crypto_orderbook_depth: int = 20
+    crypto_ob_imbalance_levels: int = 10
+    crypto_imbalance_ratio: float = 3.0
+    crypto_big_trade_quote: float = 100000.0
+    crypto_big_trade_pctl: float = 99.0
+    crypto_speed_window_s: int = 10
+
+    crypto_max_rest_requests_per_minute: int = 60
+    crypto_max_ws_subscriptions: int = 50
+    crypto_reconnect_delay_ms: int = 1000
+    crypto_max_reconnect_delay_ms: int = 30000
+    crypto_data_retention_hours: int = 168
+
+    crypto_alert_cooldown_s: int = 600
+    crypto_score_weights: str = "delta:0.25,cvd:0.2,ob:0.25,speed:0.1,bigtrade:0.2"
+    # Alertes MINIMALES par defaut (demande user : juste l'essentiel) :
+    crypto_alert_score_min: int = 70          # n'alerte que si |score| >= 70 (pression forte)
+    crypto_alert_ob_enabled: bool = False     # alerte "pression carnet" OFF (trop frequente)
+    crypto_alert_bigtrade_min: float = 0.0    # alerte gros-trade OFF (0). >0 = seuil en devise de cotation
+
+    crypto_database_url: str = ""
+    crypto_telegram_bot_token: str = ""
+    crypto_telegram_chat_id: str = ""
+    # Pont vers OMNI : ecrit OF_<BASE>.txt (score) dans le Common/Files de MT5 pour que l'EA le lise. Vide = off.
+    crypto_bridge_dir: str = ""
+
+    # --- Order flow avancé (capacités dormantes activées) : volume profile / footprint / absorption ---
+    crypto_advanced_of: bool = True           # branche VP/footprint/absorption dans le snapshot crypto
+    crypto_of_bin_size: float = 0.0           # taille de bin prix (0 = auto : ~tick*10 estimé par symbole)
+    crypto_absorption_ratio: float = 3.0      # stacked imbalance : ratio buy/sell pour "absorption"
+    crypto_absorption_min_vol: float = 0.0    # volume min par niveau pour compter une absorption
+
+    # --- Cerveau stratégie zone-based (service omni-strategy) ---
+    strategy_enabled: bool = False
+    strategy_symbols: str = ""                 # vide = les 11 instruments du registre
+    strategy_loop_seconds: int = 5             # ré-arme rapide (crypto order flow)
+    strategy_refresh_seconds: int = 300        # recartographie zones/biais (clôture H4/D1)
+    strategy_zone_expiry_hours: int = 48
+    strategy_of_arm_min: int = 25
+    strategy_fvg_needs_sweep: bool = False     # False = FVG peut armer via confirmation (on MESURE le sweep) ;
+                                               # True = FVG jamais seule (exige sweep). Défaut souple = plus de setups à mesurer.
+    strategy_telegram_bot_token: str = ""      # token du bot OMNI (réutilisé)
+    strategy_telegram_chat_ids: str = ""       # admin + oncle (allowed_ids)
+
+    # --- IA (DeepSeek) : commentaire d'ANALYSE sur les signaux d'étude (jamais filtrage d'entrée) ---
+    deepseek_api_key: str = ""
+    deepseek_model: str = "deepseek-chat"          # FLASH : rapide/éco, commentaire courant des signaux
+    deepseek_model_pro: str = "deepseek-reasoner"  # PRO : raisonnement profond, hi-qualité ⭐⭐⭐⭐⭐ + sizing 1×/j
+    deepseek_base_url: str = "https://api.deepseek.com"
+    strategy_ai_min_stars: int = 4             # IA réservée aux vrais bons signaux (⭐⭐⭐⭐+) → quand elle parle, c'est UTILE
+    strategy_ai_pro_stars: int = 4             # dès 4⭐ → DeepSeek PRO (reasoner) = analyse PROFONDE À FOND (pas un commentaire creux)
+    strategy_dedup_daily: bool = False         # OBSOLÈTE (remplacé par le cycle de vie ci-dessous) ; laissé pour compat
+    # --- CYCLE DE VIE des signaux d'étude : 1 setup = 1 opportunité (NOUVEAU→MAJ→CLÔTURÉ), jamais répétée ---
+    strategy_lifecycle: bool = True            # True = un setup n'est annoncé qu'UNE fois + MAJ (TP1) + clôture ; jamais de répétition
+    strategy_signal_close_grace_min: int = 30  # un setup pas revu depuis N min = CLÔTURÉ (invalidé). Grâce anti-flicker (order flow)
+    # --- Garde-fous FUSION (mesurés d'abord, gate dur seulement si activé) ---
+    strategy_abnormal_atr_k: float = 3.5       # bougie H4 anormale si amplitude > k·ATR (spike = piège)
+    strategy_veto_abnormal: bool = False       # True = ne pas armer sur bougie anormale (défaut : annoter+mesurer)
+    strategy_news_kill_below: float = 0.65     # KILL-SWITCH news (repli) : bloque si AI_NEWS <= seuil ; 0 = off
+    # Calendrier avancé PAR DEVISE (NEWS_CAL.csv) : bloque un symbole ±window_min autour d'un event HIGH de SES
+    # devises (défensif = ne pas trader dans la mine) ; warn_min = fenêtre d'annotation seule (prévenir sans bloquer).
+    strategy_news_window_min: int = 30
+    strategy_news_warn_min: int = 180
+
+    binance_api_key: str = ""
+    binance_api_secret: str = ""
+
+    @property
+    def symbol_list(self) -> list[str]:
+        return [s.strip().upper() for s in self.crypto_symbols.replace(";", ",").split(",") if s.strip()]
+
+    @property
+    def weights(self) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for part in self.crypto_score_weights.split(","):
+            if ":" in part:
+                k, v = part.split(":", 1)
+                try:
+                    out[k.strip()] = float(v)
+                except ValueError:
+                    pass
+        return out
+
+
+settings = Settings()

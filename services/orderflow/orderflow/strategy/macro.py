@@ -1,0 +1,46 @@
+"""Feed macro DXY (indice dollar) en SYNERGIE — PUR sauf lecture BARS_DXY_H4.csv.
+
+Dérive un biais DOLLAR des barres exportées par MT5 (chart DXY ouvert) et le mappe en alignement attendu
+PAR INSTRUMENT (dollar fort → USD-base montent, USD-quote & métaux baissent).
+
+Ancrage honnête : le macro-filtrage est mesuré FAIBLE (AUC≈0.5). DXY est ici une CONFLUENCE SOUPLE
+(petit boost de confiance quand aligné + annotation), JAMAIS un veto dur ni un pilote d'entrée.
+"""
+from __future__ import annotations
+
+from .bars import read_bars
+from .fusion import ema
+
+# Rôle du dollar dans chaque instrument :
+#  +1 = le prix MONTE quand l'USD est fort (USD en base : USD/JPY, USD/CAD…)
+#  -1 = le prix BAISSE quand l'USD est fort (USD en quote : EUR/USD… ; ou métal libellé en USD)
+#   (absent) = pas de lien propre (indices/crypto) → macro DXY non appliqué
+_USD_ROLE = {
+    "USDJPYm": +1, "USDCADm": +1, "USDCHFm": +1, "USDSGDm": +1,
+    "EURUSDm": -1, "GBPUSDm": -1, "AUDUSDm": -1, "NZDUSDm": -1,
+    "XAUUSDm": -1, "XAGUSDm": -1,
+}
+
+
+def dxy_state(bridge_dir: str) -> dict:
+    """Biais dollar depuis BARS_DXY_H4.csv : dir (+1 fort / -1 faible / 0 neutre), strength [0,1].
+    Neutre (dir 0) si le chart DXY n'est pas encore exporté (fichier absent)."""
+    bars = read_bars(bridge_dir, "DXY", "H4")
+    closes = [b.close for b in bars]
+    e = ema(closes, 50)
+    if e is None or not closes or e == 0:
+        return {"dir": 0, "strength": 0.0, "price": None, "ema": None}
+    price = closes[-1]
+    diff = (price - e) / e                         # écart relatif prix / EMA50 H4
+    d = 1 if diff > 0 else (-1 if diff < 0 else 0)
+    strength = min(1.0, abs(diff) / 0.01)          # 1 % d'écart = force pleine (bornée)
+    return {"dir": d, "strength": round(strength, 3), "price": round(price, 3), "ema": round(e, 3)}
+
+
+def symbol_macro(symbol: str, dxy: dict) -> float | None:
+    """Alignement macro attendu du symbole dans [-1,1] : rôle · sens_dollar · force.
+    >0 = le contexte dollar POUSSE le symbole à la hausse ; None si pas de lien (indice/crypto) ou DXY neutre."""
+    role = _USD_ROLE.get(symbol)
+    if role is None or dxy.get("dir", 0) == 0:
+        return None
+    return round(role * dxy["dir"] * dxy["strength"], 3)

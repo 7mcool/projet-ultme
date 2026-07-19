@@ -1,0 +1,39 @@
+services:
+  orderflow:
+    build: .
+    image: orderflow:latest
+    container_name: orderflow
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      # Volume MT5 : permet d'ecrire le fichier-pont OF_<BASE>.txt dans Common/Files pour OMNI.
+      - mt5common:/mt5data
+    networks:
+      - default
+      - trading_net
+
+  # Cerveau strategie zone-based (methode des cours). Meme image ; lit BARS_*/ACCT.txt et ecrit
+  # POI_*/BIAS_* dans Common/Files ; l'EA execute sur la demo. strategy_enabled=false => au repos.
+  omni-strategy:
+    image: orderflow:latest
+    container_name: omni-strategy
+    restart: unless-stopped
+    env_file: .env
+    command: ["python", "-m", "orderflow.strategy.runner"]
+    depends_on:
+      - orderflow
+    volumes:
+      - mt5common:/mt5data
+    networks:
+      - default
+      - trading_net
+
+networks:
+  trading_net:
+    external: true
+    name: trading-pg_default
+
+volumes:
+  mt5common:
+    external: true
+    name: metatrader-5-umed_mt5-config

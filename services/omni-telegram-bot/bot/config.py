@@ -1,0 +1,58 @@
+"""Configuration centralisee, lue depuis les variables d'environnement (.env)."""
+from __future__ import annotations
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _parse_ids(raw: str) -> set[int]:
+    out: set[int] = set()
+    for part in (raw or "").replace(";", ",").split(","):
+        part = part.strip()
+        if part.lstrip("-").isdigit():
+            out.add(int(part))
+    return out
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", case_sensitive=False
+    )
+
+    telegram_bot_token: str = ""
+    telegram_admin_ids: str = ""
+    telegram_readonly_ids: str = ""
+
+    deepseek_api_key: str = ""
+    deepseek_model: str = "deepseek-chat"
+    deepseek_base_url: str = "https://api.deepseek.com"
+
+    database_url: str = "sqlite+aiosqlite:///data/bot.db"
+    trading_database_url: str = ""
+
+    environment: str = "demo"
+    max_context_messages: int = 12
+    rate_limit_per_minute: int = 20
+    request_timeout_s: int = 60
+
+    @property
+    def admin_ids(self) -> set[int]:
+        return _parse_ids(self.telegram_admin_ids)
+
+    @property
+    def readonly_ids(self) -> set[int]:
+        # Les admins sont implicitement autorises en lecture.
+        return _parse_ids(self.telegram_readonly_ids) | self.admin_ids
+
+    @property
+    def allowed_ids(self) -> set[int]:
+        return self.admin_ids | self.readonly_ids
+
+    def role_of(self, user_id: int) -> str:
+        if user_id in self.admin_ids:
+            return "admin"
+        if user_id in _parse_ids(self.telegram_readonly_ids):
+            return "readonly"
+        return "none"
+
+
+settings = Settings()

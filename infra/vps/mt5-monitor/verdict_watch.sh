@@ -1,0 +1,118 @@
+#!/bin/bash
+# verdict_watch.sh — Veilleur de verdicts (2026-07-07, demande utilisateur :
+# "previens-moi si un verdict tombe").
+# Alerte Telegram UNE SEULE FOIS quand un n de jugement PRE-ENREGISTRE est atteint.
+# Protocole anti-surajustement : les seuils ci-dessous sont fixes a l'avance et ne
+# doivent pas etre modifies en cours de proces. Etat anti-doublon : verdict_state/<id>.
+# Cron : 1x/jour a 06:50 UTC (avant le digest de 07:05).
+set -u
+cd /opt/mt5-monitor
+[ -f monitor.env ] && . ./monitor.env
+STATE=/opt/mt5-monitor/verdict_state
+mkdir -p "$STATE"
+
+PGC() { docker exec trading-pg-db-1 psql -U trading -d trading -X -A -t -c "$1" 2>/dev/null; }
+tg() {
+  local token="${TELEGRAM_BOT_TOKEN:-${TELEGRAM_TOKEN:-}}" chats="${TELEGRAM_CHAT_ID:-${TELEGRAM_CHAT:-}}" chat
+  if [ -z "$token" ] || [ -z "$chats" ]; then echo "[verdict] telegram non configure" >&2; return 0; fi
+  for chat in $(printf '%s' "$chats" | tr ',;' '  '); do
+    [ -z "$chat" ] && continue
+    curl -sS --max-time 15 --retry 2 "https://api.telegram.org/bot$token/sendMessage" \
+      -d chat_id="$chat" -d parse_mode=HTML --data-urlencode "text=$1" >/dev/null 2>&1
+  done
+}
+
+RES="status IN ('TP_HIT','SL_HIT','EXPIRED','BOTH_HIT_SAME_BAR')"
+
+# check <id> <seuil> <n_actuel> <titre> <detail>
+check() {
+  local id="$1" need="$2" n="$3" titre="$4" detail="$5"
+  [ -f "$STATE/$id" ] && return 0
+  case "$n" in ''|*[!0-9]*) return 0;; esac
+  echo "[verdict] $id : n=$n / seuil=$need"
+  if [ "$n" -ge "$need" ]; then
+    tg "⚖️ <b>VERDICT PRET : $titre</b>
+n = $n (seuil pre-enregistre $need atteint)
+$detail
+→ Demande le bilan a Claude pour trancher (decision consciente, rien d'automatique)."
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE/$id"
+    echo "[verdict] ALERTE ENVOYEE : $id"
+  fi
+}
+
+# 1. TC_ALIGNED : le seul segment positif du flux (PF 1.158 au 07/07, n=52)
+row=$(PGC "SELECT * FROM v_shadow_kpi_by_tc_alignment;" | awk -F'|' '$1=="TC_ALIGNED"{print; exit}')
+n=$(printf '%s' "$row" | awk -F'|' '{print $2}')
+check tc_aligned_100 100 "${n:-0}" "TC ALIGNE (contexte S1 + live)" "Ligne vue (bucket|n|pos|avg|sum|pf) : $row"
+
+# 2. Plans B/C vs A : selection adverse presumee (A dominait au 07/07)
+n=$(PGC "SELECT filled FROM v_shadow_kpi_by_entry_plan WHERE entry_plan='PLAN_B';")
+det=$(PGC "SELECT entry_plan||' fill='||coalesce(fill_rate_pct,0)||'% avg_fill='||coalesce(avg_r_per_fill,0)||' avg_sig='||coalesce(avg_r_per_signal,0)||' pf='||coalesce(pf_r,0) FROM v_shadow_kpi_by_entry_plan ORDER BY entry_plan;")
+check entry_plans_150 150 "${n:-0}" "PLANS A/B/C (marche vs limites pullback)" "$det"
+
+# 2b. Plan D (v2.14, STOP en cassure, PRE-ENREGISTRE le 14/07 AVANT toute donnee) :
+#     seuil symetrique du proces B (filled>=150). Question posee : le stop-entry
+#     bat-il le marche immediat (A) la ou le limit (B) perdait par selection adverse ?
+n=$(PGC "SELECT filled FROM v_shadow_kpi_by_entry_plan WHERE entry_plan='PLAN_D';")
+det=$(PGC "SELECT entry_plan||' fill='||coalesce(fill_rate_pct,0)||'% avg_fill='||coalesce(avg_r_per_fill,0)||' avg_sig='||coalesce(avg_r_per_signal,0)||' pf='||coalesce(pf_r,0) FROM v_shadow_kpi_by_entry_plan ORDER BY entry_plan;")
+check entry_plan_d_150 150 "${n:-0}" "PLAN D STOP-CASSURE (vs A marche et B limit)" "$det"
+
+# 3. SCALP live : confirmation finale du proces (banc H4 + banc M15 deja negatifs)
+n=$(PGC "SELECT count(*) FROM shadow_outcomes WHERE $RES AND ea_context LIKE '%setup_family=SCALP%';")
+det=$(PGC "SELECT 'sum_r='||round(sum(result_r),2)||' pf='||coalesce(round(sum(result_r) FILTER (WHERE result_r>0)/nullif(-sum(result_r) FILTER (WHERE result_r<0),0),3),0) FROM shadow_outcomes WHERE $RES AND ea_context LIKE '%setup_family=SCALP%';")
+check scalp_live_100 100 "${n:-0}" "SCALP live (3e et dernier proces)" "$det"
+
+# 4. Contre-biais H4 : DOWN+BUY / UP+SELL (toxique au 07/07 : -33.7R sur 45)
+n=$(PGC "SELECT count(*) FROM shadow_outcomes WHERE $RES AND ((ea_context LIKE '%htf_bias=DOWN%' AND dir='BUY') OR (ea_context LIKE '%htf_bias=UP%' AND dir='SELL'));")
+det=$(PGC "SELECT 'sum_r='||round(sum(result_r),2)||' avg='||round(avg(result_r),3) FROM shadow_outcomes WHERE $RES AND ((ea_context LIKE '%htf_bias=DOWN%' AND dir='BUY') OR (ea_context LIKE '%htf_bias=UP%' AND dir='SELL'));")
+check htf_contra_100 100 "${n:-0}" "CONTRE-BIAIS H4 (candidat filtre n.2)" "$det"
+
+# 5. fvg_mit=1 : TENSION banc (poison, -84R n=1011) vs live (+3.2R n=35 au 07/07)
+n=$(PGC "SELECT count(*) FROM shadow_outcomes WHERE $RES AND ea_context LIKE '%fvg_mit=1%';")
+det=$(PGC "SELECT 'sum_r='||round(sum(result_r),2)||' avg='||round(avg(result_r),3) FROM shadow_outcomes WHERE $RES AND ea_context LIKE '%fvg_mit=1%';")
+check fvg_mit1_100 100 "${n:-0}" "FVG_MIT=1 (tension banc vs live)" "$det"
+
+# 6. Whiplash=Y : TENSION banc (a bloquer) vs live (pas pire, n=26 au 07/07)
+n=$(PGC "SELECT count(*) FROM shadow_outcomes WHERE $RES AND ea_context LIKE '%whiplash=Y%';")
+det=$(PGC "SELECT 'sum_r='||round(sum(result_r),2)||' avg='||round(avg(result_r),3) FROM shadow_outcomes WHERE $RES AND ea_context LIKE '%whiplash=Y%';")
+check whiplash_100 100 "${n:-0}" "WHIPLASH=Y (tension banc vs live)" "$det"
+
+# 7. PROCES A/B DES PORTES (etape 3 plan de niveau, PRE-ENREGISTRE 14/07 AVANT les donnees ;
+#    fenetre OOS >= 2026.07.15, vue v_shadow_gate_ab). Decision figee : adopter une variante
+#    UNIQUEMENT si a n>=250 : avg_r NET > 0 avec t clusterise-jour >= 2 ET PF net >= 1.25.
+#    Si aucune ne passe : la porte TC n'etait pas un edge — on le dit et retour Zone 1.
+for g in GATE_V213 GATE_ALIGNED GATE_GOOD_FRESH; do
+  n=$(PGC "SELECT n_resolved FROM v_shadow_gate_ab WHERE gate='$g';")
+  det=$(PGC "SELECT gate||' n='||n_resolved||' avg_net='||coalesce(avg_r_net,0)||' pf_net='||coalesce(pf_net,0)||' jours='||coalesce(days_active,0) FROM v_shadow_gate_ab WHERE gate='$g';")
+  check "gate_ab_${g}_250" 250 "${n:-0}" "PORTE $g (proces A/B OOS)" "$det"
+done
+
+# 8. ESCALADE REEL (etape 4) : 100 trades reels demo RESOLUS (CLOSE) depuis le 14/07.
+#    Paliers figes : monter si avg>=+0.10R ET maxDD<=14R ET winrate50>=40-43% ; stop si DD>14R ou WR<35%/50.
+n=$(PGC "SELECT count(*) FROM forward_trades WHERE reason='CLOSE' AND dt>='2026.07.14';")
+det=$(PGC "SELECT 'pnl_total='||round(sum(profit)::numeric,2)||' wins='||count(*) FILTER (WHERE profit>0)||'/'||count(*) FROM forward_trades WHERE reason='CLOSE' AND dt>='2026.07.14';")
+check exec_real_100 100 "${n:-0}" "100 TRADES REELS DEMO RESOLUS (palier etape 4)" "$det"
+
+# 9. FILE DE RE-MESURE ONE-SHOT (etape 5, vue v_shadow_remeasure, donnees POST-etude >= 15/07) :
+#    un test chacun, seuil ecrit AVANT la mesure, verdict binaire, pas de repechage.
+PGC "SELECT candidat||'|'||seuil_n||'|'||n FROM v_shadow_remeasure;" | while IFS='|' read -r cand seuil nn; do
+  [ -z "$cand" ] && continue
+  det=$(PGC "SELECT candidat||' n='||n||' sum_r='||coalesce(sum_r,0)||' avg='||coalesce(avg_r,0)||' pf='||coalesce(pf,0) FROM v_shadow_remeasure WHERE candidat='$cand';")
+  check "remeasure_$cand" "$seuil" "${nn:-0}" "RE-MESURE $cand (one-shot etape 5)" "$det"
+done
+
+# 10. EQUIVALENT TC VPS-NATIF (TradingView, PRE-ENREGISTRE 15/07 avant toute donnee) :
+#     TV_ALIGNED = signe(rec_h1) concorde ET |rec_h1|>=0.10 ; verdict a n>=300 resolus joints.
+n=$(PGC "SELECT count(*) FROM v_shadow_tv WHERE status IN ('TP_HIT','SL_HIT','EXPIRED','BOTH_HIT_SAME_BAR') AND tv_alignment <> 'TV_MISSING';")
+det=$(PGC "SELECT tv_alignment||' n='||n||' avg='||coalesce(avg_r,0)||' pf='||coalesce(pf,0) FROM v_shadow_kpi_by_tv;" | paste -sd';' -)
+check tv_join_300 300 "${n:-0}" "NOTES TRADINGVIEW (equivalent TC vps-natif)" "$det"
+
+# 11. FLUX D'EXECUTION TV (v2.16, PRE-ENREGISTRE 15/07 avant toute donnee — decision
+#     utilisateur "faire partie de l'orchestre" avec etiquetage) : chaque trade reel porte
+#     gate_src=TC|TV|BOTH. Jugement du flux TV SEUL a n>=50 entrees : s'il est mesure perdant
+#     net, on le retire — avec des chiffres, pas un dogme.
+n=$(PGC "SELECT count(*) FROM forward_trades WHERE reason LIKE 'ENTER%' AND ea_context LIKE '%gate_src=TV%';")
+det=$(PGC "SELECT 'TC='||count(*) FILTER (WHERE ea_context LIKE '%gate_src=TC%')||' TV='||count(*) FILTER (WHERE ea_context LIKE '%gate_src=TV%')||' BOTH='||count(*) FILTER (WHERE ea_context LIKE '%gate_src=BOTH%') FROM forward_trades WHERE reason LIKE 'ENTER%' AND dt>='2026.07.15';")
+check tv_exec_50 50 "${n:-0}" "FLUX EXECUTION TV (2e porte, jugement separe)" "$det"
+
+echo "[verdict_watch] fin $(date -u +%H:%M:%SZ)"

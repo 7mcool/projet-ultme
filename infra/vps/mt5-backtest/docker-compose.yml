@@ -1,0 +1,19 @@
+services:
+  mt5:
+    image: gmag11/metatrader5_vnc:latest
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}.rule=Host(`${COMPOSE_PROJECT_NAME}.${TRAEFIK_HOST}`)
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}.entrypoints=websecure
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}.tls.certresolver=letsencrypt
+      - traefik.http.services.${COMPOSE_PROJECT_NAME}.loadbalancer.server.port=3000
+    environment:
+      CUSTOM_USER: ${ADMIN_USERNAME}
+      PASSWORD: ${ADMIN_PASSWORD}
+    restart: unless-stopped
+    ports:
+      - 3000
+    volumes:
+      - mt5-config:/config
+volumes:
+  mt5-config:

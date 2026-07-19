@@ -1,0 +1,45 @@
+# Secrets and local sessions
+.claude/
+*.har
+mcool_report/*.har
+**/monitor.env
+.env
+*.env
+!*.env.example
+**/tc_storage_state.json
+**/*storage_state*.json
+*.key
+*.pem
+*.ppk
+
+# Local MT5/tester artifacts
+*.compile.log
+Tester/logs/
+MQL5/Logs/
+
+# TC local (session residentielle)
+exness_cookies.txt
+logs/tc_fetch_task.log
+logs/tc_raw.jsonl*
+logs/tc_coverage_latest.json
+logs/tc_last_success.marker
+
+# Gros artefacts REGENERABLES — pas du code source (exclus du repo partage).
+# NB: pas de commentaire en fin de ligne dans un .gitignore (git le prendrait comme motif).
+# logs/ = ~2.9 GB de CSV de backtest (logs/runs/*) ; reports/*.csv = dumps de trades ;
+# .codex/ = donnees de session Codex ; *.jsonl = transcripts/rollouts de session.
+logs/
+reports/*.csv
+.codex/
+*.jsonl
+
+# Artefact Windows : fichier nomme 'nul' (nom reserve, git ne peut pas l'indexer)
+/nul
+
+# Python / caches
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+data/

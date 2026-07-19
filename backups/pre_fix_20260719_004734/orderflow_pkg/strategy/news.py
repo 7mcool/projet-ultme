@@ -1,0 +1,110 @@
+"""Kill-switch NEWS avancé — PAR DEVISE et FENÊTRÉ dans le temps. Remplace le float global AI_NEWS.txt.
+
+Lit NEWS_CAL.csv du bridge (calendrier éco produit par ecocal ; 1 ligne = `iso_utc;impact;currency`) et,
+pour un symbole, calcule les minutes jusqu'au prochain event HIGH concernant SES devises.
+
+Ancrage honnête : le filtrage news est mesuré FAIBLE (AUC≈0.5). Ici la news est un GARDE-FOU DÉFENSIF
+(« ne pas trader DANS la fenêtre d'un event HIGH » = éviter la mine), PAS un prédicteur de direction.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import os
+
+# Devises pertinentes par instrument (pour matcher les events du calendrier).
+_SYM_CCY: dict[str, tuple[str, ...]] = {
+    "EURUSDm": ("EUR", "USD"), "GBPUSDm": ("GBP", "USD"), "AUDUSDm": ("AUD", "USD"),
+    "NZDUSDm": ("NZD", "USD"), "USDCADm": ("USD", "CAD"), "USDCHFm": ("USD", "CHF"),
+    "USDJPYm": ("USD", "JPY"), "USDSGDm": ("USD", "SGD"),
+    "XAUUSDm": ("USD",), "XAGUSDm": ("USD",),
+    "BTCUSDm": ("USD",), "ETHUSDm": ("USD",),
+    "USTECm": ("USD",), "US500m": ("USD",), "JP225m": ("JPY", "USD"), "AUS200m": ("AUD", "USD"),
+}
+
+# Cache par mtime pour ne pas reparser le CSV à chaque symbole/boucle.
+_cache: dict = {"mtime": None, "events": []}
+
+
+def _parse_dt(s: str) -> dt.datetime | None:
+    s = s.strip()
+    for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%d %H:%M:%S%z", "%Y-%m-%dT%H:%M:%S",
+                "%Y-%m-%d %H:%M:%S", "%m/%d/%Y %H:%M:%S"):
+        try:
+            d = dt.datetime.strptime(s, fmt)
+            return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            continue
+    try:
+        d = dt.datetime.fromisoformat(s)
+        return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        return None
+
+
+def load_calendar(bridge_dir: str) -> list[tuple[dt.datetime, str, str]]:
+    """Parse NEWS_CAL.csv → [(dt_utc, impact, currency)]. [] si absent. Caché par mtime."""
+    path = os.path.join(bridge_dir, "NEWS_CAL.csv")
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return []
+    if _cache["mtime"] == mt:
+        return _cache["events"]
+    events: list[tuple[dt.datetime, str, str]] = []
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.lower().startswith(("iso", "ts", "date", "#")):
+                    continue
+                p = line.split(";")
+                if len(p) < 3:
+                    continue
+                d = _parse_dt(p[0])
+                if d is None:
+                    continue
+                events.append((d, p[1].strip().upper(), p[2].strip().upper()))
+    except OSError:
+        return []
+    events.sort(key=lambda e: e[0])
+    _cache.update(mtime=mt, events=events)
+    return events
+
+
+_IMPACT_ICON = {"HIGH": "🔴", "MEDIUM": "🟠", "LOW": "🟡"}
+
+
+def symbol_news(events: list, symbol: str, now_utc: dt.datetime,
+                window_min: int = 30, warn_min: int = 180) -> dict:
+    """Contexte news COMPLET pour un symbole (toutes impacts) :
+    - block=True SEULEMENT si un event HIGH d'une de ses devises est à ±window_min (kill-switch défensif).
+    - label = l'event le plus PROCHE (tout impact : HIGH/MEDIUM/LOW) dans ±warn_min → interprété (catalyseur/risque).
+    On INCLUT le non-majeur : à l'humain + à l'IA d'en tirer parti. now_utc explicite (fonction pure/testable)."""
+    ccys = _SYM_CCY.get(symbol, ())
+    if not ccys or not events:
+        return {"block": False, "mins": None, "ccy": None, "impact": None, "label": ""}
+    nearest = None          # event le plus proche, TOUT impact
+    high_win = None         # HIGH dans la fenêtre de blocage
+    for tdt, impact, ccy in events:
+        if ccy not in ccys:
+            continue
+        mins = (tdt - now_utc).total_seconds() / 60.0
+        if abs(mins) <= warn_min and (nearest is None or abs(mins) < abs(nearest[0])):
+            nearest = (mins, impact, ccy)
+        if impact == "HIGH" and abs(mins) <= window_min and (high_win is None or abs(mins) < abs(high_win[0])):
+            high_win = (mins, impact, ccy)
+    block = high_win is not None
+    pick = high_win if block else nearest
+    if pick is None:
+        return {"block": False, "mins": None, "ccy": None, "impact": None, "label": ""}
+    mins, impact, ccy = pick
+    icon = _IMPACT_ICON.get(impact, "🗞️")
+    when = f"dans {int(mins)}min" if mins >= 0 else f"il y a {int(-mins)}min"
+    if block:
+        extra = " → HORS trade (on ne trade pas dans la fenêtre d'un event majeur)"
+    elif abs(mins) <= 90:
+        extra = " (volatilité possible — catalyseur potentiel, à surveiller)"
+    else:
+        extra = ""
+    return {"block": bool(block), "mins": round(mins, 1), "ccy": ccy, "impact": impact,
+            "label": f"{icon} news {impact} {ccy} {when}{extra}"}

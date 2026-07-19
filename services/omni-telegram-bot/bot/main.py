@@ -1,0 +1,67 @@
+"""Point d'entrée du bot (mode polling)."""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import BotCommand
+
+from .config import settings
+from .db import init_db
+from .handlers import register_all
+from .security import AccessMiddleware
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+log = logging.getLogger("omni.bot")
+
+
+async def set_commands(bot: Bot) -> None:
+    await bot.set_my_commands(
+        [
+            BotCommand(command="menu", description="Menu principal"),
+            BotCommand(command="chat", description="Discuter avec l'IA"),
+            BotCommand(command="reset", description="Nouvelle conversation"),
+            BotCommand(command="history", description="Mes conversations"),
+            BotCommand(command="settings", description="Mes préférences"),
+            BotCommand(command="help", description="Aide"),
+        ]
+    )
+
+
+async def main() -> None:
+    if not settings.telegram_bot_token:
+        raise SystemExit("TELEGRAM_BOT_TOKEN manquant. Renseigne le .env.")
+    if not settings.allowed_ids:
+        log.warning(
+            "Aucun ID autorisé (TELEGRAM_ADMIN_IDS / TELEGRAM_READONLY_IDS vides). "
+            "Le bot refusera tout le monde tant que tu n'as pas ajouté ton ID."
+        )
+
+    await init_db()
+
+    bot = Bot(
+        settings.telegram_bot_token,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    dp = Dispatcher(storage=MemoryStorage())
+    dp.message.middleware(AccessMiddleware())
+    dp.callback_query.middleware(AccessMiddleware())
+    register_all(dp)
+    await set_commands(bot)
+
+    log.info("OMNI Telegram bot démarré (polling). Environnement=%s", settings.environment)
+    try:
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    finally:
+        await bot.session.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

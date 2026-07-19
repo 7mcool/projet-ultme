@@ -1,0 +1,22 @@
+# Lignes cron pour les rapports periodiques forward-test (UTC).
+# A ajouter dans /etc/cron.d/mt5-monitor (ou un fichier dedie /etc/cron.d/mt5-reports).
+# Format cron.d : minute heure jour-du-mois mois jour-semaine  UTILISATEUR  COMMANDE
+# Prerequis : deployer tools/digest_periodic.sh dans /opt/mt5-monitor/ (chmod +x),
+# a cote de monitor.env. Le quotidien existant (digest.sh 07:00) reste inchange,
+# OU peut etre remplace par "digest_periodic.sh daily" si on veut le format unifie.
+#
+# IMPORTANT : cron.d exige une ligne vide finale et $PATH peut etre minimal.
+# On force PATH pour que 'docker' et 'curl' soient trouves.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Hebdomadaire : tous les lundis a 07:00 UTC
+0 7 * * 1   root   /opt/mt5-monitor/digest_periodic.sh weekly  >> /var/log/mt5-reports.log 2>&1
+
+# Mensuel : le 1er de chaque mois a 07:00 UTC
+0 7 1 * *   root   /opt/mt5-monitor/digest_periodic.sh monthly >> /var/log/mt5-reports.log 2>&1
+
+# Annuel : le 1er janvier a 07:00 UTC
+0 7 1 1 *   root   /opt/mt5-monitor/digest_periodic.sh yearly  >> /var/log/mt5-reports.log 2>&1
+
+# (Optionnel) Quotidien unifie via le meme script - decommenter SI on retire digest.sh du cron :
+# 0 7 * * *   root   /opt/mt5-monitor/digest_periodic.sh daily   >> /var/log/mt5-reports.log 2>&1

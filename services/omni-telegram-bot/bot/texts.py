@@ -1,0 +1,90 @@
+"""Textes de l'interface (francais simple) et utilitaires d'affichage."""
+from __future__ import annotations
+
+import html
+import re
+
+WELCOME = (
+    "Bienvenue ! Je suis votre assistant intelligent connecte a DeepSeek, "
+    "relie a votre systeme de trading OMNI.\n\n"
+    "Utilisez le menu ci-dessous pour discuter avec l'IA ou consulter l'etat du systeme."
+)
+
+HELP = (
+    "<b>Aide</b>\n\n"
+    "<b>Commandes</b>\n"
+    "/menu — menu principal\n"
+    "/chat — discuter avec l'IA\n"
+    "/reset — nouvelle conversation\n"
+    "/history — mes conversations\n"
+    "/settings — mes preferences\n"
+    "/help — cette aide\n\n"
+    "<b>Bon a savoir</b>\n"
+    "• L'IA <b>explique et propose</b>, elle n'ouvre/ne ferme jamais un trade toute seule.\n"
+    "• Le tableau de bord et les signaux sont en <b>lecture seule</b> pour le moment.\n"
+    "• Utilisez le bouton « Retour » a tout moment."
+)
+
+AI_DISCLAIMER = "ℹ️ L'IA donne un avis informatif. Elle n'execute aucune action de trading."
+
+
+def esc(s) -> str:
+    return html.escape(str(s) if s is not None else "")
+
+
+def md_to_html(text: str) -> str:
+    """Convertit le Markdown de DeepSeek en HTML Telegram (gras, italique, code, titres, listes, liens).
+
+    Robuste : on isole d'abord les blocs de code, on echappe le reste, puis on applique les styles.
+    Si le rendu casse cote Telegram, l'appelant renvoie en texte brut (repli).
+    """
+    text = text or ""
+    blocks: list[str] = []
+    inlines: list[str] = []
+
+    def _stash_block(m: re.Match) -> str:
+        blocks.append(m.group(2) or "")
+        return f"\x00B{len(blocks) - 1}\x00"
+
+    def _stash_inline(m: re.Match) -> str:
+        inlines.append(m.group(1))
+        return f"\x00I{len(inlines) - 1}\x00"
+
+    text = re.sub(r"```(\w+)?\n?(.*?)```", _stash_block, text, flags=re.S)
+    text = re.sub(r"`([^`\n]+)`", _stash_inline, text)
+    text = html.escape(text, quote=False)
+
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s*(.+?)\s*$", r"<b>\1</b>", text)      # titres -> gras
+    text = re.sub(r"\*\*([^*\n]+?)\*\*", r"<b>\1</b>", text)                  # **gras**
+    text = re.sub(r"(?<![\w*])\*([^*\n]+?)\*(?![\w*])", r"<i>\1</i>", text)   # *italique*
+    text = re.sub(r"(?<![\w_])_([^_\n]+?)_(?![\w_])", r"<i>\1</i>", text)     # _italique_
+    text = re.sub(r"(?m)^\s*[-*]\s+", "• ", text)                            # puces
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^\s)]+)\)", r'<a href="\2">\1</a>', text)  # liens
+
+    for i, c in enumerate(inlines):
+        text = text.replace(f"\x00I{i}\x00", f"<code>{html.escape(c, quote=False)}</code>")
+    for i, c in enumerate(blocks):
+        text = text.replace(f"\x00B{i}\x00", f"<pre>{html.escape(c, quote=False)}</pre>")
+    return text
+
+
+def split_message(text: str, limit: int = 4000) -> list[str]:
+    """Decoupe proprement un texte long pour Telegram (limite ~4096)."""
+    text = text or ""
+    if len(text) <= limit:
+        return [text]
+    parts: list[str] = []
+    buf = ""
+    for line in text.split("\n"):
+        while len(line) > limit:
+            parts.append((buf + line[:limit]).rstrip())
+            line = line[limit:]
+            buf = ""
+        if len(buf) + len(line) + 1 > limit:
+            parts.append(buf.rstrip())
+            buf = line + "\n"
+        else:
+            buf += line + "\n"
+    if buf.strip():
+        parts.append(buf.rstrip())
+    return [p for p in parts if p]

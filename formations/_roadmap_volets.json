@@ -1,0 +1,465 @@
+[
+  {
+    "volet": "INSTRUMENTATION & prerequis logger (reparer avant de mesurer)",
+    "objectif": "Rendre MESURABLES les concepts SMC aujourd'hui aveugles (sweep jamais loggé, ob_age figé à 2 sans variance, ob_ctx=Y à 99.1%), AJOUTER deux instruments neufs demandés par le plan (ratio de displacement du CHoCH H4 = corps/amplitude au-delà du niveau ; distance continue à la FVG en ATR), et n'ouvrir AUCUN test d'edge tant que la couverture des clés n'est pas à 100% avec variance non dégénérée sur >=14 jours consécutifs de flux live. C'est de la plomberie de mesure, PAS un edge : la variance n'a aucune valeur prédictive ici, elle ne fait que rendre les items B/C/D/K du plan (FVG near, displacement, combo sweep+FVG, distance FVG) enfin falsifiables. Log-only strict : aucune de ces clés ne doit toucher la decision d'entree. Zone 2 intouchee (AllowDemoOnly=true).",
+    "etapes": [
+      {
+        "titre": "E1 — Audit de verite terrain : que logge REELLEMENT le live depuis smc_ver=2 (14/07) ?",
+        "quoi_faire": "Le code src/EA_OMNI.mq5 contient DEJA smc_ver=2 avec sweep (l.1717-1739) et un ob_age refondu (l.1691-1715), alors que l'etat mesure (866 signaux, surtout smc_ver=1) dit 'sweep jamais logge / ob_age fige a 2'. Trancher l'ecart AVANT de coder quoi que ce soit. Requetes read-only sur la base shadow, restreintes aux lignes POST-14/07 : (a) part de lignes portant smc_ver=2 dans ea_context ; (b) sur ces lignes, distribution de substring(ea_context from 'sweep=([^ ]+)') -> % NONE vs UP/DOWN ; (c) nb de valeurs distinctes de ob_age et de ob_ctx ; (d) confirmer que le bloc 'smc_ver=... sweep=...' est bien present dans la colonne ea_context stockee (chaine EA->journal->Postgres non tronquee). Verdict de routage : soit le binaire deploye est ANTERIEUR a smc_ver=2 (alors E6 recompile/redeploie suffit), soit il est deploye mais sweep=NONE en permanence (bug detecteur -> E2), soit le bloc SMC est absent d'ea_context (bug pipeline/troncature -> corriger le seed).",
+        "ou": "SSH vps-mt5 -> docker exec trading-pg-db-1 psql -U trading -d trading ; table shadow_outcomes / forward_trades, colonne ea_context. Lecture croisee avec src/EA_OMNI.mq5 (l.1691-1739, 1803-1804, 1851).",
+        "comment_mesurer_live": "Shadow pur (SELECT read-only sur le flux deja mesure, aucune ecriture, aucune execution). On lit ce que le systeme vivant a deja ecrit ces derniers jours.",
+        "seuil_pre_enregistre": "DIAGNOSTIC, protection pas edge (aucun seuil d'edge). Critere de sortie binaire de routage, fixe avant la requete : sur >=200 lignes post-14/07, si sweep!=NONE < 5% -> 'detecteur muet' confirme, E2 obligatoire ; si le bloc smc_ver absent de ea_context sur >0% des lignes recentes -> bug pipeline, corriger le seed avant tout ; si sweep!=NONE >=5% ET ob_age >=3 valeurs distinctes -> l'instrument est deja sain, sauter E2 et aller directement a E3.",
+        "prerequis": "Acces VPS + Postgres trading-pg operationnels (volet infra/observabilite). Aucun."
+      },
+      {
+        "titre": "E2 — Reparer/valider le detecteur sweep + confirmer la variance reelle d'ob_age (conditionnel a E1)",
+        "quoi_faire": "Si E1 conclut 'detecteur muet' : auditer la boucle sweep de ComputeSMCContext (l.1720-1739). Causes probables a verifier une par une, sans tuner pour 'faire du chiffre' : (1) fenetre s<=10 bougies trop courte en H4 -> passer a un horizon en bougies coherent avec le TF du chart (garder identique cross-symbole, ne PAS optimiser par paire) ; (2) condition 'niveau vivant' (l.1734-1736) trop stricte qui invalide presque tous les swings ; (3) IsSwingHigh/Low jamais vrais faute de barsAvail. Pour ob_age : verifier que la refonte l.1705 (obAge=IntegerToString(s), s de 2 a 30 sur impulsion>=1 ATR) produit bien une variance -> si ob_age reste fige, c'est que la condition ext>=1*atr n'est jamais/toujours atteinte. Corriger la regle de detection, PAS le seuil de mesure. Bumper smc_ver a 3 (l.1803) puisque la definition change, pour splitter proprement les pools aval.",
+        "ou": "src/EA_OMNI.mq5 : ComputeSMCContext(), bloc SWEEP l.1717-1739, bloc OB l.1686-1715, chaine de retour l.1803-1804 (smc_ver=2 -> 3).",
+        "comment_mesurer_live": "Apres deploiement (E6), shadow : sur les bougies cloturees des 11 charts, compter %sweep!=NONE et nb de valeurs distinctes d'ob_age par jour. Pas de backtest comme preuve : on lit le flux live reel bougie par bougie.",
+        "seuil_pre_enregistre": "Sante d'instrument, PAS edge. Fixe avant donnees : sur >=14 jours consecutifs live, la cle sweep doit exhiber au moins 2 modalites (NONE + au moins un de UP/DOWN) ET sweep!=NONE sur >=3% des bougies (plancher anti-'detecteur toujours NONE') ; ob_age doit presenter >=3 valeurs distinctes (ecart-type>0). Si sweep!=NONE depasse 60% des bougies -> drapeau 'trop permissif = bruit', re-auditer (une definition qui trouve un sweep partout ne mesure rien). Aucune interpretation directionnelle a ce stade.",
+        "prerequis": "E1 (verdict de routage). Ne PAS toucher ComputeOBContext (gate trading EURUSD, l.381) qui est DISTINCT du ob_ctx logge."
+      },
+      {
+        "titre": "E3 — Ajouter le ratio de displacement du CHoCH H4 (corps/amplitude + close au-dela du niveau)",
+        "quoi_faire": "Dans DetectCHoCH (l.460-489), au moment ou choch!=0 : recuperer open[1],high[1],low[1],close[1]=c1 et le niveau casse (lastHigh pour UP, lastLow pour DN). Calculer et exposer via un global g_chochCtx (injecte comme g_setupCtx, l.1850) trois clés numeriques sur la bougie de cassure : choch_disp=(c1-level)/(high1-low1) pour UP, (level-c1)/(high1-low1) pour DN (part de la bougie cloturant AU-DELA du niveau, 0..1) ; choch_body=|c1-open1|/(high1-low1) (ERC : corps vs meche, distingue cassure au corps d'un fake-out en meche) ; choch_disp_atr=(c1-level)/atr signe (displacement absolu en ATR). Ces clés ne sont ecrites QUE sur les lignes de signal CHoCH (OBS_SIGNAL reason CHOCH) — sur NO_SIGNAL, g_chochCtx reste vide. STRICTEMENT log-only : ne jamais brancher un filtre d'entree dessus tant que le displacement n'a pas ete mesure dans le volet dedie.",
+        "ou": "src/EA_OMNI.mq5 : DetectCHoCH() l.476-488 (calcul + set global), declaration d'un global g_chochCtx pres de g_setupCtx, injection dans ComputeContext l.1850 (g_ctx+=g_chochCtx). Reset du global a chaque bougie comme g_fvg* (l.895).",
+        "comment_mesurer_live": "Shadow : sur chaque signal CHoCH live etiquete, verifier que choch_disp/choch_body/choch_disp_atr sont presents, numeriques, dans [0,1] pour les deux ratios, et varient. Regrouper en buckets fort/moyen/faible (pas encore pour conclure — juste verifier que les 3 buckets se peuplent).",
+        "seuil_pre_enregistre": "Instrument, pas edge. Fixe avant donnees : sur >=14 jours live, choch_disp et choch_body presents et numeriques sur 100% des signaux CHoCH, avec les 3 buckets (fort>=0.66 / moyen 0.33-0.66 / faible<0.33 en split fixe pre-declare, PAS en tertiles data-driven) chacun peuple par >=10% des signaux CHoCH. AUCUN test 'fort bat faible' ici : ce test appartient au volet displacement, il ne s'ouvre qu'une fois la couverture verrouillee.",
+        "prerequis": "Aucun sur E2. Peut se coder en parallele de E2. Depend du fait que DetectCHoCH reste inchange dans sa LOGIQUE de detection (on ajoute de la mesure, on ne modifie pas le declencheur)."
+      },
+      {
+        "titre": "E4 — Ajouter la distance continue a la FVG (fvg_dist_atr signe + fvg_in_dir)",
+        "quoi_faire": "Dans ComputeSMCContext, bloc FVG (l.1654-1684), en plus de fvg_near (Y/N a 0.25 ATR) et fvg_pen deja presents, calculer fvg_dist_atr = distance signee du prix au bord le plus proche de la zone FVG exposee, en ATR : 0.0 si px dans [zLo,zHi] ; (zLo-px)/atr si px sous la zone ; (px-zHi)/atr si px au-dessus. Ajouter fvg_in_dir=Y/N indiquant si la FVG exposee (g_fvgDir) est du cote du biais/direction candidate. Ces deux clés rendent falsifiables l'item B ('ne pas chasser une FVG lointaine WITH & near=N') et l'item D (combo sweep+FVG) sans binariser prematurement. Ajouter au StringFormat de retour (l.1803-1804).",
+        "ou": "src/EA_OMNI.mq5 : ComputeSMCContext() bloc FVG l.1654-1684 (calcul fvg_dist_atr) + retour l.1803-1804 (2 nouvelles clés). Reutiliser g_fvgZHi/g_fvgZLo/g_fvgDir deja exposes (l.1666).",
+        "comment_mesurer_live": "Shadow : verifier coherence croisee sur le flux live — quand fvg_near=Y alors |fvg_dist_atr|<=0.25 ; quand fvg=NONE alors fvg_dist_atr='-' ; fvg_in_dir renseigne des que fvg!=NONE. Distribution continue non degeneree.",
+        "seuil_pre_enregistre": "Instrument, pas edge. Fixe avant donnees : sur >=14 jours live, fvg_dist_atr present et numerique (ou '-' si fvg=NONE) sur 100% des lignes ; 0 incoherence fvg_near=Y avec |dist|>0.25 sur l'echantillon ; au moins 4 valeurs distinctes de dist observees (variance reelle). Aucun test de malus 'chasser FVG lointaine' ici.",
+        "prerequis": "Aucun. Se code dans le meme fichier que E2/E3, a deployer en un seul lot (E6) pour ne bumper smc_ver qu'une fois."
+      },
+      {
+        "titre": "E5 — Etendre la chaine shadow : extraire les nouvelles clés + vue de couverture + gate verdict",
+        "quoi_faire": "Aujourd'hui le seed (shadow_outcomes_seed.sh) stocke ea_context brut et extrait par regex tc_status, planB/C/D, plan_exp... mais AUCUNE clé SMC. Ajouter l'extraction regex des clés a mesurer en colonnes (ou une vue v_shadow_smc_keys) : smc_ver, sweep, sweep_age, sweep_dist_atr, ob_ctx, ob_age, ob_dir, ob_mit, fvg, fvg_near, fvg_mit, fvg_dist_atr, fvg_in_dir, choch_disp, choch_body, choch_disp_atr. Creer une vue v_key_coverage qui, par jour et par symbole, calcule le % de lignes ou chaque clé est parseable (non NULL) ET le nb de valeurs distinctes (variance). Ajouter au verdict_watch.sh un gate PRE-ENREGISTRE 'key_coverage_14d' qui lit cette vue et alerte Telegram quand la fenetre 14j pleine couverture est atteinte (ou remise a zero).",
+        "ou": "infra/vps/mt5-monitor/shadow_outcomes_seed.sh (bloc regexp_match, l.57-84 comme modele) ; migrate_views_all.sql (nouvelle vue v_key_coverage, appliquee a chaque cycle l.33-36) ; verdict_watch.sh (nouveau gate). Deploiement des .sh/.sql sur /opt/mt5-monitor via SSH.",
+        "comment_mesurer_live": "Shadow : apres 1 cycle de cron horaire, verifier que la vue v_key_coverage renvoie des lignes pour les signaux post-deploiement, et que verdict_watch affiche le compteur key_coverage_14d (ex. 0/14 jours). Le cron tourne deja toutes les heures.",
+        "seuil_pre_enregistre": "Fixe avant donnees : sur l'echantillon post-deploiement (>=200 lignes), les 16 clés listees sont extraites avec 0 NULL inattendu (NULL tolere seulement quand la clé est structurellement absente : choch_* uniquement sur signaux CHoCH, fvg_dist_atr='-' quand fvg=NONE). Consistance : 100% des lignes portent smc_ver>=3. Le gate n'annonce 'fenetre prete' que si les 4 familles (sweep, ob_age, choch_disp, fvg_dist) sont a 100% couverture ET variance>=seuils E2/E3/E4 sur 14 jours GLISSANTS sans trou.",
+        "prerequis": "E6 deploye (les clés doivent exister dans le flux pour etre extraites). La vue et le gate peuvent etre ecrits avant, mais ne renvoient du contenu qu'apres E6."
+      },
+      {
+        "titre": "E6 — Compiler headless + deployer (restart conteneur) et verifier la 1ere bougie",
+        "quoi_faire": "Compiler EA_OMNI.mq5 en headless (docker exec ... wine MetaEditor64.exe /compile) — prouve OK aujourd'hui selon l'etat courant. Fallback si le headless echoue (contradiction connue avec §4.3 qui dit 'compile headless Wine casse') : compiler F7 en VNC. Deployer : editer les .chr en UTF-16, restart du conteneur metatrader-5-umed (methode prouvee : 11/11 INIT_OK, AutoTrading revient ON). Verifier immediatement apres le 1er cycle de bougies cloturees que chaque chart emet smc_ver=3 avec sweep/ob_age/choch_disp(sur signaux CHoCH)/fvg_dist_atr tous parseables. Aucune modification de la logique d'entree, aucun changement de flag risque, AllowDemoOnly reste true.",
+        "ou": "VPS : conteneurs mt5-backtest (compile) et metatrader-5-umed (live) ; fichiers .chr ; src/EA_OMNI.mq5. Logs INIT_OK 'CHOCH|INIT_OK' (l.238).",
+        "comment_mesurer_live": "Demo/live shadow : lire le journal des 11 charts au 1er tick post-restart (11/11 CHOCH|INIT_OK), puis a la 1ere bougie cloturee de chaque TF verifier la presence des nouvelles clés dans ea_context via un SELECT sur forward_trades.",
+        "seuil_pre_enregistre": "Deploiement binaire, pas edge : 11/11 charts INIT_OK, AutoTrading ON, compile 0 erreur/0 warning, et sur les premieres bougies cloturees post-restart les 4 familles de clés sont parseables sur les 11 symboles. Si <11/11 INIT_OK ou une clé absente -> rollback (restaurer le .ex5 precedent) et re-diagnostiquer. Aucune conclusion de marche.",
+        "prerequis": "E2, E3, E4 codees et regroupees en un seul lot (un seul bump smc_ver=3, un seul deploiement). E1 pour savoir si un simple recompile suffisait."
+      },
+      {
+        "titre": "E7 — VERROU : 100% couverture + variance sur >=14 jours consecutifs AVANT toute mesure d'edge",
+        "quoi_faire": "Discipline anti-anticipation, c'est le coeur du volet. Laisser tourner le flux live sans y toucher jusqu'a ce que v_key_coverage montre 14 jours calendaires CONSECUTIFS ou les 4 familles de clés sont a 100% de couverture (aux exceptions structurelles pres) ET variance non degeneree (seuils E2/E3/E4). Tout TROU (panne OBS_LOT_OR_MARGIN silencieuse >6h deja vue 4 jours en §4.6, deconnexion broker, PC TC eteint sans impact SMC mais a distinguer) REMET le compteur 14j a zero — on ne recolle pas des fenetres. Ne rien deployer de neuf pendant la fenetre (sinon elle repart). A l'atteinte du gate : alerte Telegram, et SEULEMENT alors les volets d'edge (displacement CHoCH, combo sweep+FVG, malus FVG lointaine, FVG near hors SCALP) ont le droit de s'ouvrir sur ces clés.",
+        "ou": "verdict_watch.sh (gate key_coverage_14d) + cron mt5-shadow-liveness (detection des trous). Alerte Telegram existante.",
+        "comment_mesurer_live": "Shadow : lecture quotidienne du gate key_coverage_14d (X/14). Cron liveness deja en place pour detecter les trous d'insertion.",
+        "seuil_pre_enregistre": "Binaire, fixe avant donnees et non negociable : 14 jours consecutifs, 4 familles a 100% couverture + variance >= planchers E2/E3/E4, zero trou d'insertion >6h. Tant que ce gate n'est pas VERT, interdiction formelle d'enoncer un chiffre d'edge sur sweep/ob/displacement/fvg_dist (ne pas conclure sur clé partiellement loggee = variante du 'ne pas conclure sur n faible').",
+        "prerequis": "E5 (vue+gate) et E6 (deploiement) operationnels. C'est ce volet qui debloque plusieurs autres volets — il est PREREQUIS, pas optionnel."
+      },
+      {
+        "titre": "E8 — Etancheite des pools smc_ver (ne jamais melanger pre/post refonte)",
+        "quoi_faire": "La definition d'ob_age/ob_ctx a change au 14/07 (smc_ver 1->2) et rechange ici (2->3, ajout sweep sain + displacement + fvg_dist). Documenter et imposer dans TOUTES les requetes d'analyse aval un filtre systematique sur smc_ver : les 866 signaux historiques (surtout smc_ver=1) ne doivent JAMAIS etre agreges avec les clés refondues. Ajouter un garde-fou : toute vue/requete qui touche ob_age, sweep, choch_disp ou fvg_dist doit porter 'WHERE smc_ver>=3' (ou splitter par smc_ver). Consigner la rupture de definition dans PATCH_PLAN.md.",
+        "ou": "migrate_views_all.sql (WHERE smc_ver>=3 dans les vues SMC) ; PATCH_PLAN.md (trace de la rupture 1->2->3) ; commentaire deja present l.1801-1802 a mettre a jour vers smc_ver=3.",
+        "comment_mesurer_live": "Shadow : verifier qu'aucune vue SMC ne renvoie de lignes smc_ver<3 (SELECT count(*) ... WHERE smc_ver<3 doit etre exclu des agregats d'edge).",
+        "seuil_pre_enregistre": "Hygiene, pas edge : 100% des vues touchant les clés refondues filtrent smc_ver>=3 ; 0 agregat melangeant les versions. Verifiable par revue des vues.",
+        "prerequis": "E5 (les vues existent). A finaliser avant l'ouverture des volets d'edge (E7 vert)."
+      }
+    ],
+    "dependances": [
+      "Volet infra/observabilite : VPS vps-mt5, Postgres trading-pg, crons mt5-monitor/mt5-shadow-* actifs et alertes Telegram operationnelles (sinon ni la mesure de couverture ni le gate 14j ne peuvent tourner).",
+      "Chaine de deploiement prouvee (compile MetaEditor headless dans mt5-backtest + edition .chr UTF-16 + restart metatrader-5-umed) ; fallback compile F7 en VNC si le headless echoue (contradiction connue §4.3 vs etat courant).",
+      "Cron mt5-shadow-liveness pour detecter les trous d'insertion (OBS_LOT_OR_MARGIN silencieux) qui invalident la fenetre 14j.",
+      "Ce volet est lui-meme PREREQUIS de plusieurs volets d'edge (displacement CHoCH H4, combo sweep+FVG item D, malus FVG lointaine item B, FVG near hors SCALP) : aucun de ces tests ne peut s'ouvrir avant E7 vert."
+    ],
+    "risques": [
+      "Confondre instrumentation et edge : produire de la variance n'est PAS un signal. Interdiction d'enoncer un chiffre d'edge sur ces clés avant E7 vert (couverture 100% + variance sur 14j consecutifs).",
+      "Surajuster le detecteur pour 'faire du chiffre' : definir la regle sweep/displacement AVANT de voir la distribution, ne pas la tuner par paire ni pour atteindre un % cible. Un sweep=NONE trop rare (bug) ET un sweep partout (>60%, bruit) sont tous deux des drapeaux.",
+      "Melanger les pools smc_ver 1/2/3 : la definition d'ob_age/ob_ctx a change au 14/07 puis ici. Toute agregation cross-version est fausse -> filtre smc_ver>=3 obligatoire (E8).",
+      "Piege OBS_LOT_OR_MARGIN / panne silencieuse (deja vue 4 jours sans insertion) : un trou casse la fenetre 14j, le compteur repart de zero. Ne pas recoller des fenetres non consecutives.",
+      "Piege capital 10$ : si l'equity retombe a 10$, les signaux passent en OBS_LOT_OR_MARGIN mais le CONTEXTE SMC reste loggé -> ne pas confondre absence d'execution et absence de log (le seed capte les deux, reason IN OBS_SIGNAL/OBS_LOT_OR_MARGIN).",
+      "Ne pas casser la decision d'entree : le bloc SMC et les nouvelles clés sont STRICTEMENT log-only (aucun effet sur ProcessClosedBar). Ne jamais confondre le ob_ctx loggé (mesure) avec ComputeOBContext (gate trading EURUSD, l.381) qui reste inchange.",
+      "Compile headless Wine : contradiction connue (etat courant dit OK aujourd'hui, §4.3 dit casse). Prevoir le fallback F7 VNC pour ne pas bloquer le deploiement.",
+      "Zone 2 intouchee : ce volet ne modifie que la mesure ; AllowDemoOnly reste true, aucun flag risque change, aucune bascule reel (rien en reel sans decision explicite de l'utilisateur pour une config precise)."
+    ]
+  },
+  {
+    "volet": "LES 5 TESTS PRIORITAIRES — protocole live détaillé de chacun (T1 FVG-near hors SCALP · T2 garde-fous compte · T3 mean-reversion · T4 displacement CHoCH H4 · T5 entrée -0.70 ATR + malus chasse)",
+    "objectif": "Transformer les 5 hypothèses les mieux mesurées (§4 du PLAN_APPLICATION_OMNI) en protocoles LIVE exécutables : pour chacune, quoi logger, n minimal, seuil binaire PRE-ENREGISTRE (écrit avant les données), l'ordre shadow -> démo, et le prérequis d'instrumentation qui le bloque. Preuve = shadow (mesure sans exécuter) puis démo au lot mini ; le backtest/run_suite ne sert que de générateur d'hypothèses, jamais de preuve finale. Aucun passage réel : Zone 2 reste la décision explicite de l'utilisateur. Ancrage honnête maintenu : dé-confondre (82% des FVG-near sont SCALP ; jour chanceux 09/07 ; cluster intra-heure), ne pas conclure sur n faible, pas de repêchage, pas de sur-découpage.",
+    "etapes": [
+      {
+        "titre": "T1.0 — Pré-enregistrer le gate FVG-near hors SCALP dans verdict_watch",
+        "quoi_faire": "AVANT toute donnee, ajouter dans verdict_watch.sh un gate nomme fvg_near_noscalp_150 avec la definition figee : population = signaux resolus ou near=Y ET mit<=1 ET family != SCALP ET biais H4 aligne (veto H4 respecte) ; metrique = PF et t-stat clusterise par jour ; n cible = 150. Ecrire le seuil binaire dans le fichier de gates (immuable) : PASS si PF>=1.5 ET t_jour>=2 ET (PF recalcule apres retrait des 3 meilleurs trades) reste >1.2. Commit horodate pour prouver l'anteriorite.",
+        "ou": "verdict_watch.sh (VPS, cron horaire) + fichier de definitions de gates versionne (git ou fichier .conf horodate)",
+        "comment_mesurer_live": "Le cron horaire lit le gate et publie le compteur n/150 dans le rapport Telegram/email, sans executer. C'est la mesure shadow : on observe la population se remplir en temps reel.",
+        "seuil_pre_enregistre": "Gate ecrit et committe AVANT toute lecture de PF. Seuil PASS = PF>=1.5 ET t_jour>=2 ET PF-hors-top3 >1.2. Verdict binaire, pas de repechage.",
+        "prerequis": "Base shadow Postgres (trading-pg) et cron seed/resolve operationnels (deja le cas : 866 signaux resolus)."
+      },
+      {
+        "titre": "T1.1 — Fiabiliser l'etiquette family + near + mit dans le seed shadow",
+        "quoi_faire": "Verifier que le logger EA ecrit pour chaque signal shadow : family (SCALP/TREND/MR/autre), near (Y/N), mit (0/1/2), htf_bias et gate_src. Corriger le seed SQL si family n'est pas propage. Objectif : pouvoir isoler les 18% de near=Y NON-SCALP (dé-confondre le confound majeur : 82% des near=Y sont SCALP, ce qui gonflait le PF 2.04).",
+        "ou": "EA_OMNI.mq5 (fonction de log signal) + script seed cron (Postgres)",
+        "comment_mesurer_live": "Requete shadow de controle : SELECT family, count(*) WHERE near='Y' GROUP BY family. On confirme en live que la part SCALP tombe hors population et qu'il reste des lignes non-SCALP resolues.",
+        "seuil_pre_enregistre": "Instrumentation OK si 100% des signaux resolus recents portent family+near+mit non nuls sur >=7 jours. C'est un critere de couverture, pas d'edge.",
+        "prerequis": "T1.0 (gate defini). Deploiement EA via edition .chr UTF-16 + restart conteneur (procede prouve : 11/11 INIT_OK)."
+      },
+      {
+        "titre": "T1.2 — Accumuler n>=150 en shadow et lire le verdict binaire",
+        "quoi_faire": "Laisser tourner la mesure shadow jusqu'a 150 signaux resolus dans la population fvg_near_noscalp. NE PAS executer ces signaux. A n=150, lire PF, t_jour, et PF-hors-top3. Appliquer le verdict du gate sans ajustement.",
+        "ou": "cron resolve (Postgres) + verdict_watch.sh",
+        "comment_mesurer_live": "Mesure shadow pure : le signal est enregistre et resolu au prix reel du marche (TP/SL theoriques) sans ordre envoye. Le n se remplit au rythme du flux live (11 charts).",
+        "seuil_pre_enregistre": "PASS = PF>=1.5 ET t_jour>=2 ET PF-hors-top3>1.2 sur n>=150. FAIL sinon. Un PF>=1.5 porte par 2-3 trades = FAIL (d'ou le controle hors-top3).",
+        "prerequis": "T1.1 (etiquettes fiables). Ne pas conclure avant n=150 (n=54 actuel = promesse, pas preuve)."
+      },
+      {
+        "titre": "T1.3 — Promotion démo au lot mini SI et seulement SI T1.2 PASS",
+        "quoi_faire": "Si le gate PASS, ajouter FVG-near=Y & mit<=1 (hors SCALP, aligne H4) comme PORTE d'execution additive en démo (au meme titre que TC/TV). AllowDemoOnly reste true. Suivre le PF démo reel vs le PF shadow attendu.",
+        "ou": "EA_OMNI.mq5 (logique des portes d'execution) + compte démo Exness 436506275/Trial9",
+        "comment_mesurer_live": "Execution démo au lot mini : on compare le fill/PF reel a la prediction shadow. C'est la 2e etape de la progression shadow->démo, avant toute discussion de reel.",
+        "seuil_pre_enregistre": "En démo, le PF reel doit rester >=1.3 sur >=30 trades executes (tolerance costs/slippage vs 1.5 shadow). Sinon retour shadow.",
+        "prerequis": "T1.2 PASS. Passage en reel = INTERDIT sans decision explicite de l'utilisateur (Zone 2)."
+      },
+      {
+        "titre": "T2.0 — Coder les garde-fous compte en LOG-ONLY dans l'EA",
+        "quoi_faire": "Ajouter dans EA_OMNI 4 compteurs en log-only (sur le modele de AICutLosers=false + AI_WOULD_CUT deja deploye) : (1) PnL journalier cumule -> event GUARD_DAILY_STOP quand <= -2%, (2) pertes consecutives -> GUARD_3_LOSSES a la 3e, (3) exposition simultanee par heure-cluster -> GUARD_CLUSTER_CAP au-dela de 2 positions / 2R ouverts dans la meme heure, (4) reduction de risque post-serie-gagnante -> GUARD_DERISK. Aucun blocage reel : on logge seulement ce que le garde-fou AURAIT fait.",
+        "ou": "EA_OMNI.mq5 (bloc de gestion de risque) + Postgres (table events)",
+        "comment_mesurer_live": "En shadow+démo, on observe les events GUARD_* se declencher sur le flux reel sans qu'ils coupent quoi que ce soit. On mesure combien de fois ils auraient tape et sur quels trades.",
+        "seuil_pre_enregistre": "Protection, PAS edge : AUCUN seuil de PF a battre. Critere de deploiement = les 4 events se declenchent correctement (0 faux positif logique) sur >=14 jours.",
+        "prerequis": "Aucun edge requis. Ce sont des caps (consensus unanime des 28 formations), justifies par le risque-cluster mesure (63.7% co-mouvement vs 52.7% attendu, jusqu'a 4 exec simultanes)."
+      },
+      {
+        "titre": "T2.1 — Rejeu AVEC vs SANS caps : mesurer l'amputation des rebonds",
+        "quoi_faire": "Sur la fenetre shadow (16 jours instrumentes + fenetre longue disponible), rejouer l'equite AVEC vs SANS les 4 garde-fous. Calculer maxDD, pire jour, et surtout le nombre de trades gagnants qui auraient ete coupes par un cap (stop journalier ou 3-pertes) juste avant un rebond.",
+        "ou": "Requete shadow Postgres (rejeu des events sur l'historique des trades resolus) — pas un backtest tester, un rejeu de la base live",
+        "comment_mesurer_live": "Rejeu sur donnees LIVE deja resolues (shadow), pas un backtest synthetique. On lit l'effet reel des caps sur le flux mesure.",
+        "seuil_pre_enregistre": "PASS = maxDD reduit OU inchange ET amputation des gains < 15% de la R-somme des rebonds gagnants. La contrainte est de NE PAS amputer les rebonds, pas de battre un PF.",
+        "prerequis": "T2.0 (events logges)."
+      },
+      {
+        "titre": "T2.2 — Activer les garde-fous en DEMO (avant tout reel)",
+        "quoi_faire": "Basculer les 4 garde-fous de log-only a ACTIF, uniquement en démo. Ils bloquent reellement en démo : stop -2%/jour, arret 3 pertes, cap 2 pos/2R par heure-cluster, de-risk post-serie. AllowDemoOnly reste true.",
+        "ou": "EA_OMNI.mq5 (passage d'un flag Guard*Active) + compte démo",
+        "comment_mesurer_live": "Execution démo reelle : on verifie que les caps declenchent en conditions live et que le compte démo ne subit pas de journee < -2%.",
+        "seuil_pre_enregistre": "PASS = 0 journee démo sous -2%, 0 4e trade apres 3 pertes, 0 depassement du cap cluster, sur >=20 jours démo. Prerequis OBLIGATOIRE avant toute config reelle (Zone 2).",
+        "prerequis": "T2.1 (rebonds non amputes confirmes). Ces caps doivent etre actifs AVANT tout basculement reel decide par l'utilisateur."
+      },
+      {
+        "titre": "T3.0 — Definir la regle mean-reversion mecanique et pre-enregistrer le gate",
+        "quoi_faire": "Definir une regle MR entierement mecanique : entree sur retour vers moyenne / borne de range, DANS le sens du biais H4 (jamais contre le veto), SL 2xATR, TP FIX 1R (FIX 1R domine, ne pas mettre de runner). Pre-enregistrer le gate mr_shadow_200 : population = signaux family=MR alignes H4 ; n=200 ; seuil ecrit AVANT donnees.",
+        "ou": "EA_OMNI.mq5 (module setup MR) + verdict_watch.sh (gate)",
+        "comment_mesurer_live": "Le gate publie n/200 en shadow. run_suite (local + conteneur mt5-backtest) sert UNIQUEMENT a generer/degrossir l'hypothese, pas de preuve.",
+        "seuil_pre_enregistre": "Gate committe avant donnees : PASS = PF>1.1 sur CHACUNE des 2 sous-periodes ET robuste hors 09/07 (retirer le jour chanceux ne fait pas passer PF<1.0).",
+        "prerequis": "Aucun (famille deja loggee). MR = seule famille positive mesuree (PF 1.23) mais n faible : ne pas conclure vite."
+      },
+      {
+        "titre": "T3.1 — Accumuler n>=200 MR en shadow, decouper en 2 sous-periodes, retirer 09/07",
+        "quoi_faire": "Logger la famille MR sur le flux live et accumuler 200 signaux resolus sans les executer. Decouper en 2 sous-periodes egales. Recalculer le PF en excluant explicitement la journee 09/07 (confound jour chanceux). Verifier qu'aucune sous-periode ni le tout ne repose sur un seul jour.",
+        "ou": "cron seed/resolve (Postgres) + requete shadow SQL",
+        "comment_mesurer_live": "Mesure shadow : signaux MR resolus au prix reel, non executes. Le decoupage S1/S2 se fait sur les dates reelles de resolution.",
+        "seuil_pre_enregistre": "PASS = PF>1.1 sur S1 ET S2 ET hors 09/07. FAIL si l'edge disparait en retirant 1 jour ou 1 sous-periode.",
+        "prerequis": "T3.0 (gate). Ne pas conclure avant n=200."
+      },
+      {
+        "titre": "T3.2 — Test de correlation portefeuille (critere Portefeuille B)",
+        "quoi_faire": "Si T3.1 PASS, calculer la correlation du flux MR shadow avec CHoCH-H4 et XAU (co-mouvement des rendements journaliers). Le seul edge prouve est le Portefeuille B ; MR ne s'ajoute que s'il decorrele.",
+        "ou": "Requete shadow Postgres (matrice de correlation des flux) + reports/PORTFOLIO_B_LOCKED.md comme reference",
+        "comment_mesurer_live": "Correlation calculee sur les rendements shadow reels des flux en parallele (mesure live, pas simulation).",
+        "seuil_pre_enregistre": "PASS pour ajout portefeuille = PF net>=1.15 ET correlation<0.3 avec CHoCH-H4/XAU. Sinon rejeter (meme si PF>1.1).",
+        "prerequis": "T3.1 PASS. Depend du volet Portefeuille B pour la reference de correlation."
+      },
+      {
+        "titre": "T3.3 — Promotion démo au lot mini SI T3.2 PASS",
+        "quoi_faire": "Si MR passe PF net>=1.15 ET corr<0.3, l'executer en démo au lot mini comme flux additionnel decorrele. Suivre le PF reel vs shadow.",
+        "ou": "EA_OMNI.mq5 + compte démo",
+        "comment_mesurer_live": "Execution démo : PF reel vs prediction. Progression shadow->démo respectee.",
+        "seuil_pre_enregistre": "PF démo reel >=1.1 sur >=30 trades. Reel INTERDIT sans decision explicite utilisateur.",
+        "prerequis": "T3.2 PASS."
+      },
+      {
+        "titre": "T4.0 — REPARER l'instrumentation OB/sweep (prerequis bloquant absolu)",
+        "quoi_faire": "Corriger le logger EA : (1) ajouter la cle 'sweep' (Y/N) qui n'est JAMAIS loggee aujourd'hui, (2) calculer ob_age reel (fige a 2, variance nulle -> vrai age de l'Order Block en bougies), (3) corriger ob_ctx qui vaut Y sur 99.1% des lignes (bug, pas verdict marche). Sans ca, T4 et le combo sweep+FVG (item D) sont NON mesurables.",
+        "ou": "EA_OMNI.mq5 (fonction de log contexte SMC)",
+        "comment_mesurer_live": "Requete shadow de couverture des cles : verifier que sweep prend des valeurs Y ET N, que ob_age varie, que ob_ctx n'est plus a 99.1% Y.",
+        "seuil_pre_enregistre": "Instrumentation OK = 100% de couverture des cles (sweep, ob_age variable, ob_ctx realiste) sur >=14 jours CONSECUTIFS. Critere de couverture, pas d'edge. RIEN a decider sur l'edge avant ca.",
+        "prerequis": "Aucun. C'est le prerequis de T4 ET de l'item D (combo sweep+FVG). Bloquant."
+      },
+      {
+        "titre": "T4.1 — Logger le ratio de displacement du CHoCH H4",
+        "quoi_faire": "Ajouter au logger, pour chaque CHoCH H4, le ratio displacement = (corps de cloture au-dela du niveau CHoCH) / (amplitude de la bougie). Idealement compter aussi les bougies ERC consecutives. Bucketiser fort/moyen/faible selon des bornes FIXEES a l'avance (ex fort>=0.5 corps au-dela, faible<0.2).",
+        "ou": "EA_OMNI.mq5 (detection CHoCH H4) + verdict_watch.sh (gate displacement_strong_200)",
+        "comment_mesurer_live": "Mesure shadow : chaque CHoCH H4 est etiquete fort/moyen/faible au moment du signal, sans execution differenciee.",
+        "seuil_pre_enregistre": "Bornes des buckets ecrites AVANT donnees. Gate : PASS = bucket fort avg_r net > bucket faible ET t_jour>=2 sur n>=200 CHoCH H4.",
+        "prerequis": "T4.0 (instrumentation reparee et validee 14 jours)."
+      },
+      {
+        "titre": "T4.2 — Accumuler n>=200 CHoCH H4 et comparer buckets",
+        "quoi_faire": "Accumuler 200 CHoCH H4 resolus en shadow. Comparer avg_r net des buckets fort vs faible avec t-stat clusterise jour. Verifier que la difference ne tient pas a un seul jour (rappel : ~127000 setups H1 = pile ou face, le tri doit venir de la force du displacement).",
+        "ou": "cron resolve (Postgres) + requete shadow SQL",
+        "comment_mesurer_live": "Mesure shadow pure sur CHoCH H4 resolus au prix reel. n se remplit au rythme H4 (lent : anticiper le delai).",
+        "seuil_pre_enregistre": "PASS = fort avg_r net > faible ET t_jour>=2 sur n>=200. FAIL si porte par un cluster de jour.",
+        "prerequis": "T4.1. CHoCH H4 est lent : n=200 prend du temps, ne pas conclure sur n partiel."
+      },
+      {
+        "titre": "T4.3 — Filtre displacement en démo SI T4.2 PASS (+ ouverture combo sweep+FVG)",
+        "quoi_faire": "Si le bucket fort bat nettement le faible, n'accepter en démo que les CHoCH H4 'fort'. En parallele, l'instrumentation reparee (T4.0) debloque le test du combo sweep=Y x near=Y & mit<=1 (item D) : croiser en shadow le combo vs FVG-near seule vs sweep seul.",
+        "ou": "EA_OMNI.mq5 (filtre displacement) + requete shadow (combo sweep+FVG)",
+        "comment_mesurer_live": "Execution démo du CHoCH-fort ; mesure shadow du combo sweep+FVG avant tout ajout.",
+        "seuil_pre_enregistre": "CHoCH-fort en démo : avg_r reel >0. Combo sweep+FVG : gate distinct a pre-enregistrer (le combo doit dominer FVG-near seule avec n exploitable). Reel interdit sans decision utilisateur.",
+        "prerequis": "T4.2 PASS. Le combo depend aussi de T4.0."
+      },
+      {
+        "titre": "T5.0 — Verifier le logging simultane des 3 modes d'entree + non-fill",
+        "quoi_faire": "Confirmer que le logging A/B/C/D v2.14 enregistre bien, pour chaque signal, l'issue simulee des 3 modes d'entree : marche, limite -0.35 ATR, limite -0.70 ATR, avec le TAUX DE NON-FILL de chaque limite (le compteur entry_plan_d_150=63/150 tourne deja). Ajouter le flag distance-a-la-FVG pour identifier WITH & near=N (chasser une FVG lointaine).",
+        "ou": "EA_OMNI.mq5 (module entry-plan A/B/C/D) + Postgres",
+        "comment_mesurer_live": "Mesure shadow : les 3 modes sont simules en parallele sur le meme signal live, avec fill/non-fill au prix reel.",
+        "seuil_pre_enregistre": "Instrumentation OK = les 3 modes + non-fill + distance-FVG logges sur 100% des signaux recents sur >=7 jours.",
+        "prerequis": "Logging v2.14 deja actif (entry_plan_d en cours)."
+      },
+      {
+        "titre": "T5.1 — A/B shadow sur >=200 signaux : entree -0.70 ATR nette du non-fill",
+        "quoi_faire": "Sur >=200 signaux resolus, comparer l'avg_r NET des 3 modes en integrant le cout des trades non remplis (biais de survie : un signal non rempli est un signal EVITE, il faut compter ce qu'il aurait rapporte/coute, pas l'ignorer). Appliquer en parallele le malus 'chasser FVG lointaine' (WITH & near=N, mesure -0.210R, PF 0.67, S2 0.46) : A/B de l'equite avec vs sans ce malus.",
+        "ou": "Requete shadow Postgres (comparaison appairee des 3 modes + malus)",
+        "comment_mesurer_live": "Mesure shadow appairee sur signaux live : chaque signal a ses 3 issues simulees, on compare net-du-non-fill.",
+        "seuil_pre_enregistre": "PASS = le plan retenu (ex -0.70 ATR + malus chasse) ameliore l'avg_r NET (fill manque + biais de survie inclus) sans reduire n de plus de 40% ET le malus n'ampute pas n de plus de 40%.",
+        "prerequis": "T5.0. Attention au biais de survie (ne pas surestimer le gain des limites profondes)."
+      },
+      {
+        "titre": "T5.2 — Confirmer le fill-rate reel en démo",
+        "quoi_faire": "Si T5.1 PASS, appliquer -0.70 ATR + malus chasse en démo et mesurer le fill-rate REEL (les limites profondes remplissent-elles autant qu'en simulation ?). Le gain shadow est fragile si le marche ne revient pas toucher la limite.",
+        "ou": "EA_OMNI.mq5 (mode d'entree par defaut -0.70 ATR sur setups retenus) + compte démo",
+        "comment_mesurer_live": "Execution démo reelle : comparer fill-rate reel vs fill-rate simule en shadow. C'est le point ou la simulation peut mentir.",
+        "seuil_pre_enregistre": "PASS = fill-rate reel >= 0.8 x fill-rate shadow ET avg_r reel net > mode marche, sur >=30 signaux démo. Sinon revenir au mode marche.",
+        "prerequis": "T5.1 PASS. Reel interdit sans decision explicite utilisateur."
+      }
+    ],
+    "dependances": [
+      "Volet INSTRUMENTATION/LOGGER (bloquant pour T4 et une partie de T1/T5) : reparer sweep jamais logge, ob_age fige a 2, ob_ctx=Y a 99.1%, propager family/near/mit/distance-FVG. Rien de T4 ni du combo sweep+FVG n'est mesurable avant ca.",
+      "Volet BASE SHADOW & CRON (support de tous les tests) : Postgres trading-pg, cron horaire seed/resolve/rapport, verdict_watch.sh lisant des gates a seuils pre-enregistres. Les 5 gates (fvg_near_noscalp_150, garde-fous, mr_shadow_200, displacement_strong_200, entry_-070_atr) s'y branchent.",
+      "Volet EA_OMNI & DEPLOIEMENT (execution des etapes démo) : compile MetaEditor headless, edition .chr UTF-16 + restart conteneur, flags configurables. Necessaire pour cabler garde-fous (T2), portes d'execution (T1/T3), filtres (T4/T5).",
+      "Volet PORTEFEUILLE B (reference pour T3) : critere d'ajout PF net>=1.15 ET correlation<0.3 avec CHoCH-H4/XAU vient de la spec verrouillee PORTFOLIO_B_LOCKED.md.",
+      "Volet POLITIQUE 2 ZONES / DECISION UTILISATEUR : tout passage démo->reel de n'importe quel test exige la decision explicite de l'utilisateur pour une config precise ; Claude ne bascule jamais le reel et dit toujours l'esperance mesuree avant.",
+      "Volet OBSERVABILITE (restitution) : cron monitor->Telegram + digest email pour publier les compteurs n/cible et les verdicts de gate en continu."
+    ],
+    "risques": [
+      "Conclure sur n faible : FVG re-mesure n=54 et MR PF 1.23 n faible sont des PROMESSES, pas des preuves. Ne jamais promouvoir en démo avant le n cible (150 FVG, 200 MR, 200 CHoCH, 200 entree).",
+      "Confound SCALP non retire : 82% des near=Y sont SCALP, ce qui gonflait le PF 2.04. Toute mesure T1 doit exclure family=SCALP, sinon verdict fausse.",
+      "Confound jour chanceux 09/07 : plusieurs edges apparents tiennent a un seul jour. Retirer 09/07 et exiger la robustesse S1/S2 (T3) ; verifier le t clusterise-jour partout (T1/T4).",
+      "Confound cluster : risque-cluster 63.7% de co-mouvement intra-heure -> le DD reel sera PIRE que le bootstrap iid. Les garde-fous T2 sont une protection, pas un pari ; ne pas les surinterpreter comme un edge.",
+      "PF porte par 2-3 trades : toujours recalculer le PF hors top-3 gagnants (T1) ; un PF>=1.5 fragile = FAIL.",
+      "Prendre le backtest pour une preuve : run_suite et le tester = generateurs d'hypotheses. La preuve est shadow (mesure live) puis démo. Ne jamais valider un test sur le seul backtest.",
+      "Biais de survie sur les limites profondes (T5) : un signal non rempli est un signal evite ; compter le cout/gain des non-fills, sinon -0.70 ATR parait faussement gratuit. Confirmer le fill-rate reel en démo.",
+      "Surajustement / repechage / data mining : seuil ecrit AVANT donnees, un seul test one-shot, verdict binaire, pas de re-decoupage pour faire passer un FAIL. Le PF plafonne honnetement ~1.16 ; le forcer plus haut = surajustement.",
+      "Empiler des filtres 'intelligents' a l'entree : mesure morte (IA-filtre AUC 0.50, p=0.86 ; XGBoost 2208 signaux AUC ~0.50). Le seul filtre payant est structurel et anterieur (veto biais H4). Ne pas rajouter de confirmation LTF/OTE/news-sizing.",
+      "Amputer les rebonds gagnants avec les garde-fous (T2) : verifier que les caps ne coupent pas un trade juste avant un rebond ; contrainte = amputation des gains < 15%.",
+      "Basculer le reel sans decision utilisateur : INTERDIT. Zone 2 = decision explicite de l'utilisateur pour une config precise ; Claude dit toujours l'esperance mesuree (ex flux OMNI brut PF 0.877, perdant) avant toute action reelle."
+    ]
+  },
+  {
+    "volet": "GARDE-FOUS DE COMPTE + SIZING + JOURNAL + DISCIPLINE (le moins cher, avant le reel)",
+    "objectif": "Cabler et VERIFIER les garde-fous de compte aux valeurs exactes Alti (stop journalier -2%, arret 3 pertes consecutives, objectif +1%/jour anti-overtrading, sizing ROUNDDOWN((cap*risk)/(pt*stop),0) avec invariant perte-SL=%risque, cap d'exposition cluster), les rejouer en shadow (equity AVEC vs SANS caps, maxDD/pire jour), puis les activer en DEMO AVANT tout reel. Cadre \"protection, pas edge\" : aucun seuil de performance a battre ; la seule contrainte mesuree est de NE PAS amputer les rebonds gagnants. Rapprocher le journal Alti (drapeaux discipline clot./respect-regles) de notre logger et delimiter ce qui reste discipline non automatisable. Etat mesure de depart : EA_OMNI implemente DEJA la formule de sizing (CalculateLot L803 = base*(risk/100)/lossPerLot + FloorToStep = ROUNDDOWN) et l'invariant via OrderCalcProfit ; le stop -2% existe (L417, MaxDailyLossPercent=2.0) ; l'arret pertes consecutives existe mais MAL VALUE (MaxConsecutiveLosses=5, Alti=3) ; le halt +1%/jour MANQUE ; le cap cluster est DESACTIVE (MaxSimultaneousPositions=0, decision user d'observer).",
+    "etapes": [
+      {
+        "titre": "Audit de conformite Alti->EA + self-test d'invariant du sizing (le moins cher, zero regression)",
+        "quoi_faire": "1) Ecrire reports/GARDEFOUS_ALTI_MAP.md : mapper chaque garde-fou Alti a la ligne EA exacte. Constat mesure a consigner : stop -2% = MaxDailyLossPercent=2.0 (L86, bloc L417) EXISTE=OK ; 3 pertes consecutives = MaxConsecutiveLosses (L56) MAL-VALUE (=5, Alti range->3) ; objectif +1%/jour = MANQUE (aucun halt-on-target, grep negatif) ; sizing E18 ROUNDDOWN((cap*risk)/(pt*stop),0) = CalculateLot L803 lotCalc=base*(riskPct/100)/lossPerLot puis FloorToStep L887 (=ROUNDDOWN au pas de lot) EXISTE=OK ; invariant perte-SL=%risque = deja boucle car lossPerLot vient de OrderCalcProfit(entry->sl) ; GlobalSL 20% (L59) et MaxDrawdown 12% (L87) = couches DIFFERENTES d'Alti, a documenter comme telles. 2) Ajouter dans OnInit (sous if(DiagnosticOnly)) un self-test SIZING_INVARIANT : construire un SL fictif a SL_ATR_Multiplier*ATR, appeler CalculateLot, puis recomputer OrderCalcProfit(lot,entry,sl) et comparer |perte_au_SL| a GetRiskBaseCapital()*RiskPercentBase/100 ; Print 'OMNI|SIZING_INVARIANT|status=OK/FAIL ecart_eur=.. ecart_pas_lot=..'. Signaler explicitement le cas BoostRiskToMinLot (L787) qui gonfle riskPct jusqu'a RiskPercentMax pour atteindre le lot mini : marquer INVARIANT_BOOSTED (la perte SL depasse alors le %risque voulu = piege capital faible).",
+        "ou": "EA_OMNI.mq5 (OnInit + reutilisation de CalculateLot), reports/GARDEFOUS_ALTI_MAP.md ; compilation MetaEditor HEADLESS (docker exec ... wine MetaEditor64.exe /compile).",
+        "comment_mesurer_live": "Deployer sur 1 chart demo, lire la ligne OMNI|SIZING_INVARIANT dans le journal Experts a l'INIT (in vivo, PAS de backtest). Repeter sur les 11 charts au deploiement.",
+        "seuil_pre_enregistre": "Sur 11/11 charts : status=OK avec |ecart| <= 1 pas de lot (tolerance FloorToStep). Toute ligne FAIL (hors cas BoostRiskToMinLot documente) est BLOQUANTE : on ne passe a aucune etape suivante tant que l'invariant n'est pas OK. Protection, pas edge : aucune performance a battre, on verifie seulement que la mecanique de plafonnement du risque est exacte.",
+        "prerequis": "Aucun (point de depart du volet)."
+      },
+      {
+        "titre": "Banc de rejeu shadow des caps : equity AVEC vs SANS (le coeur du Test 2)",
+        "quoi_faire": "Ecrire tools/replay_caps.py (ou SQL+PS via run_suite) qui lit la base shadow (shadow_outcomes : status resolu TP_HIT/SL_HIT/EXPIRED/BOTH, result_r, ea_context, dir, horodatage signal) ordonnee chronologiquement par compte, reconstruit une courbe d'equite en R cumule, puis applique 4 caps en FILTRE sequentiel jour par jour : (a) stop -2% -> bloque les signaux restants du jour des que cumul_jour <= -2R-equiv ; (b) 3 pertes consecutives -> bloque 24h ; (c) +1%/jour -> bloque apres cumul_jour >= +1R-equiv ; (d) cluster 2 positions / 2R par bucket H1. Sortir reports/CAPS_REPLAY.md : table comparative R_final, maxDD, pire_jour, nb_rebonds_amputes, pour chaque cap ISOLE et pour la COMBINAISON, AVEC vs SANS. Ajouter une vue Postgres v_shadow_caps + une entree dans verdict_watch.sh (alerte Telegram 1x quand n de jours resolus atteint le seuil).",
+        "ou": "Base shadow trading-pg (table shadow_outcomes), tools/replay_caps.py, reports/CAPS_REPLAY.md, infra/vps/mt5-monitor/verdict_watch.sh.",
+        "comment_mesurer_live": "Rejeu sur donnees shadow DEJA RESOLUES en live (866+ signaux, cron seed/resolve horaire) : c'est un contrefactuel sur des mesures live, PAS un backtest MT5. Le banc tourne sur le VPS a cote du digest.",
+        "seuil_pre_enregistre": "FIXE AVANT de lancer le script (protection, pas edge) : un cap n'est retenu que si sur le rejeu il REDUIT maxDD ET pire-jour SANS reduire le R cumule final de plus de 0.5R au-dela du pire-jour epargne, ET ne transforme JAMAIS un flux positif en negatif. Verdict binaire par cap. Ne pas conclure si moins de ~20 jours resolus (n faible).",
+        "prerequis": "Etape 1 (invariant sizing OK) + pipeline shadow seed/resolve operationnel."
+      },
+      {
+        "titre": "Halt objectif +1%/jour (anti-overtrading) en LOG-ONLY, mesure contrefactuelle",
+        "quoi_faire": "Ajouter dans EA_OMNI : input DailyProfitTargetPct=1.0 et input DailyTargetMode=0 (0=log-only, 1=actif). Ajouter GetDailyProfitPercent() symetrique de GetDailyLossPercent() (L1477). En log-only : quand GetDailyProfitPercent()>=DailyProfitTargetPct, NE PAS bloquer, seulement Print 'OMNI|WOULD_HALT_TARGET|day_r=..' et continuer, afin de MESURER le R realise APRES le +1% (giveback ou poursuite du rebond). C'est deliberement log-only d'abord parce que couper a +1% risque d'amputer les gros jours gagnants (contrainte centrale du volet).",
+        "ou": "EA_OMNI.mq5 (nouvel input + bloc log-only, meme zone que le bloc de blocages L417-421), forward_trades / logs shadow.",
+        "comment_mesurer_live": "Demo + shadow : collecter les jours ou +1% est atteint, sommer le R net REALISE apres le franchissement du seuil (executes demo reels + observations shadow).",
+        "seuil_pre_enregistre": "Activer le halt (DailyTargetMode=1) UNIQUEMENT si le R net realise APRES le +1% est <= 0 sur n>=20 jours-avec-+1% (=> trader apres +1% est net perdant/nul, donc couper ne coupe pas de rebond). Si R net apres +1% > 0, rester LOG-ONLY (le halt amputerait des rebonds). Ne rien conclure si n<20 jours.",
+        "prerequis": "Etape 1."
+      },
+      {
+        "titre": "Compteur de cluster d'exposition en LOG-ONLY (2 positions / 2R par heure H1)",
+        "quoi_faire": "Ajouter dans EA_OMNI un log CLUSTER_METER par bucket horaire H1 : nombre de positions executables simultanees (reutiliser acct_pos deja logge) + somme du R ouvert dans le meme bucket ; Print 'OMNI|CLUSTER_WOULD_CAP|pos=.. openR=..' quand pos>2 OU openR>2R. Ne PAS brider (MaxSimultaneousPositions reste 0 = decision user d'observer les clusters). Motive par le risque-cluster mesure 63.7% de co-mouvement intra-heure vs 52.7% attendu, jusqu'a 4 executables simultanes -> DD reel > bootstrap iid.",
+        "ou": "EA_OMNI.mq5, base shadow (colonne acct_pos de ea_context), rejeu tools/replay_caps.py (cap d).",
+        "comment_mesurer_live": "Shadow+demo : croiser CLUSTER_WOULD_CAP avec le co-mouvement 63.7% ; via le banc de rejeu (etape 2), mesurer le maxDD des heures-clusters au-dessus du cap vs sous le cap.",
+        "seuil_pre_enregistre": "(protection) Adopter le cap 2/2R UNIQUEMENT si, au rejeu (etape 2, cap d), plafonner les clusters >2 positions ou >2R REDUIT le pire-jour SANS reduire le R cumule de plus de 0.5R. Sinon rester log-only (observer, ne pas brider). Binaire.",
+        "prerequis": "Etape 2 (banc de rejeu disponible)."
+      },
+      {
+        "titre": "Aligner MaxConsecutiveLosses 5->3 (valeur Alti range), valide par rejeu avant config",
+        "quoi_faire": "D'abord mesurer en rejeu (etape 2, cap b) l'effet de 3 vs 5 pertes consecutives : combien de rebonds gagnants dans les 24h post-3e-perte seraient coupes par un halt=3 mais pas par halt=5. Puis, si le seuil passe, poser MaxConsecutiveLosses=3 et LossStreakPauseHours=24 dans les .set et les .chr VPS (Alti : en range->3 ; plan 3-10 ; livre 3-8). Ne PAS modifier le code (input existant L56), seulement la config.",
+        "ou": "sets/*.set, fichiers .chr VPS (edition UTF-16 + restart conteneur), input EA L56, banc tools/replay_caps.py.",
+        "comment_mesurer_live": "Rejeu shadow (nb rebonds gagnants amputes par 3 vs 5) puis observation demo apres passage a 3.",
+        "seuil_pre_enregistre": "Adopter 3 seulement si, au rejeu : R_net(halt=3) >= R_net(halt=5) - 0.5R (le resserrement ne coute pas de R net) ET maxDD(halt=3) <= maxDD(halt=5). Sinon GARDER 5 (ne pas resserrer au prix des rebonds). Fixe avant de lancer le comparatif.",
+        "prerequis": "Etape 2 (banc de rejeu)."
+      },
+      {
+        "titre": "Journal discipline Zone-2 : rapprocher les colonnes Alti (T cloture, V respect-regles) + maxDD",
+        "quoi_faire": "Etendre le logger de cloture (LogRow close / forward_trades) avec : cloture_type in {OBJ_ATTEINT, SL_TOUCHE, MANUEL, GLOBAL_SL, CAP} (mappe la colonne T Alti a partir des reason codes existants TP_HIT/SL_HIT/etc) ; rule_respect_auto in {OUI,NON} = le trade a franchi TOUTES les portes sans override manuel (calculable automatiquement) ; champ manuel rule_respect_user (colonne V Alti) a consigner au moment du reel. Ajouter au digest cron le calcul du maxDD (KPI ABSENT de tous les tools Alti) sur la courbe d'equite demo, plus PF/avg_r deja mesures. Barmes Alti 1-5 (winrate, ratio P/P) reutilisables pour classer les buckets, en option.",
+        "ou": "EA_OMNI.mq5 (bloc de cloture), infra/vps/mt5-monitor (digest/rapport cron), tables forward_trades + shadow.",
+        "comment_mesurer_live": "Demo : verifier que chaque trade demo cloture porte cloture_type ET rule_respect_auto ; verifier que le digest quotidien affiche maxDD.",
+        "seuil_pre_enregistre": "Couverture 100% : tous les trades demo clotures portent cloture_type ET rule_respect_auto sur >=14 jours consecutifs, ET maxDD calcule/affiche au digest. Binaire de couverture (pas de perf a battre).",
+        "prerequis": "Etape 1."
+      },
+      {
+        "titre": "Activer en DEMO uniquement les caps ayant passe leur seuil (AllowDemoOnly reste true)",
+        "quoi_faire": "Dans la config demo, activer SEULEMENT les caps valides : MaxDailyLossPercent=2.0 (deja actif), MaxConsecutiveLosses=3 si etape 5 OK, DailyTargetMode=1 si etape 3 OK, cap cluster 2/2R si etape 4 OK. Laisser AllowDemoOnly=true. Deployer par edition .chr UTF-16 + restart conteneur (procede prouve), verifier INIT_OK 11/11 et retour AutoTrading ON. IMPORTANT : dans cette meme config, neutraliser les amplificateurs contraires au cadre (UseStreakSizing=false, AICanIncrease=false, RiskPercentMax ramene vers 2%) car ils sabotent les caps (voir risques).",
+        "ou": "Fichiers .chr VPS, sets/, conteneur mt5, journal Experts.",
+        "comment_mesurer_live": "Demo : surveiller les lignes BLOCK_DAILY_LOSS / BLOCK_LOSS_STREAK / WOULD/HALT_TARGET / CLUSTER et comparer la courbe d'equite demo-avec-caps au contrefactuel sans-caps du rejeu (etape 2).",
+        "seuil_pre_enregistre": "(protection) Sur >=14 jours demo : 0 faux positif (aucun BLOCK_* declenche alors que perte_jour<2% ou pertes_consecutives<3 au moment du blocage), ET maxDD(demo avec caps) <= maxDD(contrefactuel sans caps). Un seul faux positif => repasser le cap fautif en log-only et re-mesurer. Binaire.",
+        "prerequis": "Etapes 2,3,4,5,6 (seuils respectifs passes)."
+      },
+      {
+        "titre": "Delimiter la DISCIPLINE non automatisable + checklist pre-reel (frontiere Zone1/Zone2)",
+        "quoi_faire": "Ecrire reports/DISCIPLINE_PRE_REEL.md listant ce qui ne se code pas : (a) bascule Zone2 = decision consciente user pour une config PRECISE ; Claude ne met JAMAIS AllowDemoOnly=false de lui-meme ni en silence ; (b) Claude dit TOUJOURS l'esperance mesuree avant toute action reelle (ex. flux OMNI brut mesure PF 0.877, seul le VETO biais H4 paie) ; (c) ne pas debrayer un garde-fou en pleine serie noire (c'est la qu'il protege le compounding) ; (d) conviction max = PRUDENCE (rappel TC STRONG PF 0.435, t=-2.78) -> ne pas laisser gonfler le lot ; (e) rester dehors en news (comportement, pas edge) ; (f) tenir le journal d'ecart en R (fills reels vs plan : slippage/latence/interventions). Terminer par une checklist binaire a cocher AVANT tout AllowDemoOnly=false.",
+        "ou": "reports/DISCIPLINE_PRE_REEL.md, reference depuis CLAUDE.md.",
+        "comment_mesurer_live": "Procedural : verifie au moment d'une eventuelle bascule demo->reel, pas de backtest. Le journal d'ecart en R se remplit en Zone2.",
+        "seuil_pre_enregistre": "Aucune bascule Zone2 (AllowDemoOnly=false) sans, cumulativement : config confirmee >=N jours en demo (N choisi par l'user) + esperance mesuree enoncee par Claude + checklist discipline remplie. Procedural, binaire, decision user seule.",
+        "prerequis": "Etapes 1 a 7 (caps verifies, rejoues et actifs en demo)."
+      }
+    ],
+    "dependances": [
+      "Volet OBSERVABILITE LIVE (cron Postgres trading-pg + seed/resolve horaire + digest + verdict_watch) : indispensable pour heberger le banc de rejeu des caps (etape 2), la vue v_shadow_caps et le calcul maxDD du digest (etape 6).",
+      "Volet INSTRUMENTATION/LOGGER : le rejeu et le journal lisent ea_context ; les caps eux-memes n'exigent PAS sweep/ob_age (defauts connus), mais la qualite du journal discipline et du champ acct_pos (cluster) depend d'un logger sain.",
+      "Ce volet est lui-meme PREREQUIS pour la Zone2 de TOUS les autres volets : aucun edge (FVG, mean-reversion, displacement CHoCH, Portefeuille B) ne passe en reel sans ces caps actifs et verifies en demo au prealable.",
+      "Procede de deploiement live (compile MetaEditor HEADLESS + edition .chr UTF-16 + restart conteneur, deja prouve) : requis aux etapes 1,3,4,5,7."
+    ],
+    "risques": [
+      "NE PAS AMPUTER LES REBONDS (contrainte centrale) : le halt +1%/jour peut scier les gros jours gagnants -> obligatoire en LOG-ONLY d'abord (etape 3), n'activer que si trader apres +1% est mesure net perdant/nul. De meme le resserrement 5->3 pertes consecutives ne s'adopte que s'il ne coute pas de R net (etape 5).",
+      "NE PAS CONCLURE SUR n FAIBLE : halt +1%/jour exige n>=20 jours-avec-+1% ; comparatif 3-vs-5 exige assez de series ; caps exigent ~20 jours resolus. Ne trancher aucun seuil avant d'avoir le n. Les caps restent en log-only tant que le n manque.",
+      "AMPLIFICATEURS CONTRAIRES ACTIFS : UseStreakSizing=true (+15%/gain, L52-54), AICanIncrease=true (L60), RiskPercentMax=20% (L84), MaxAggregateRiskPct=20% (L96) contredisent frontalement le cadre Alti (risque dose, conviction max = prudence) et le fait mesure 1%/signal -> ~4% expo reelle. En Zone2 ils SABOTENT les caps -> a neutraliser explicitement avant tout reel (etape 7).",
+      "PIEGE CAPITAL FAIBLE / LOT MINI : BoostRiskToMinLot (L787) gonfle riskPct jusqu'a RiskPercentMax pour atteindre le lot minimum -> casse l'invariant Alti (perte au SL > %risque voulu). A detecter et logger (INVARIANT_BOOSTED, etape 1), a documenter comme limite structurelle (compte demo ~9846$ n'est en general pas concerne, mais un petit compte reel le serait).",
+      "NE PAS SURAJUSTER LES SEUILS : les valeurs sont des protections a valeur Alti FIXE (-2%, 3, +1%), pas des parametres a optimiser. Interdiction de chercher le 2.3% ou le 4-pertes qui 'marche mieux' sur les donnees -> ce serait du data-mining sur du bruit de protection.",
+      "REJEU != PREUVE REELLE : le rejeu shadow est un contrefactuel sur des trades non tous executes (biais de selection/fills) et applique des caps a posteriori. Il oriente la decision mais NE remplace PAS la confirmation en demo (etape 7) avant tout reel.",
+      "INTERACTION DES COUCHES : stop -2%/jour, GlobalSL 20% (depuis le pic), MaxDrawdown 12% et cap cluster sont des couches distinctes qui peuvent se cumuler (double-blocage) ; le banc de rejeu (etape 2) doit tester les caps COMBINES, pas seulement isoles, pour detecter les blocages a tort.",
+      "FRONTIERE ZONE1/ZONE2 ETANCHE : grid/martingale/gros R:R restent autorises en Zone1 pour filmer la ruine, mais ne JAMAIS les porter en reel ; et Claude ne bascule jamais AllowDemoOnly=false seul (decision user, esperance mesuree dite avant)."
+    ]
+  },
+  {
+    "volet": "COMPTEURS DE VERDICT EN COURS + PORTEFEUILLE B/COMPOUNDING + CHEMIN VERS LE REEL (Zone 2)",
+    "objectif": "Faire parler proprement les compteurs deja armes (chacun decide QUOI et QUAND, seuil fige avant donnees), transformer le seul edge prouve (Portefeuille B, PF 1.16 / DD 18.3% / +39.9% sur 5 ans) en moteur de croissance mesure (compounding a risque dose, sensibilite du DD au %-risque, decorrelation OOS des 3 flux), et poser le chemin demo -> reel (Zone 2) comme une procedure a criteres fixes ou la bascule reste une decision consciente de l'utilisateur, jamais un acte automatique de Claude. Ancrage : le flux brut OMNI est mesure perdant (PF 0.877, 0.813 hors 09/07) ; le seul argent prouve est le portefeuille decorrele ennuyeux a 1%. On mesure, on ne deploie pas de risque neuf.",
+    "etapes": [
+      {
+        "titre": "Unifier le standard de verdict E3 sur TOUS les compteurs (retirer le winrate decisif) et geler la table de decision",
+        "quoi_faire": "Reconcilier la contradiction C8/§9 : le commentaire de verdict_watch.sh (ligne 91, palier exec_real_100) dit encore 'winrate50>=40-43%', alors que §9 a fige le standard UNIQUE E3 : ADOPTER/ESCALADER si et seulement si PF net>=1.25 ET avg>=+0.10R net de couts ET t-stat par jour>=2 ET DD<=14R (a 1%), le winrate restant DESCRIPTIF jamais decisif. Editer le commentaire de decision de exec_real_100 pour l'aligner sur E3, et ecrire une table figee (1 ligne par compteur : id, seuil n, regle E3, ce qu'elle decide) en tete de PATCH_PLAN.md. Ne PAS toucher aux valeurs de seuil n deja armees (anti-surajustement).",
+        "ou": "infra/vps/mt5-monitor/verdict_watch.sh (bloc exec_real_100) + PATCH_PLAN.md (nouvelle section 'Table des verdicts figes')",
+        "comment_mesurer_live": "Lancer verdict_watch.sh a la main en dry-run sur le VPS (docker exec trading-pg + les SELECT des vues v_shadow_gate_ab / v_shadow_kpi_by_entry_plan) et verifier qu'il ressort bien PF net, avg_r net et jours actifs pour chaque compteur ; l'alerte Telegram reste one-shot par verdict_state/<id>.",
+        "seuil_pre_enregistre": "Aucun edge a battre : c'est une reconciliation de gouvernance. Critere binaire = les 4 conditions E3 (PF>=1.25, avg>=+0.10R, t-jour>=2, DD<=14R) sont ecrites a l'identique pour les compteurs d'ADOPTION (gate_ab, entry_plan_d, tv_join, exec_real) ; le winrate n'apparait plus comme condition de passage nulle part. Protection/discipline, pas edge.",
+        "prerequis": "Aucun (compteurs deja armes, cron verdict-watch actif 06:50 UTC)."
+      },
+      {
+        "titre": "tv_exec_50 (6/50) — kill-switch de la 2e porte d'execution TradingView (jugement SEPARE)",
+        "quoi_faire": "Laisser le compteur monter jusqu'a 50 entrees reelles-demo etiquetees gate_src=TV depuis le 15/07. C'est un proces d'ELIMINATION (pas d'adoption) : si le flux TV-seul est mesure perdant net a n=50, on retire la porte TV du set (tv_gate off pour les entrees TV-only), avec des chiffres pas un dogme. Ne rien changer d'ici la.",
+        "ou": "forward_trades (reason LIKE 'ENTER%' AND ea_context LIKE '%gate_src=TV%') ; check tv_exec_50 dans verdict_watch.sh ligne 116 ; set EA tv_gate/porte TV.",
+        "comment_mesurer_live": "Demo reelle (execute au lot mini) : a l'alerte Telegram des 50 entrees TV, lire le bilan des TV joints a leurs cloture (PnL net, avg R, PF net, repartition TC/TV/BOTH). Jamais un backtest.",
+        "seuil_pre_enregistre": "A n=50 entrees TV resolues : RETIRER la porte TV si PF net<1.0 OU avg<0 net de couts (flux franchement perdant). La GARDER pour la suite (vers le proces d'adoption gate_ab a n>=250) seulement si non-perdante. n=50 est faible -> c'est un filtre anti-fuite, PAS une preuve d'edge. Decision de retrait = utilisateur informe, rien d'automatique.",
+        "prerequis": "Etiquette gate_src=TC|TV|BOTH deployee (fait le 15/07) ; porte TV v2.16 active sur 11/11 charts (fait)."
+      },
+      {
+        "titre": "Les 3 proces A/B des portes a n>=250 (gate_ab GATE_V213 0/250, GATE_ALIGNED, GATE_GOOD_FRESH) — decision d'ADOPTION",
+        "quoi_faire": "Laisser s'accumuler les signaux shadow etiquetes gate_src sur fenetre OOS >=2026.07.15 (vue v_shadow_gate_ab). A n>=250 par porte : ADOPTER une variante UNIQUEMENT si avg_r NET>0 avec t clusterise-jour>=2 ET PF net>=1.25 (E3). Si AUCUNE des trois ne passe : conclure que la porte TC n'etait pas un edge -> le dire honnetement et retour Zone 1. Ne rien cabler comme regle d'entree avant le palier.",
+        "ou": "vue Postgres v_shadow_gate_ab ; check gate_ab_${g}_250 dans verdict_watch.sh lignes 84-88.",
+        "comment_mesurer_live": "Shadow (mesure sans executer) etiquete gate_src, resolu en base (status TP/SL/EXPIRED). Alerte Telegram one-shot a 250 ; bilan par SELECT sur v_shadow_gate_ab (avg_r_net, pf_net, days_active).",
+        "seuil_pre_enregistre": "ADOPTER porte g si et seulement si a n>=250 : PF net>=1.25 ET avg_r net>0 ET t-jour>=2. Sinon rejet definitif de cette porte (pas de repechage). Rappel ancrage : le couple ALIGNED+/CONTRA- de TC est le seul edge mesure robuste (ALIGNED PF 1.27 hors 09/07) — c'est ce que la porte v2.16 fait deja, on attend juste le volume ETIQUETE.",
+        "prerequis": "gate_src etiquete (15/07) ; ATTENTION : 0 signal shadow etiquete gate_src encore resolu au 16/07 (label trop recent) -> ce compteur est le plus lent, ne rien en conclure avant volume."
+      },
+      {
+        "titre": "entry_plan_d_150 (63/150) — Plan D stop-cassure vs A (marche) et B/C (limites pullback)",
+        "quoi_faire": "Laisser monter a filled>=150. Question figee le 14/07 AVANT donnees : le stop-entry (Plan D) bat-il le marche immediat (A) la ou le limit (B) perdait par selection adverse ? Ne pas conclure sur la fenetre actuelle : §9 note Plan D avg +0.162R / PF 1.333 mais n=63 sur une seule fenetre 2 jours (14->16/07), AUCUN OOS = prometteur non prouve.",
+        "ou": "vue v_shadow_kpi_by_entry_plan (entry_plan='PLAN_D') ; check entry_plan_d_150 dans verdict_watch.sh lignes 56-58.",
+        "comment_mesurer_live": "Shadow : les 4 plans A/B/C/D sont logges SIMULTANEMENT sur chaque signal (comparaison appariee honnete). A 150 fills, comparer avg_r net et PF de D vs A/B/C sur la meme population resolue.",
+        "seuil_pre_enregistre": "A filled>=150 : Plan D devient le mode d'execution par defaut UNIQUEMENT si avg_r net>0 ET PF net>=1.25 ET t-jour>=2 ET les fills s'etalent sur >=8 jours distincts (garde-fou anti-fenetre-unique 2j). Sinon defaut = Plan C (limite -0.70 ATR, mesure > A marche en apparie §9-C4). Verdict binaire, pas de repechage.",
+        "prerequis": "Logging A/B/C/D simultane (v2.14, fait) ; ne pas modifier les 4 plans pendant le proces."
+      },
+      {
+        "titre": "exec_real_100 (23/100) — palier d'escalade des 100 trades reels-demo resolus (etape 4 du chemin reel)",
+        "quoi_faire": "Laisser accumuler les cloture (reason='CLOSE', dt>=2026.07.14) jusqu'a 100. Ancrage brutal a garder a voix haute : au 16/07 le flux reellement execute = 20 trades clotures, -141.03 USD, 30% gagnants, avg -7.05$/trade (dont 11 coupes IA EXIT_OTHER a -188$). n=20-23 ne prouve rien MAIS aucune projection positive n'est soutenue. A 100 : decider ESCALADE (monter le risque/passage config), MAINTIEN, ou STOP.",
+        "ou": "table forward_trades (reason='CLOSE') ; check exec_real_100 dans verdict_watch.sh lignes 90-94.",
+        "comment_mesurer_live": "Demo reelle (execute) : alerte Telegram a 100 clotures ; bilan PnL total, wins/n, puis calcul avg_r net, PF net, maxDD en R et t-jour sur les 100.",
+        "seuil_pre_enregistre": "A n=100 resolus (standard E3 unifie) : ESCALADE autorisee (candidate, decision user) si PF net>=1.25 ET avg>=+0.10R ET t-jour>=2 ET maxDD<=14R. STOP/reduction si maxDD>14R (a 1%). Sinon MAINTIEN a l'identique. Le winrate est descriptif seulement. Rien d'automatique : Claude annonce le verdict, l'utilisateur decide.",
+        "prerequis": "Etape 1 (seuil aligne E3). Recommandation mesuree en attente decision user : AICutLosers=false (les coupes IA ont coute -188$/11 trades) pour arreter une fuite mesuree avant que ce compteur ne juge."
+      },
+      {
+        "titre": "tv_join_300 (30/300) — notes TradingView comme equivalent TC vps-natif",
+        "quoi_faire": "Laisser joindre 300 signaux shadow resolus a une note TV non-manquante (TV_ALIGNED = signe(rec_h1) concorde ET |rec_h1|>=0.10). Verdict a n>=300 : TV_ALIGNED est-il un miroir robuste de TC_ALIGNED (PF 1.27) ? Ne pas conclure avant le palier ; le cron tv_ratings.sh (:58) alimente en continu.",
+        "ou": "vues v_shadow_tv / v_shadow_kpi_by_tv ; check tv_join_300 dans verdict_watch.sh lignes 104-108 ; cron mt5-tv-ratings.",
+        "comment_mesurer_live": "Shadow (mesure sans executer) : TV joint aux outcomes ; a 300, lire avg_r et PF par bucket TV_ALIGNED/NEUTRAL/CONTRA, ET recalculer HORS 09/07 (le confondeur).",
+        "seuil_pre_enregistre": "A n>=300 : TV_ALIGNED valide comme equivalent TC si avg_r>0 ET PF net>=1.25 ET le signe survit au retrait du 09/07 (monotonie ALIGNED>NEUTRAL>CONTRA conservee). Sinon TV reste observateur, pas porte de reference.",
+        "prerequis": "Cron tv_ratings.sh actif (fait) ; scanner.tradingview.com accessible sans auth (fait, 200 OK)."
+      },
+      {
+        "titre": "Simuler le compounding a risque fixe sur Portefeuille B + sensibilite du DD 18.3% au %-risque (item L, OFFLINE)",
+        "quoi_faire": "Rejouer les 518 trades costes 2021-2026 des 3 flux (CHoCH-EURUSD-OB, CHoCH-USDJPY, AlphaGo-XAU) en sizing COMPOSE (lot recalcule sur l'equity courante) a 1/2/3/5/10% de risque, et sortir pour chaque niveau : equite composee, CAGR, DD max. Ancrer sur la courbe de ruine deja mesuree (1%=+45%/DD18% · 5%=+276%/DD68% · 10%=+266%/DD93% · 20%=RUINE en 9 mois) pour montrer que le DD est HYPER-convexe au %-risque et que la zone vivable est 1-3%.",
+        "ou": "banc local run_suite.ps1 + reports/ (nouveau rapport COMPOUNDING_B.md) ; spec figee reports/PORTFOLIO_B_LOCKED.md.",
+        "comment_mesurer_live": "CE CALCUL EST OFFLINE = generateur d'hypotheses, PAS une preuve (regle projet : backtest = eclaireur). La validation LIVE est le forward demo de l'etape suivante. Ne jamais presenter la courbe composee comme un gain acquis.",
+        "seuil_pre_enregistre": "Aucun edge a prouver (PF 1.16 deja prouve). Contrainte de gouvernance figee : le %-risque retenu pour un eventuel reel doit maintenir DD simule<=20% (donc <=~2-3% de risque). Tout niveau au-dela est etiquete 'Zone 1 seulement, pour filmer la ruine', jamais candidat reel. Ne PAS conclure d'un CAGR eleve : c'est le DD, pas le rendement, qui decide.",
+        "prerequis": "Banc run_suite.ps1 (fait) ; donnees costes 2021-2026 (fait)."
+      },
+      {
+        "titre": "Mesurer la stabilite OOS de la decorrelation des 3 flux EUR/JPY/XAU (prealable reel)",
+        "quoi_faire": "Calculer les correlations glissantes 12 mois des rendements mensuels des 3 flux sur 2021-2026 (baseline figee : EURUSD<->USDJPY +0.21, EURUSD<->XAU +0.08, USDJPY<->XAU -0.17), puis suivre les correlations REALISEES en forward demo. Le portefeuille tient parce que l'Or decorrele le FX ; si ca se resserre, le DD combine explose (le 18.3% est deja un plancher optimiste bootstrap iid, et le risque-cluster mesure 63.7% de co-mouvement intra-heure dit que le DD reel sera PIRE).",
+        "ou": "reports/ (rapport DECORRELATION_B.md) + forward_trades ventile par symbole ; critere Portefeuille B (corr<0.3 pour admettre un flux).",
+        "comment_mesurer_live": "Forward demo (execute au lot mini) : mesurer les correlations mensuelles reelles des 3 flux au fil de l'eau, comparer a la baseline backtest.",
+        "seuil_pre_enregistre": "Decorrelation jugee TENUE si, sur chaque fenetre 12m glissante, |corr| par paire<0.5 ET corr moyenne des 3 paires<0.3. Si une paire depasse durablement 0.5 (>3 mois) -> reduire l'exposition agregee (le DD plancher n'est plus fiable). Protection, pas edge.",
+        "prerequis": "Etape 7 (baseline compounding) ; forward demo Portefeuille B lance (etape suivante) pour la mesure realisee."
+      },
+      {
+        "titre": "Lancer un forward demo DEDIE du Portefeuille B (backtest vs demo, promesse 'Suite' du LOCKED jamais tenue)",
+        "quoi_faire": "Monter en demo au lot mini, SEPARE du flux OMNI agressif : 3 charts H4 -> EA_CHOCH_H4 sur EURUSDz (RequireOBContext=true) + USDJPYz (OB=false), EA_AG_TRADER sur XAUUSDz (RequireSweepContext=true, ExitMode=0 FIX 1R), tous a RiskPercentBase=1.0, MaxTradesPerDay=3, AllowDemoOnly=true, etiquetes en base pour ne pas polluer le flux OMNI. But : comparer la demo reelle au backtest costE (PF 1.16, DD 18.3%).",
+        "ou": "VPS conteneur MT5 (edition .chr UTF-16 + restart, deploiement prouve) ; sets/EA_OMNI_XAU.set en veille + sets CHoCH ; Postgres forward_trades avec colonne/etiquette de flux.",
+        "comment_mesurer_live": "Forward demo (execute) : accumuler les trades des 3 flux, mesurer PF net, DD realise, avg_r et comparer au backtest. PAS de backtest comme preuve finale.",
+        "seuil_pre_enregistre": "Fenetre pre-fixee : >=3 mois OU >=100 trades combines (le premier atteint). ELIGIBLE candidat reel si la demo tient PF net>=1.10 ET DD realise<=20% ET avg_r>0. Piege honnete : H4 donne peu de trades -> a 3 mois n reste faible, c'est un forward de CONFIRMATION (le backtest a deja prouve), pas une re-preuve ; ne pas sur-interpreter un mois maigre.",
+        "prerequis": "Charts H4 disponibles ; separation en base du flux OMNI (eviter collision journal partage) ; decision user d'allouer des charts a ce forward."
+      },
+      {
+        "titre": "Cabler les garde-fous de compte AVANT le reel (item F / Test 2) — prerequis DUR du chemin Zone 2",
+        "quoi_faire": "Ajouter dans EA_OMNI.mq5 : stop journalier a -2% d'equite (blocage nouvelles entrees jusqu'a minuit), arret apres 3 SL consecutifs (reset a minuit), cap d'exposition par heure-cluster (~2 positions / ~2R simultanes). Deployer d'abord en LOG-ONLY (mesurer ce qu'ils AURAIENT bloque), puis actifs en demo. Justification mesuree : risque-cluster 63.7% de co-mouvement vs 52.7% attendu, jusqu'a 4 executables simultanes -> le DD reel > bootstrap iid. Ce sont des CAPS, pas des paris.",
+        "ou": "src/EA_OMNI.mq5 (compteurs journaliers dans ProcessClosedBar/OnTick) ; compile MetaEditor headless (docker exec wine, prouve OK) ; deploiement .chr + restart.",
+        "comment_mesurer_live": "Demo : phase log-only -> comparer maxDD et pire jour AVEC vs SANS les caps sur la fenetre live ; puis basculer actifs en demo et verifier le comportement en serie noire reelle.",
+        "seuil_pre_enregistre": "AUCUN seuil d'edge a battre (protection, pas edge). Contrainte binaire : en log-only, les caps ne doivent PAS amputer les rebonds gagnants (le PnL cumule simule-avec-caps ne baisse pas de facon significative vs sans). Condition dure : garde-fous ACTIFS en demo >=2 semaines sans incident AVANT tout passage Zone 2.",
+        "prerequis": "Compile headless (prouve) ; etape 1 (gouvernance) ; ne pas confondre avec le cap positions OMNI que l'utilisateur veut illimite en observation -> ces caps sont specifiques au chemin reel/config candidate."
+      },
+      {
+        "titre": "Journal d'ecart d'execution en R (item Q) — l'ancrage honnete au moment du reel",
+        "quoi_faire": "Logger pour chaque trade : prix du signal theorique, prix de fill reel, latence, slippage exprime en R (slippage_r = (fill - signal)/distance_SL), et toute intervention manuelle. Alimenter une table forward_exec_slippage. C'est ce qui dira, au basculement reel, si l'edge modeste (PF 1.16, net de spread deja 0.746) survit au cout d'execution reel.",
+        "ou": "src/EA_OMNI.mq5 (capture bid/ask au signal + prix rempli au fill) ; Postgres nouvelle table forward_exec_slippage.",
+        "comment_mesurer_live": "Demo d'abord (mesurer l'ecart demo -> reel proxy), puis reel au basculement : suivre la mediane et le p90 du slippage_r au fil de l'eau.",
+        "seuil_pre_enregistre": "Config NON eligible reel (ou a retirer si deja en reel) si slippage_r median>0.15R (l'execution mange l'edge). Cible : mediane<=0.10R. Fixe avant les donnees. Sert d'ancrage : si l'ecart depasse, Claude le dit, l'utilisateur decide.",
+        "prerequis": "Etape 10 (l'EA capture deja les prix au fill) ; s'applique a TOUTE config candidate reel, y compris le forward Portefeuille B (etape 9)."
+      },
+      {
+        "titre": "Ecrire la table de passage demo -> reel (Zone 2) et acter que la bascule reste une decision consciente de l'utilisateur",
+        "quoi_faire": "Consigner dans PATCH_PLAN.md la checklist FIGEE d'eligibilite reel pour une config NOMMEE : (1) config precise confirmee en demo (seuils E3 tenus sur son palier n) ; (2) garde-fous de compte actifs en demo >=2 semaines sans incident (etape 10) ; (3) slippage_r median<=0.10-0.15R (etape 11) ; (4) decorrelation OOS tenue si config portefeuille (etape 8) ; (5) plafond de risque choisi par l'utilisateur ; (6) AllowDemoOnly reste true jusqu'au GO explicite user POUR cette config precise ; (7) Claude dit l'esperance mesuree avant l'action. Rappeler que le flux brut OMNI est perdant et que le seul edge prouve est le Portefeuille B a 1%.",
+        "ou": "PATCH_PLAN.md (section 'Chemin Zone 2') + CLAUDE.md (politique 2 zones, deja en place) ; flag EA AllowDemoOnly.",
+        "comment_mesurer_live": "La procedure elle-meme ne se 'teste' pas en live, mais chacun de ses prerequis EST mesure en live (compteurs shadow/demo, forward demo, journal d'ecart). Le passage reel n'a lieu qu'apres verification live de ces prerequis.",
+        "seuil_pre_enregistre": "Reel AUTORISE uniquement si les 5 conditions mesurables (1-4 + garde-fous) sont TOUTES tenues ET GO explicite utilisateur pour une config nommee. Regle absolue : Claude ne bascule JAMAIS AllowDemoOnly=false de lui-meme ni en silence ; zero trade reel sans decision user pour une config precise. Rien d'automatique.",
+        "prerequis": "Etapes 5, 9, 10, 11 (les prerequis mesurables) ; politique 2 zones (CLAUDE.md, en place)."
+      }
+    ],
+    "dependances": [
+      "Volet INSTRUMENTATION/LOGGER : reparer sweep (jamais logge), ob_age (fige a 2), ob_ctx (99.1% Y) ET surtout donner du VOLUME a l'etiquette gate_src (0 signal shadow etiquete resolu au 16/07) — sans ca les proces de portes gate_ab et la lecture SMC des compteurs sont non-mesurables.",
+      "Volet OBSERVABILITE : cron mt5-verdict-watch (06:50 UTC), alertes Telegram one-shot, base Postgres trading-pg et ses vues (v_shadow_gate_ab, v_shadow_kpi_by_entry_plan, v_shadow_tv, v_shadow_kpi_by_tc_alignment) — ce volet en depend integralement pour lire les verdicts.",
+      "Volet BANC BACKTEST run_suite.ps1 : pour la simulation compounding offline (etape 7) et la baseline de decorrelation (etape 8), et pour un eventuel re-backtest OOS coste (ex. USDCAD C10) tranchant l'admission d'un 4e flux.",
+      "Volet EA/DEPLOIEMENT : compile MetaEditor headless (prouve OK) + edition .chr UTF-16 + restart conteneur (deploiement prouve) — necessaires pour cabler les garde-fous de compte (etape 10) et le journal d'ecart (etape 11).",
+      "Volet DECISION UTILISATEUR : toute escalade de risque, tout retrait de porte, le passage AICutLosers=false, et surtout toute bascule Zone 2 (AllowDemoOnly=false) exigent une decision explicite de l'utilisateur pour une config precise ; ce volet prepare la decision, il ne la prend pas."
+    ],
+    "risques": [
+      "Ne PAS conclure sur n faible : Plan D n=63 sur une seule fenetre 2 jours sans OOS, exec reel n=20-23, tv_exec 6/50, gate_src 0 resolu. Attendre le palier pre-enregistre AVANT tout verdict — c'est la discipline anti-surajustement centrale du projet.",
+      "Ne jamais modifier un seuil (n ou E3) en cours de proces : les seuils sont figes AVANT les donnees ; les changer en cours de route = surajustement, exactement ce que la charte interdit.",
+      "Le compounding backtest (etape 7) N'EST PAS une preuve : c'est un generateur d'hypotheses. Seul le forward demo (etape 9) juge. Ne jamais presenter une courbe composee ou un CAGR comme un gain acquis.",
+      "Le DD 18.3% du Portefeuille B est un PLANCHER optimiste (bootstrap iid) : le risque-cluster mesure (63.7% de co-mouvement intra-heure, jusqu'a 4 executables simultanes) implique un DD reel PIRE. Ne pas sizer comme si 18.3% etait garanti ; borner le risque a 1-3% (la courbe de ruine est hyper-convexe : 10%=DD93%, 20%=ruine en 9 mois).",
+      "Decorrelation possiblement trompeuse en stress : la crise 2008 est absente des donnees (detecteur macro casse), donc la decorrelation OOS mesuree peut etre trop optimiste ; en regime de stress les correlations se resserrent et le DD combine grimpe.",
+      "Ne pas repecher un compteur qui echoue son seuil : verdict binaire, pas de seconde chance. Si aucune porte gate_ab ne passe E3 a 250, on acte que la porte TC n'etait pas un edge et on retourne en Zone 1 — avec des chiffres, sans sauver la strategie.",
+      "Ancrage esperance : ne plus citer d'esperance mensuelle positive (les deux chiffres +31%/mois et +35$/mois sont RETIRES, C7). Le demo reel est a -141$/20 trades, avg -7.05$/trade ; l'esperance mesuree est indistinguable de zero-a-legerement-negative.",
+      "Ne JAMAIS basculer le reel seul : AllowDemoOnly reste true jusqu'a un GO explicite de l'utilisateur pour une config nommee. Claude informe (dit l'esperance mesuree), il n'empeche pas et il ne declenche pas. Aucun automatisme sur la Zone 2.",
+      "Ne pas confondre les caps du chemin reel (etape 10, specifiques a une config candidate) avec le choix utilisateur d'observation illimitee en demo OMNI : les garde-fous de compte s'appliquent a la config candidate reel, pas au flux d'observation."
+    ]
+  }
+]
