@@ -184,6 +184,35 @@ def _read_kv(bridge_dir: str, name: str) -> dict:
     return out
 
 
+_brain_ov_cache: dict = {"ts": 0.0, "data": {}}
+
+
+def _brain_overrides() -> dict:
+    """Réglages posés depuis le panneau ⚙️ du bot (tg_bridge/BRAIN_OVERRIDES.json) — relus au
+    plus 1×/5 s, BORNES STRICTES ; fichier absent/cassé/hors borne => défauts config (fail-safe)."""
+    now = time.time()
+    if now - _brain_ov_cache["ts"] < 5:
+        return _brain_ov_cache["data"]
+    _brain_ov_cache["ts"] = now
+    data: dict = {}
+    try:
+        with open(os.path.join(settings.crypto_bridge_dir, "tg_bridge", "BRAIN_OVERRIDES.json"),
+                  "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        v = raw.get("strategy_cluster_max_positions")
+        if isinstance(v, (int, float)) and 1 <= int(v) <= 10:
+            data["strategy_cluster_max_positions"] = int(v)
+        v = raw.get("strategy_max_aggregate_r")
+        if isinstance(v, (int, float)) and 1.0 <= float(v) <= 10.0:
+            data["strategy_max_aggregate_r"] = float(v)
+    except (OSError, ValueError, TypeError):
+        pass
+    if data != _brain_ov_cache["data"]:
+        log.info("overrides cerveau appliqués (panneau ⚙️) : %s", data or "aucun (défauts)")
+    _brain_ov_cache["data"] = data
+    return data
+
+
 def _zone_live_enabled(bridge_dir: str) -> bool:
     """True uniquement si l'interrupteur externe demande explicitement l'exécution démo."""
     try:
@@ -284,8 +313,10 @@ def _block_reason(bridge_dir: str) -> str:
         open_positions=int(_num("zpos") or 0),
         aggregate_r=aggregate_r,
         daily_stop_pct=DAILY_LOSS_STOP, daily_target_pct=DAILY_TARGET_HALT, loss_streak_max=LOSS_STREAK_MAX,
-        cluster_max_positions=settings.strategy_cluster_max_positions,
-        max_aggregate_r=settings.strategy_max_aggregate_r)
+        cluster_max_positions=int(_brain_overrides().get(
+            "strategy_cluster_max_positions", settings.strategy_cluster_max_positions)),
+        max_aggregate_r=float(_brain_overrides().get(
+            "strategy_max_aggregate_r", settings.strategy_max_aggregate_r)))
     return reason if blocked else ""
 
 
@@ -510,6 +541,28 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                 })
         except Exception as e:  # noqa: BLE001 — la mesure shadow ne doit JAMAIS tuer la boucle ni notifier
             log.warning("range shadow %s: %s", symbol, type(e).__name__)
+
+    # ZONES D1 en SHADOW SILENCIEUX (option approuvée 20/07 — top-down étendu vers le HAUT,
+    # fidèle aux cours + règle d'or) : cartographie sur bougies D1 (tag=D1_ZONE_SHADOW),
+    # JAMAIS armé/notifié/exécuté — résolue par les résolveurs existants, verdict au gate n>=30.
+    if settings.strategy_d1_shadow:
+        try:
+            _, _, d1_setups = map_symbol(ins, d1, d1, tf="D1", multi_ob=1)
+            for ds in d1_setups:
+                ds.meta = dict(ds.meta or {})
+                ds.meta.update({"engine": "d1", "note": "shadow pur — biais D1→D1 (W1 indisponible)"})
+                await storage.insert_setup({
+                    "setup_id": ds.zone_id, "signal_dt": None, "symbol": ds.symbol,
+                    "instrument_class": ds.instrument_class, "zone_id": ds.zone_id, "tf": ds.tf,
+                    "kind": ds.kind, "side": ds.side, "dir": ds.direction, "bias_d1": ds.bias_d1,
+                    "bias_h4": ds.bias_h4, "pd_side": ds.pd_side, "fib_pos": ds.fib_pos, "swept": ds.swept,
+                    "entry": ds.entry, "sl": ds.sl, "tp": ds.tp, "rr": ds.rr, "atr": ds.atr,
+                    "risk_pct": ds.risk_pct, "confirm_mode": ds.confirm_mode, "confirm_score": ds.confirm_score,
+                    "guard_reason": ds.guard_reason, "fingerprint": ds.fingerprint, "tag": "D1_ZONE_SHADOW",
+                    "shadow": json.dumps(ds.meta, ensure_ascii=False),
+                })
+        except Exception as e:  # noqa: BLE001
+            log.warning("d1 shadow %s: %s", symbol, type(e).__name__)
 
 
 async def main() -> None:

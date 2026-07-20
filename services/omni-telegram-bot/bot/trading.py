@@ -395,6 +395,79 @@ def cached_snapshot() -> str | None:
     return _snapshot_cache[1] if _snapshot_cache else None
 
 
+_FINAL = "status IN ('TP_HIT','SL_HIT','EXPIRED','BOTH_HIT_SAME_BAR') AND result_r IS NOT NULL"
+
+# Confluences annotées dans le JSON shadow (clés VÉRIFIÉES en base le 20/07) : pour chacune,
+# l'espérance des setups résolus qui la portaient — la mesure dira si elle mérite du poids.
+_CONFLUENCES = [
+    ("OTE (retracement 62-79 %)", "(shadow->'fusion'->'ote'->>'in_ote')::boolean"),
+    ("Filtre hebdo W1 aligné", "(shadow->'fusion'->>'weekly_aligned')::boolean"),
+    ("Régime EMA50 aligné", "(shadow->'fusion'->'ma_regime'->>'aligned')::boolean"),
+    ("Niveau rond proche", "(shadow->'fusion'->'round'->>'near')::boolean"),
+    ("TP atteignable dans l'ADR", "(shadow->>'adr_tp_ok')::boolean"),
+    ("Bougie anormale (garde-fou)", "(shadow->>'abnormal_candle')::boolean"),
+]
+
+
+async def modules_snapshot(days: int = 90) -> dict | None:
+    """Photo de TOUS les procès de mesure en cours (moteurs, variantes, confluences, gate).
+
+    Chaque section est indépendante et fail-safe : une requête qui échoue (colonne/vue absente)
+    rend simplement sa section vide — jamais d'erreur utilisateur."""
+    if not available():
+        return None
+    out: dict = {"days": days, "engines": [], "variants": [], "confluences": [], "gate": []}
+    try:
+        out["engines"] = await _rows(
+            f"""
+            SELECT CASE WHEN tag='RANGE_SHADOW' THEN 'range'
+                        WHEN tag='D1_ZONE_SHADOW' THEN 'd1'
+                        ELSE 'trend' END AS moteur,
+              count(*) FILTER (WHERE {_FINAL}) AS n,
+              count(*) FILTER (WHERE {_FINAL} AND result_r>0) AS wins,
+              coalesce(round(sum(result_r) FILTER (WHERE {_FINAL})::numeric,2),0) AS sum_r,
+              count(*) FILTER (WHERE status IN ('PENDING_FILL','PENDING_MORE_BARS')) AS pending
+            FROM omni_setups
+            WHERE created_at > now() - make_interval(days => :d)
+            GROUP BY 1 ORDER BY 1
+            """, {"d": days})
+    except Exception:
+        pass
+    try:
+        out["variants"] = await _rows("SELECT * FROM v_omni_variant_kpi ORDER BY variant_name")
+    except Exception:
+        pass
+    for label, expr in _CONFLUENCES:
+        try:
+            rows = await _rows(
+                f"""
+                SELECT count(*) AS n, count(*) FILTER (WHERE result_r>0) AS wins,
+                       coalesce(round(sum(result_r)::numeric,2),0) AS sum_r
+                FROM omni_setups
+                WHERE {_FINAL} AND {expr}
+                  AND created_at > now() - make_interval(days => :d)
+                """, {"d": days})
+            if rows:
+                out["confluences"].append({"label": label, **rows[0]})
+        except Exception:
+            continue
+    try:
+        out["gate"] = await _rows(
+            f"""
+            SELECT coalesce(tag,'?') AS tag, count(*) AS n,
+                   count(*) FILTER (WHERE result_r>0) AS wins,
+                   round(sum(result_r)::numeric,2) AS sum_r,
+                   round(coalesce(sum(result_r) FILTER (WHERE result_r>0)
+                         / nullif(-sum(result_r) FILTER (WHERE result_r<0),0), 999)::numeric,2) AS pf
+            FROM omni_setups
+            WHERE {_FINAL} AND coalesce(resolved_at,updated_at) > now()-interval '90 days'
+            GROUP BY 1 ORDER BY 2 DESC
+            """)
+    except Exception:
+        pass
+    return out
+
+
 async def recent_headlines(limit: int = 6) -> list[dict]:
     """Derniers titres d'actualité (flux Finnhub observé, table fh_news) pour le brief.
 

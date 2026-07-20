@@ -29,7 +29,12 @@ MAX_RISK_PCT = 1.0          # plafond dur côté bot (l'EA re-vérifie de son c�
 # 30 s d'attente bot > 25 s de péremption EA : après notre TIMEOUT, la commande NE PEUT
 # PLUS s'exécuter côté EA même si le terminal était gelé (fenêtres alignées, fix revue).
 RESULT_TIMEOUT_S = 30.0
-ACTIONS = {"OPEN", "LIMIT", "CLOSE", "MODIFY", "CANCEL"}
+ACTIONS = {"OPEN", "LIMIT", "CLOSE", "MODIFY", "CANCEL", "SET"}
+
+# Interrupteurs pilotables par l'action SET (liste blanche STRICTE, re-validée côté EA).
+# NB : couper TG_CMD_ON via le pont désactive le pont lui-même — la réactivation ne peut
+# alors se faire que côté serveur (choix assumé, l'UI prévient).
+SET_TARGETS = {"ZONE_LIVE", "LEGACY_OFF", "TG_CMD_ON", "CLOSE_ALL"}
 
 _submit_lock = asyncio.Lock()   # une seule soumission à la fois (anti double-tap, fix revue)
 
@@ -102,6 +107,12 @@ def build_command(user_id: int, action: str, symbol: str,
         if (p1.upper() == "BUY" and slp >= entry) or (p1.upper() == "SELL" and slp <= entry):
             raise BridgeError("SL du mauvais côté de l'entrée")
         p1 = p1.upper()
+    if action == "SET":
+        # symbol = nom de l'interrupteur cible ; p1 = "0"/"1".
+        if symbol not in SET_TARGETS:
+            raise BridgeError("interrupteur hors liste blanche")
+        if p1 not in ("0", "1"):
+            raise BridgeError("valeur invalide (0 ou 1)")
     cmd_id = uuid.uuid4().hex[:12]
     payload = f"v1;{cmd_id};{int(time.time())};{user_id};{action};{symbol};{p1};{p2};{p3}"
     return cmd_id, payload + ";" + sign(payload)

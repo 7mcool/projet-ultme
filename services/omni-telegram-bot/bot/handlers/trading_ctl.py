@@ -219,9 +219,12 @@ async def cb_take_signal(cq: CallbackQuery) -> None:
     except ValueError:
         await cq.answer("Plan illisible.", show_alert=True)
         return
+    from .. import overrides
+    default_r = float(overrides.bot_get("manual_risk_default", 0.5))
     b = InlineKeyboardBuilder()
     for r in ("0.25", "0.5", "1.0"):
-        b.button(text=f"✅ Prendre à {r}% de risque",
+        star = " ⭐" if float(r) == default_r else ""
+        b.button(text=f"✅ Prendre à {r}% de risque{star}",
                  callback_data=f"tgl:{symbol}:{side}:{r}:{entry}:{sl}")
     b.button(text="🚫 Laisser passer", callback_data="tg:refresh")
     b.adjust(1)

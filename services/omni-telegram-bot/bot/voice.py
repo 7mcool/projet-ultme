@@ -16,8 +16,13 @@ import tempfile
 
 from aiogram.types import FSInputFile, Message
 
-from . import deepseek, market_context, trading
+from . import deepseek, market_context, overrides, trading
 from .config import settings
+
+
+def _ov(key: str, default):
+    """Réglage à chaud (panneau ⚙️ Réglages système) avec repli config."""
+    return overrides.bot_get(key, default)
 
 log = logging.getLogger("omni.voice")
 _voice_lock = asyncio.Lock()
@@ -149,7 +154,7 @@ def build_narrative(snapshot: dict | None, ctx: dict | None = None) -> str:
 async def ai_narrative(snapshot: dict | None, ctx: dict | None = None) -> str | None:
     """Demande à DeepSeek un brief parlé riche SANS chiffres (système + compte + agenda éco +
     actualité + pédagogie). None si indisponible ou non conforme — le template prend le relais."""
-    if not settings.voice_ai_narrative or not settings.deepseek_api_key or not snapshot:
+    if not _ov("voice_ai_narrative", settings.voice_ai_narrative) or not settings.deepseek_api_key or not snapshot:
         return None
     if ctx is None:
         ctx = market_context.load_context(settings.mt5_files_dir)
@@ -306,7 +311,7 @@ async def deliver_brief(bot, chat_id: int, caption: str = "🎙️ Brief OMNI �
 
     Repli honnête : si la synthèse vocale échoue, le texte du brief part quand même."""
     narrative = await make_narrative()
-    if not settings.voice_tts_enabled:
+    if not _ov("voice_tts_enabled", settings.voice_tts_enabled):
         await bot.send_message(chat_id, narrative)
         return
 
@@ -319,7 +324,7 @@ async def deliver_brief(bot, chat_id: int, caption: str = "🎙️ Brief OMNI �
             await bot.send_chat_action(chat_id, "record_voice")
             speech = edge_tts.Communicate(
                 narrative,
-                voice=settings.voice_tts_voice,
+                voice=_ov("voice_tts_voice", settings.voice_tts_voice),
                 rate=settings.voice_tts_rate,
             )
             await speech.save(path)

@@ -1107,6 +1107,27 @@ void TG_DoLimit(string id,string sym,string dirS,string riskS,string p3)
    else   TG_Result(id,"ERR",StringFormat("echec pose ordre retcode=%d (trop proche du prix ?)",(int)t.ResultRetcode()));
 }
 
+void TG_DoSet(string id,string target,string valS)
+{
+   // ⚙️ Interrupteurs depuis Telegram (panneau Réglages) — liste blanche STRICTE, écrit le
+   // fichier Common correspondant (même pattern que les bascules manuelles historiques).
+   int v=(int)StringToInteger(valS);
+   if(v!=0 && v!=1)              { TG_Result(id,"REFUSE","valeur invalide (0/1)"); return; }
+   string f="";
+   if(target=="ZONE_LIVE")       f="ZONE_LIVE.txt";
+   else if(target=="LEGACY_OFF") f="LEGACY_OFF.txt";
+   else if(target=="TG_CMD_ON")  f="TG_CMD_ON.txt";
+   else if(target=="CLOSE_ALL")  f="CLOSE_ALL.txt";
+   else                          { TG_Result(id,"REFUSE","cible hors liste blanche"); return; }
+   int h=FileOpen(f,FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
+   if(h==INVALID_HANDLE)         { TG_Result(id,"ERR","ecriture impossible"); return; }
+   FileWriteString(h,StringFormat("%d|regle via Telegram %s UTC",v,
+      TimeToString(TimeGMT(),TIME_DATE|TIME_MINUTES)));
+   FileClose(h);
+   PrintFormat("[TG_SET] %s=%d",target,v);
+   TG_Result(id,"OK",StringFormat("%s = %d applique",target,v));
+}
+
 void TG_ProcessCommand()
 {
    if(!FileIsExist(TG_CMD_FILE,FILE_COMMON)) return;
@@ -1147,6 +1168,7 @@ void TG_ProcessCommand()
    if(action=="MODIFY") { TG_DoModify(id,sym,p1,p2,p3);   return; }
    if(action=="OPEN")   { TG_DoOpen(id,sym,p1,p2,p3);     return; }
    if(action=="LIMIT")  { TG_DoLimit(id,sym,p1,p2,p3);    return; }
+   if(action=="SET")    { TG_DoSet(id,sym,p1);            return; }
    TG_Result(id,"ERR","action inconnue");
 }
 

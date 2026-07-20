@@ -10,7 +10,7 @@ import asyncio
 import datetime as dt
 import logging
 
-from . import voice
+from . import overrides, voice
 from .config import settings
 
 log = logging.getLogger("omni.scheduler")
@@ -47,17 +47,10 @@ def due_slot(now_local: dt.datetime, slots: list[tuple[int, int]]) -> tuple[int,
 
 
 async def run(bot) -> None:
-    if not settings.voice_brief_enabled:
-        log.info("briefs vocaux automatiques désactivés (VOICE_BRIEF_ENABLED=false)")
-        return
-    slots = parse_hours(settings.voice_brief_hours)
-    if not slots:
-        log.warning("VOICE_BRIEF_HOURS vide/invalide : aucun brief automatique")
-        return
     log.info(
-        "briefs vocaux automatiques : %s (UTC%+d) → %d destinataire(s)",
-        ", ".join(f"{h:02d}:{m:02d}" for h, m in slots),
-        settings.voice_brief_utc_offset, len(settings.allowed_ids),
+        "planificateur de briefs démarré (heures/activation relues À CHAQUE tour — "
+        "réglables depuis ⚙️ Réglages système) → %d destinataire(s)",
+        len(settings.allowed_ids),
     )
     # Anti-doublon PERSISTANT (fix revue : un redémarrage du bot dans la fenêtre de
     # rattrapage renvoyait le brief) : la dernière clé servie survit dans /app/data.
@@ -72,6 +65,12 @@ async def run(bot) -> None:
         pass
     while True:
         try:
+            # Relus À CHAQUE tour (fix revue : les créneaux étaient figés au démarrage) —
+            # un changement dans ⚙️ Réglages système s'applique sans redémarrage.
+            if not overrides.bot_get("voice_brief_enabled", settings.voice_brief_enabled):
+                await asyncio.sleep(_POLL_SECONDS)
+                continue
+            slots = parse_hours(overrides.bot_get("voice_brief_hours", settings.voice_brief_hours))
             now_local = dt.datetime.now(dt.timezone.utc) + dt.timedelta(
                 hours=settings.voice_brief_utc_offset)
             slot = due_slot(now_local, slots)

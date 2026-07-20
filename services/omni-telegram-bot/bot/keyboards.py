@@ -19,11 +19,12 @@ def main_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     b.button(text="🩺 Santé des sources", callback_data="view:sources")
     b.button(text="🖥️ État du système", callback_data="view:system")
     b.button(text="⚙️ Paramètres", callback_data="menu:settings")
+    b.button(text="🛠️ Réglages système", callback_data="menu:system")
     b.button(text="👤 Mon profil", callback_data="view:profile")
     b.button(text="ℹ️ Aide", callback_data="view:help")
     if is_admin:
         b.button(text="🔐 Administration", callback_data="menu:admin")
-    b.adjust(1, 2, 1, 2, 2, 2, 2, 2, 1)
+    b.adjust(1, 2, 1, 2, 2, 2, 2, 2, 1, 1)
     return b.as_markup()
 
 
@@ -74,6 +75,7 @@ def chat_reply() -> InlineKeyboardMarkup:
 
 def shadow_menu() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
+    b.button(text="🧪 Modules en mesure", callback_data="view:modules")
     b.button(text="🧠 Explique-moi ce rapport", callback_data="chat:explain_shadow")
     b.button(text="⬅️ Retour au menu", callback_data="menu:main")
     b.adjust(1)

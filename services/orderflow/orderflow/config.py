@@ -118,6 +118,7 @@ class Settings(BaseSettings):
     # --- Moteur RANGE en SHADOW silencieux (mesure trend vs range) : jamais exécuté, jamais notifié ---
     strategy_regime_shadow: bool = False       # True = collecte les contrefactuels range (tag RANGE_SHADOW) en base
     strategy_regime_report_hours: int = -1     # >0 = le runner émet UNE fois le bilan trend/range après N heures (ex 48)
+    strategy_d1_shadow: bool = True            # zones D1 en MESURE SHADOW pure (tag D1_ZONE_SHADOW, jamais armé/notifié)
 
     binance_api_key: str = ""
     binance_api_secret: str = ""

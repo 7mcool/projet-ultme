@@ -84,6 +84,18 @@ async def cb_shadow(cq: CallbackQuery) -> None:
     await cq.answer()
 
 
+@router.callback_query(F.data == "view:modules")
+async def cb_modules(cq: CallbackQuery) -> None:
+    from ..modules_report import render_modules
+    snap = await trading.modules_snapshot()
+    if snap is None:
+        await safe_edit(cq, NOT_CONNECTED, keyboards.back_menu())
+        await cq.answer()
+        return
+    await safe_edit(cq, texts.esc(render_modules(snap)), keyboards.shadow_menu())
+    await cq.answer()
+
+
 @router.callback_query(F.data == "view:sources")
 async def cb_sources(cq: CallbackQuery) -> None:
     if not trading.available():
