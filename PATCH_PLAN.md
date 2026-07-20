@@ -1,5 +1,26 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-20 (~06h45 UTC) : TES 3 QUESTIONS DU MATIN — réponses mesurées + le moteur RANGE enfin allumé.** (plan approuvé, déployé, E2E validé)
+> - **« Pourquoi pas d'ordres sur les 16 ? »** Il y en a 4 (USDCAD, ETHUSD, USTEC, JP225 — vente/achat
+>   limite), et c'est EXACTEMENT ce que la méthode commande : le cerveau évalue bien les 16 toutes les
+>   5 min, mais 12 n'ont AUCUNE zone valide en ce moment (biais D1→H4 contre, zone déjà mitigée,
+>   mauvais côté premium/discount, trop loin, pas de confirmation). Pas de zone valide = pas d'ordre.
+>   C'est la patience du top-down des cours, pas une panne. Dès qu'une zone s'arme → ordre + signal.
+> - **« Les zones ne seront jamais touchées ? »** La mesure dit NON : sur l'ancien flux (14 j, 568 fins
+>   de vie), 88 % ont touché SL ou TP, et les entrées limites ont été remplies dans 57-72 % des cas.
+>   Le nouveau moteur est trop jeune pour prouver (17 setups/48 h, 0 résolu) → on laisse la mesure
+>   parler. (Honnêteté : la v1 archivée mesurait PF 0,84 sur ses 14 derniers jours — l'archiver était
+>   le bon choix.)
+> - **« Pourquoi je ne vois pas les deux moteurs dans /shadow ? »** Tu avais raison, double angle mort :
+>   ① le moteur RANGE était OFF depuis toujours (interrupteur jamais activé sur le VPS) → il n'avait
+>   JAMAIS écrit une ligne en base ; ② la vue 🧪 Modules cachait en silence un moteur sans données.
+>   Corrigé des deux côtés : le RANGE mesure désormais en shadow pur (14 contrefactuels dès le premier
+>   cycle, jamais exécutés, verdict au gate à n≥30) et la vue affiche TOUJOURS les 3 moteurs, avec la
+>   mention « aucune donnée encore » si un procès n'a pas démarré. 29/29 tests bot verts, les 4 ordres
+>   n'ont pas bougé pendant le déploiement.
+> - Le texte « Pressing the power button… » dans ton message = réglages d'alimentation Windows collés
+>   par accident. Et pour info : TOUT tourne sur le VPS — ton PC peut dormir/s'éteindre sans aucun impact.
+
 > **>>> 2026-07-20 (~06h15 UTC) : TON AUTONOMIE — 🧪 tous les procès de mesure visibles + ⚙️ Réglages système dans Telegram + zones D1 en mesure.** (commit `48622fb`, déployé, E2E validés)
 > Réponses à tes trois questions du matin, et le plan approuvé exécuté en entier :
 > - **🧪 « Modules en mesure »** (bouton sous /shadow) : tu vois enfin CHAQUE procès en cours —

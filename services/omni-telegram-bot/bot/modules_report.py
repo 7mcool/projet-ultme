@@ -47,14 +47,21 @@ def render_modules(snap: dict | None) -> str:
         "",
         "— 🚂 MOTEURS —",
     ]
-    if snap.get("engines"):
-        for e in snap["engines"]:
-            name = _ENGINE_FR.get(e.get("moteur"), e.get("moteur"))
-            lines.append(f"• {name}")
+    # Les 3 moteurs connus sont TOUJOURS affichés : un procès jamais démarré doit se voir,
+    # pas disparaître en silence (angle mort corrigé le 20/07).
+    by_engine = {e.get("moteur"): e for e in (snap.get("engines") or [])}
+    for key, name in _ENGINE_FR.items():
+        e = by_engine.pop(key, None)
+        lines.append(f"• {name}")
+        if e is None:
+            lines.append("   aucune donnée encore (mesure pas démarrée ou aucun setup)")
+        else:
             lines.append(f"   {_line_stats(e.get('n'), e.get('wins'), e.get('sum_r'))}"
                          f" · {int(e.get('pending') or 0)} en cours")
-    else:
-        lines.append("• (données moteurs indisponibles)")
+    for e in by_engine.values():
+        lines.append(f"• {e.get('moteur')}")
+        lines.append(f"   {_line_stats(e.get('n'), e.get('wins'), e.get('sum_r'))}"
+                     f" · {int(e.get('pending') or 0)} en cours")
 
     lines += ["", "— 🎯 VARIANTES DE PLAN (résolues par le rejeu M1 du VPS) —"]
     if snap.get("variants"):
