@@ -42,6 +42,8 @@ log = logging.getLogger("orderflow.strategy")
 
 _pivots_cache: dict[str, dict] = {}   # derniers pivots par symbole (pour enrichir le message trade exécuté)
 _price_cache: dict[str, float] = {}   # dernier prix par symbole (pour évaluer TP/SL/expiration à la clôture)
+_signal_retry: dict[str, float] = {}  # zone_id → dernier ESSAI d'annonce Telegram raté (retry espacé, jamais perdu)
+_SIGNAL_RETRY_S = 60.0                # espacement mini des retries d'annonce (la boucle crypto tourne en 5 s)
 _news_held: set[str] = set()          # symboles dont un trade est actuellement RETENU par le kill-switch news
 _setup_cache: dict[str, dict] = {}    # symbole → {zone_id: Setup} : STABILISE le POI (ordres non re-posés à chaque clignotement)
 _placed_notified: set[str] = set()    # zone_ids déjà notifiés « ORDRE PLACÉ » (PERSISTÉ → pas de doublon au redémarrage)
@@ -505,12 +507,19 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                 "guard_reason": s.guard_reason, "fingerprint": s.fingerprint, "tag": s.tag,
                 "shadow": json.dumps(s.meta, ensure_ascii=False),
             })
-            if storage.pool and inserted is None:
-                lifecycle_mod.note_new(state, s, now_ts, cur_px)
-                log.info("signal deja persiste %s %s zone=%s (pas de doublon Telegram)", s.symbol, s.direction, s.zone_id)
-                continue
-            await notify_mod.send(notify_mod.format_signal(s))       # 📡 SIGNAL (immédiat, jamais ralenti)
-            if int((s.meta or {}).get("stars", 0)) >= settings.strategy_ai_min_stars:
+            # Le dédup Telegram, c'est le CYCLE DE VIE (signal_state.json), PAS la base : une ligne
+            # déjà persistée (état perdu, zone reformée le même jour) ne rend plus le signal muet.
+            if now_ts - _signal_retry.get(s.zone_id, 0.0) < _SIGNAL_RETRY_S:
+                continue                                             # envoi raté il y a <60 s → on retentera
+            _signal_retry[s.zone_id] = now_ts
+            delivered = await notify_mod.send(notify_mod.format_signal(s),
+                                              reply_markup=notify_mod.signal_keyboard(s))  # 📡 SIGNAL + bouton
+            if not delivered:
+                log.warning("signal %s %s zone=%s NON livre — annonce PAS consommee (retry >=%.0fs)",
+                            s.symbol, s.direction, s.zone_id, _SIGNAL_RETRY_S)
+                continue                                             # un signal = UNE opportunité : jamais consommée à vide
+            _signal_retry.pop(s.zone_id, None)
+            if inserted is not None and int((s.meta or {}).get("stars", 0)) >= settings.strategy_ai_min_stars:
                 _t = asyncio.create_task(
                     _ai_followup(storage, s, inserted))              # analyse IA persistée en fond
                 _ai_tasks.add(_t); _t.add_done_callback(_ai_tasks.discard)  # réf. forte → pas de GC prématuré
@@ -711,6 +720,7 @@ async def main() -> None:
             _setup_cache.get(c["symbol"], {}).pop(c["zone_id"], None)   # anti-churn : le POI ne le reverra plus → l'EA annule
             _placed_notified.discard(c["zone_id"])                      # un même zone_id réapparu pourra re-notifier « ORDRE PLACÉ »
             _lot_warned.discard(c["zone_id"])                          # idem pour l'alerte « ordre non dimensionné »
+            _signal_retry.pop(c["zone_id"], None)                      # zone finie → plus d'annonce due
             try:
                 await notify_mod.send(notify_mod.format_close(c["symbol"], c))
                 log.info("signal CLÔTURÉ %s raison=%s", c["symbol"], c.get("reason"))

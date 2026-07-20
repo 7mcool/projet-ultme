@@ -400,14 +400,18 @@ def format_calendar(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-async def send(text: str, reply_markup: dict | None = None) -> None:
+async def send(text: str, reply_markup: dict | None = None) -> bool:
     """reply_markup : clavier inline optionnel (JSON Telegram). Les signaux portent un bouton
-    « prendre ce plan » — le callback est traité par le bot interactif (MÊME token, il polle)."""
+    « prendre ce plan » — le callback est traité par le bot interactif (MÊME token, il polle).
+    Retourne True si AU MOINS un destinataire a accepté le message : un signal = UNE
+    opportunité, l'appelant ne doit consommer l'annonce que sur True."""
     token = settings.strategy_telegram_bot_token
     chats = settings.strategy_telegram_chat_ids
     if not token or not chats:
-        return
+        log.warning("Telegram non configure (token/chats vides) : message non envoye.")
+        return False
     url = f"https://api.telegram.org/bot{token}/sendMessage"
+    delivered = False
     async with httpx.AsyncClient(timeout=15) as c:
         for chat in chats.replace(";", ",").split(","):
             chat = chat.strip()
@@ -424,8 +428,12 @@ async def send(text: str, reply_markup: dict | None = None) -> None:
                     plain.pop("parse_mode", None)
                     response = await c.post(url, data=plain)
                 response.raise_for_status()
+                delivered = True
             except httpx.HTTPError as e:
-                log.warning("Telegram envoi echoue: %s", type(e).__name__)
+                r = getattr(e, "response", None)
+                detail = f" HTTP {r.status_code} {r.text[:200]}" if r is not None else ""
+                log.warning("Telegram envoi echoue chat=%s: %s%s", chat, type(e).__name__, detail)
+    return delivered
 
 
 def signal_keyboard(s) -> dict | None:

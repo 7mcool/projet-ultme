@@ -1,5 +1,26 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-20 (~07h00 UTC) : TES SIGNAUX À ÉTUDIER — 3 bugs réels trouvés, corrigés, et les 4 plans actifs RENVOYÉS sur ton téléphone.** (plan approuvé, déployé, 218/218 tests verts)
+> Tu avais raison de râler. Le canal Telegram marche (tu as vu le test), mais la chaîne d'annonce
+> avait 3 vrais défauts :
+> - **Bug 1 — un envoi raté était perdu À JAMAIS, en silence** : le cerveau marquait un signal
+>   « annoncé » même quand Telegram refusait l'envoi (erreur avalée sans bruit). Et comme un signal
+>   = une seule opportunité, il n'était jamais retenté. Les 4 plans actifs sont marqués « annoncés »
+>   les 18-19/07, mais IMPOSSIBLE de prouver qu'ils t'ont été livrés — ton « rien reçu » colle avec
+>   ce bug. **Corrigé** : l'annonce n'est consommée QUE si Telegram dit oui, sinon retry auto toutes
+>   les 60 s, avec l'erreur écrite en clair dans le journal.
+> - **Bug 2 — le bouton « ✋ Prendre CE plan » n'a jamais été branché** sur les signaux (la fonction
+>   existait, jamais passée à l'envoi). **Branché** : chaque signal porte désormais son bouton.
+> - **Bug 3 — le dédup de la base pouvait rendre un signal muet à vie** (zone reformée le même jour
+>   = marquée « connue » sans jamais être envoyée). **Corrigé** : c'est le cycle de vie qui décide
+>   du dédup Telegram, plus la base.
+> - Et pour être clair : depuis le 19/07 00h49, AUCUNE nouvelle zone ne s'est armée → le silence
+>   d'aujourd'hui était normal en soi. **Tu viens de recevoir les 4 plans actifs en RAPPEL (4/4
+>   livrés, avec boutons)** — attention : leurs ordres AUTO sont déjà posés, le bouton = doubler en
+>   manuel, seulement si tu le veux.
+> - Vigilance notée (pas touché aujourd'hui) : la base garde des doublons de setups d'un jour à
+>   l'autre (hygiène de mesure à nettoyer avant les verdicts du gate).
+
 > **>>> 2026-07-20 (~06h45 UTC) : TES 3 QUESTIONS DU MATIN — réponses mesurées + le moteur RANGE enfin allumé.** (plan approuvé, déployé, E2E validé)
 > - **« Pourquoi pas d'ordres sur les 16 ? »** Il y en a 4 (USDCAD, ETHUSD, USTEC, JP225 — vente/achat
 >   limite), et c'est EXACTEMENT ce que la méthode commande : le cerveau évalue bien les 16 toutes les

@@ -48,6 +48,43 @@ def test_telegram_retries_plain_text_when_html_is_rejected(monkeypatch):
     assert len(_Client.calls) == 2
     assert _Client.calls[0]["parse_mode"] == "HTML"
     assert "parse_mode" not in _Client.calls[1]
+
+
+def test_send_dit_vrai_sur_la_livraison(monkeypatch):
+    """Un signal = UNE opportunité : send() doit dire si AU MOINS un chat a reçu (bug 20/07 :
+    l'annonce était consommée même quand Telegram refusait — signal perdu à jamais)."""
+    monkeypatch.setattr(settings, "strategy_telegram_bot_token", "test")
+    monkeypatch.setattr(settings, "strategy_telegram_chat_ids", "123")
+    monkeypatch.setattr(notify.httpx, "AsyncClient", _Client)
+
+    _Client.calls, _Client.statuses = [], [200]
+    assert asyncio.run(notify.send("livré")) is True
+
+    _Client.calls, _Client.statuses = [], [500]
+    assert asyncio.run(notify.send("perdu")) is False
+
+
+def test_send_true_si_un_chat_sur_deux_recoit(monkeypatch):
+    monkeypatch.setattr(settings, "strategy_telegram_bot_token", "test")
+    monkeypatch.setattr(settings, "strategy_telegram_chat_ids", "123,456")
+    monkeypatch.setattr(notify.httpx, "AsyncClient", _Client)
+    _Client.calls, _Client.statuses = [], [500, 200]
+    assert asyncio.run(notify.send("partiel")) is True
+
+
+def test_send_false_sans_configuration(monkeypatch):
+    monkeypatch.setattr(settings, "strategy_telegram_bot_token", "")
+    monkeypatch.setattr(settings, "strategy_telegram_chat_ids", "")
+    assert asyncio.run(notify.send("nulle part")) is False
+
+
+def test_send_transmet_le_clavier(monkeypatch):
+    monkeypatch.setattr(settings, "strategy_telegram_bot_token", "test")
+    monkeypatch.setattr(settings, "strategy_telegram_chat_ids", "123")
+    monkeypatch.setattr(notify.httpx, "AsyncClient", _Client)
+    _Client.calls, _Client.statuses = [], [200]
+    asyncio.run(notify.send("avec bouton", reply_markup={"inline_keyboard": []}))
+    assert "reply_markup" in _Client.calls[0]
 from orderflow.strategy.types import Setup
 
 
