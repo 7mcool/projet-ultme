@@ -29,20 +29,18 @@ if [ -x "$DIR/tc_archive_common.sh" ]; then
   "$DIR/tc_archive_common.sh" || echo "[shadow_audit_refresh] WARN tc archive failed"
 fi
 
-# Correctif 2026-07-06 : seed des NOUVEAUX signaux OBS_SIGNAL avant resolution.
-# Sans cette etape, seuls les 310 signaux de la semaine 1 etaient mesures.
+# Flux LEGACY (v1) : plus aucun OBS_SIGNAL n'est produit depuis que l'EA tourne en mode zone
+# (UseZoneFeed=true) — ce seed/resolve tourne donc a vide. On le GARDE (les donnees historiques
+# shadow_outcomes servent de reference et le repli v1 existe toujours) mais il devient NON BLOQUANT :
+# le 20/07 on a constate qu'un echec du flux MORT empechait la resolution de la mesure VIVANTE (v2).
 if [ -x "$DIR/shadow_outcomes_seed.sh" ]; then
-  echo "[shadow_audit_refresh] seed new shadow signals..."
-  "$DIR/shadow_outcomes_seed.sh"
+  echo "[shadow_audit_refresh] seed new shadow signals (legacy, non bloquant)..."
+  "$DIR/shadow_outcomes_seed.sh" || echo "[shadow_audit_refresh] WARN seed legacy echoue (flux v1 tari) — on continue"
 fi
 
-echo "[shadow_audit_refresh] resolve shadow outcomes..."
+echo "[shadow_audit_refresh] resolve shadow outcomes (legacy, non bloquant)..."
 if ! "$DIR/shadow_resolve.sh"; then
-  if in_weekend_close; then
-    echo "[shadow_audit_refresh] INFO resolution legacy sautee (fermeture hebdo marche, terminal deconnecte ; rattrapee au prochain run)"
-  else
-    exit 1
-  fi
+  echo "[shadow_audit_refresh] WARN resolution legacy echouee — sans effet sur la mesure v2, on continue"
 fi
 
 # Résolution v2 du moteur ZONE (table omni_setups) — ferme la boucle de mesure honnête de la refonte.

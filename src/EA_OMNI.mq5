@@ -355,8 +355,10 @@ bool KillSwitch(){   // ARRET D'URGENCE a distance : fichier Common CLOSE_ALL.tx
    return (StringToInteger(s)==1);
 }
 bool LegacyOff(){   // ARCHIVAGE v1 (decision utilisateur 19/07) : fichier Common LEGACY_OFF.txt = 1
-   // -> le flux legacy passe en OBSERVATION PURE (signaux toujours detectes et JOURNALISES pour
-   // la mesure shadow, mais plus AUCUN ordre legacy). Le moteur zone v2 n'est PAS concerne.
+   // -> le flux legacy est DESARME : plus aucun ordre v1, plus de gestion v1 (trailing/partiel/BE),
+   // plus de routeur AUTO. Le moteur zone v2 n'est PAS concerne.
+   // Honnetete 20/07 : ce desarmement s'applique MEME si UseZoneFeed=false (cf. OnTick). En
+   // contrepartie, le legacy ne journalise plus rien en shadow tant que l'interrupteur est actif.
    // Reversible : supprimer le fichier ou mettre 0. Meme pattern que ZONE_LIVE/CLOSE_ALL
    // (insensible a la persistance des inputs par chart).
    int h=FileOpen("LEGACY_OFF.txt",FILE_READ|FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
@@ -391,6 +393,14 @@ void OnTick()
    // Appelé MÊME en halt : ZX_SyncOrders annule alors les pending zone (le halt ne doit pas laisser un
    // ordre limite résident se remplir). La pose de nouveaux ordres reste bloquée en halt/garde.
    if(UseZoneFeed){ OmniZoneExec_OnTick(); return; }
+   // INTERRUPTEUR HONNETE (fix 20/07) : LEGACY_OFF n'etait lu QUE dans ProcessClosedBar, c'est-a-dire
+   // APRES le court-circuit zone ci-dessus. Comme le live tourne avec UseZoneFeed=true, la bascule
+   // affichee dans le bot Telegram ne faisait STRICTEMENT RIEN : l'interface disait le contraire de la
+   // realite. Desormais LEGACY_OFF=1 desarme vraiment tout le chemin v1 (gestion des positions,
+   // routeur AUTO, ProcessClosedBar) meme quand UseZoneFeed=false. Le repli v1 reste possible :
+   // il suffit de mettre UseZoneFeed=false ET de ne pas activer LEGACY_OFF.
+   // Les positions v1 deja ouvertes courent alors a leur SL/TP naturel (aucune fermeture forcee ici).
+   if(LegacyOff()) return;
    ManageOpenPositions();                        // gestion des positions ouvertes (toujours active)
    if(GlobalHalted()) return;                    // en pause apres Global SL -> on ne rouvre rien aujourd'hui
    if(Strategy==5){   // AUTO MULTI-REGIME : volatilite->breakout / tendance->CHoCH / range-extreme->mean-rev / range-calme->CHoCH (ne JAMAIS attendre = frequence ++)
@@ -417,6 +427,8 @@ void ProcessClosedBar()
    //  -> on DETECTE et on JOURNALISE le signal theorique, mais AUCUN ordre.
    //  Conforme CLAUDE.md : en reel, "journaliser les signaux theoriques" est AUTORISE,
    //  l'execution (ordre) est INTERDITE. Voir aussi le garde-fou redondant dans OpenTrade().
+   // LEGACY_OFF est deja bloquant dans OnTick (on n'arrive plus ici) : on le garde ici en
+   // ceinture+bretelles au cas ou ProcessClosedBar serait rappele d'ailleurs un jour.
    bool observeOnly = (DiagnosticOnly || IsRealAccountBlocked() || LegacyOff());   // LEGACY_OFF : v1 archivee = observation pure
 
    // --- ROUTEUR MULTI-STRATEGIE (fusion CHoCH / Trend / MeanRev) ---
@@ -928,43 +940,8 @@ bool StrictAmplifyGreen(int dir,double guardM,double aiM,double newsM,double mtf
    return true;
 }
 
-bool CalculateLotLegacyUnused(ENUM_ORDER_TYPE ot,double entry,double sl,double R,double &lotOut,double &riskPctOut,double &marginOut){ return CalculateLot(ot,entry,sl,R,lotOut,riskPctOut,marginOut); }
-bool CalculateLotLegacyCodeUnused(ENUM_ORDER_TYPE ot,double entry,double sl,double R,double &lotOut,double &riskPctOut,double &marginOut)
-{
-   return CalculateLot(ot,entry,sl,R,lotOut,riskPctOut,marginOut);
-   lotOut=0;riskPctOut=0;marginOut=0;
-   double base=GetRiskBaseCapital();
-   double rawRisk=RiskPercentBase;
-   double guardM=EquityGuardMultiplier();          // LE GARDIEN : x1 / x0.5 / x0.25 selon le drawdown d'equite
-   double aiM=AIRiskMultiplier();                   // L'IA MACRO : x1.0 / 0.7 / 0.4 selon le regime du jour
-   int sdir=(ot==ORDER_TYPE_BUY)?1:-1;
-   double riskPct=RiskPercentBase*guardM*aiM*NewsMultiplier()*MultiTFConfMultiplier(sdir)*StreakMult()*MacroMultiplier()*TCConfMultiplier(sdir); // base x Gardien x IA x News x MultiTF x Serie x MACRO x TC (TC=1.0 tant que UseTCConfluence=false)
-   if(AmplifyNeedsConfirm && riskPct > RiskPercentBase && !DirectionConfirmed(sdir)) riskPct=RiskPercentBase;  // #2 : pas de GROSSISSEMENT de lot sans confirmation de direction (TC d'accord OU 3 TF alignés)
-   double minLot=SymbolInfoDouble(g_symbol,SYMBOL_VOLUME_MIN),maxLot=SymbolInfoDouble(g_symbol,SYMBOL_VOLUME_MAX),step=SymbolInfoDouble(g_symbol,SYMBOL_VOLUME_STEP);
-   double tickVal=SymbolInfoDouble(g_symbol,SYMBOL_TRADE_TICK_VALUE),tickSz=SymbolInfoDouble(g_symbol,SYMBOL_TRADE_TICK_SIZE);
-   if(base<=0||riskPct<=0||R<=0||minLot<=0||step<=0) return false;
-
-   double lossPerLot=0,pc=0;
-   if(OrderCalcProfit(ot,g_symbol,1.0,entry,sl,pc)) lossPerLot=MathAbs(pc);
-   if(lossPerLot<=0){ if(tickSz<=0||tickVal<=0) return false; lossPerLot=(R/tickSz)*tickVal; }
-   if(lossPerLot<=0) return false;
-
-   double reqRiskMinLot=lossPerLot*minLot;
-   if(BoostRiskToMinLot && guardM>=1.0 && aiM>=1.0){ double need=reqRiskMinLot/base*100.0; if(need>riskPct && need<=RiskPercentMax) riskPct=need; }  // GARDIEN + IA priment : pas de boost min-lot en danger (on saute plutot que forcer)
-   double lotCalc=base*(riskPct/100.0)/lossPerLot;
-   if(lotCalc<minLot) return false;
-   double finalLot=MathMin(lotCalc,maxLot); finalLot=FloorToStep(finalLot,step);
-   if(finalLot<minLot) return false;
-
-   double margin=0;
-   if(OrderCalcMargin(ot,g_symbol,finalLot,entry,margin))
-   {
-      double freeM=AccountInfoDouble(ACCOUNT_MARGIN_FREE);
-      if(margin>freeM) return false;
-   }
-   marginOut=margin; lotOut=finalLot; riskPctOut=riskPct;
-   return true;
-}
+// 20/07 : CalculateLotLegacyUnused / CalculateLotLegacyCodeUnused supprimees — code 100 % mort
+// (zero appelant dans tout le repo). Le seul calcul de lot vivant est CalculateLot ci-dessus.
 double FloorToStep(double v,double step){ if(step<=0) return v; return NormalizeDouble(MathFloor(v/step)*step,VolumeDigits(step)); }
 int VolumeDigits(double step){ if(step<=0) return 2; int d=0; double x=step; while(d<8&&MathAbs(x-MathRound(x))>1e-8){x*=10;d++;} return d; }
 double GetRiskBaseCapital(){ double b=AccountInfoDouble(ACCOUNT_BALANCE); if(b<=0) b=AccountInfoDouble(ACCOUNT_EQUITY); return b; }
@@ -1082,17 +1059,8 @@ double MacroMultiplier()
    g_macroStatus="MACRO_OK";
    return (AIDefensiveOnly && m>1.0)?1.0:m;
 }
-double MacroMultiplierLegacyUnused(){   // DETECTEUR MACRO : facteur global risk-off (DXY/synchro + FRED VIX/credit) ecrit par macro_live.py
-   if(!UseMacro) return 1.0;
-   int h=FileOpen(MacroFile,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);
-   if(h==INVALID_HANDLE) return 1.0;
-   bool stale=AIFileStaleH(h);
-   string s=FileReadString(h); FileClose(h);
-   if(stale) return 1.0;                       // OPTIM : daemon macro mort -> neutre (jamais figé sur un vieux risk-off)
-   double m=StringToDouble(s);
-   if(m<0.2||m>1.5) return 1.0;
-   return (AIDefensiveOnly && m>1.0)?1.0:m;     // DEFENSIF si AIDefensiveOnly ; sinon le macro peut amplifier (jusqu'à 1.5)
-}
+// 20/07 : MacroMultiplierLegacyUnused supprimee — code 100 % mort (zero appelant). La version
+// vivante est MacroMultiplier ci-dessus (celle qui renseigne g_macroStatus).
 double AIRiskMultiplier()
 {
    if(!UseAIRisk){ g_aiStatus="AI_OFF"; return 1.0; }
@@ -1116,26 +1084,8 @@ double AIRiskMultiplier()
    g_aiStatus="AI_OK";
    return (m>cap)?cap:m;
 }
-double AIRiskMultiplierLegacyUnused(){   // L'IA MACRO : embarquee (WebRequest) OU mode demon (fichier AI_RISK.txt)
-   if(!UseAIRisk) return 1.0;
-   if(UseEmbeddedAI){
-      if(g_lastAIRefresh==0 || TimeCurrent()-g_lastAIRefresh > (long)AIRefreshHours*3600){
-         double mm=FetchRegimeMult(); if(mm>=0.2 && mm<=1.5) g_aiMultCache=mm; g_lastAIRefresh=TimeCurrent();
-      }
-      return g_aiMultCache;
-   }
-   double cap=AICanIncrease?1.5:1.0;                                  // l'IA peut augmenter jusqu'a +50% si setup favorable
-   string pf="AI_RISK_"+SymbolBridgeKey()+".txt";           // IA MUSCLEE : facteur PAR PAIRE (ex AI_RISK_EURUSD.txt)
-   int h=FileOpen(pf,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);
-   if(h==INVALID_HANDLE) h=FileOpen(AIRiskFile,FILE_READ|FILE_COMMON|FILE_TXT|FILE_ANSI);  // fallback global
-   if(h==INVALID_HANDLE) return 1.0;
-   bool stale=AIFileStaleH(h);
-   string s=FileReadString(h); FileClose(h);
-   if(stale) return 1.0;                        // OPTIM : daemon IA (ai_regime) mort -> neutre
-   double m=StringToDouble(s);
-   if(m<0.2||m>2.0) return 1.0;
-   return (m>cap)?cap:m;                         // cap=1.0 si AICanIncrease=false (défensif) ; 1.5 sinon (Zone1 test)
-}
+// 20/07 : AIRiskMultiplierLegacyUnused supprimee — code 100 % mort (zero appelant). La version
+// vivante est AIRiskMultiplier ci-dessus (celle qui renseigne g_aiStatus et applique AISafeMultOnFail).
 double DealNetProfit(ulong deal)
 {
    return HistoryDealGetDouble(deal,DEAL_PROFIT)+HistoryDealGetDouble(deal,DEAL_SWAP)+HistoryDealGetDouble(deal,DEAL_COMMISSION);
@@ -1607,20 +1557,8 @@ double GetDrawdownPercent()
    Print("OMNI|DD|equity=",DoubleToString(eq,2)," peak=",DoubleToString(peak,2)," dd=",DoubleToString(dd,2)," limit=",DoubleToString(MaxDrawdownPercent,2));
    return dd;
 }
-double GetDrawdownPercentLegacyUnused(){ return GetDrawdownPercent(); }
-double GetDrawdownPercentLegacyCodeUnused()
-{  // FIX 2026-06-26 : drawdown ACTUEL (du pic de la courbe -> equite courante), PAS le pire historique.
-   // L'ancienne version renvoyait le maxDD de TOUTE l'histoire -> dès 1 DD>seuil (trivial sur 10$), Omni bloquait
-   // A VIE (BLOCK_DRAWDOWN permanent). Maintenant le circuit-breaker se RELACHE quand le compte récupère.
-   if(!HistorySelect(D'2000.01.01 00:00',TimeCurrent())) return 0;
-   double base=GetRiskBaseCapital(),eq=base,peak=base; int total=HistoryDealsTotal();
-   for(int i=0;i<total;i++){ ulong d=HistoryDealGetTicket(i); if(d==0) continue;
-      if(HistoryDealGetString(d,DEAL_SYMBOL)!=g_symbol||(ulong)HistoryDealGetInteger(d,DEAL_MAGIC)!=MagicNumber) continue;
-      long e=HistoryDealGetInteger(d,DEAL_ENTRY); if(e==DEAL_ENTRY_OUT||e==DEAL_ENTRY_INOUT){ eq+=HistoryDealGetDouble(d,DEAL_PROFIT)+HistoryDealGetDouble(d,DEAL_SWAP)+HistoryDealGetDouble(d,DEAL_COMMISSION); if(eq>peak)peak=eq; } }
-   if(peak<=0) return 0;
-   double cur=(peak-eq)/peak*100.0;       // distance ACTUELLE sous le pic (0 si nouveau plus-haut)
-   return (cur>0)?cur:0;
-}
+// 20/07 : GetDrawdownPercentLegacyUnused / GetDrawdownPercentLegacyCodeUnused supprimees — code
+// 100 % mort (zero appelant). La version vivante est GetDrawdownPercent ci-dessus.
 double GetClosedProfit(datetime from,datetime to)
 {
    if(!HistorySelect(from,to)) return 0; double p=0; int total=HistoryDealsTotal();

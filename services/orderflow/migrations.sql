@@ -82,5 +82,15 @@ CREATE TABLE IF NOT EXISTS omni_trades (
 );
 CREATE INDEX IF NOT EXISTS ix_omni_trades_closed ON omni_trades(closed_at DESC) WHERE status='CLOSED';
 
+-- Decisions HUMAINES prises depuis Telegram sur un signal d'etude (prendre/modifier/ignorer).
+-- Alimentee par le cerveau qui ingere tg_bridge/HUMAN_DECISIONS.jsonl ecrit par le bot.
+CREATE TABLE IF NOT EXISTS omni_human_decisions (
+  id bigserial PRIMARY KEY, ts bigint, uid bigint, token text, zone_id text, symbol text,
+  decision text, entry double precision, sl double precision, tp double precision, risk double precision,
+  orig_entry double precision, orig_sl double precision, orig_tp double precision,
+  result text, created_at timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_omni_human_dec_zone ON omni_human_decisions(zone_id, ts DESC);
+
 -- Extensions prevues (adaptateurs futures) :
 --   crypto_liquidity_levels, crypto_orderbook_snapshots, crypto_orderflow_settings

@@ -119,6 +119,8 @@ def test_trade_closed_win_loss():
 
 
 def test_shadow_signal_never_claims_an_order_was_placed():
+    """Le SIGNAL D'ÉTUDE décrit un PLAN, jamais une exécution (refonte 20/07) : il annonce le type
+    d'ordre théorique, mais ne prétend nulle part qu'un ordre existe."""
     s = Setup(
         symbol="EURUSDm", instrument_class="forex", tf="H4", kind="OB", side="demand",
         direction="long", zone_id="Z1", entry=1.1, sl=1.09, tp=1.11, rr=1.0,
@@ -128,10 +130,9 @@ def test_shadow_signal_never_claims_an_order_was_placed():
         meta={"execution_mode": "blocked", "order_kind": "stop", "source_status": {}},
     )
     message = notify.format_signal(s)
-    assert "marché fermé" in message
-    assert "scénario reste enregistré et mesuré en Shadow" in message
     assert "ordre stop" in message
     assert "posé automatiquement" not in message
+    assert "Exécution" not in message and "OMNI a aussi un ordre" not in message
 
 
 def test_digest_empty_and_filled():

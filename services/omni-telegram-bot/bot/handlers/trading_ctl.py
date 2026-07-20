@@ -2,8 +2,12 @@
 
 Le moteur automatique n'est pas concerné : il continue d'exécuter seul. Ici, ce sont les
 actions HUMAINES sur les trades « à étudier » : ouvrir (SL obligatoire), fermer, modifier
-SL/TP, annuler un ordre. Chaque action passe par un écran de confirmation puis par le pont
-signé vers l'EA, qui re-vérifie tout (démo, risque, symbole) avant d'agir.
+SL/TP, annuler un ordre, prendre / modifier / ignorer un signal du cerveau. Chaque action
+passe par un écran de confirmation puis par le pont signé vers l'EA, qui re-vérifie tout
+(démo, risque, symbole) avant d'agir.
+
+On trouve aussi ici le rendu lecture seule « 📋 tes trades + ton compte » (/trades), le même
+que le rappel matinal automatique du planificateur.
 """
 from __future__ import annotations
 
@@ -16,7 +20,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from .. import keyboards, mt5_bridge, texts
+from .. import db, human_log, keyboards, mt5_bridge, overrides, signals_index, texts, trades_report
 from ..config import settings
 from .common import safe_edit
 
@@ -40,6 +44,14 @@ class ManualTrade(StatesGroup):
 class ModifyTrade(StatesGroup):
     sl = State()
     tp = State()
+
+
+class EditSignal(StatesGroup):
+    """✏️ Modifier & prendre un signal d'étude : entrée → SL → TP → risque."""
+    entry = State()
+    sl = State()
+    tp = State()
+    risk = State()
 
 
 def is_trader(uid: int) -> bool:
@@ -153,6 +165,29 @@ async def cb_refresh(cq: CallbackQuery, state: FSMContext) -> None:
     await _show(cq, cq.from_user.id)
 
 
+# --- 📋 « Tes trades + ton compte » : le même rendu que le rappel matinal, à la demande -----
+
+async def _send_trades_report(target) -> None:
+    text = await trades_report.compose()
+    chunks = texts.split_message(text)
+    for i, chunk in enumerate(chunks):
+        last = (i == len(chunks) - 1)
+        await target.answer(chunk, reply_markup=keyboards.back_menu() if last else None)
+
+
+@router.message(Command("trades"))
+async def cmd_trades(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await _send_trades_report(message)
+
+
+@router.callback_query(F.data == "view:trades")
+async def cb_trades(cq: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await cq.answer()
+    await _send_trades_report(cq.message)
+
+
 # --- Confirmation en deux temps pour CLOSE / CANCEL --------------------------------------
 
 @router.callback_query(F.data.startswith("tg:ask:"))
@@ -219,14 +254,15 @@ async def cb_take_signal(cq: CallbackQuery) -> None:
     except ValueError:
         await cq.answer("Plan illisible.", show_alert=True)
         return
-    from .. import overrides
     default_r = float(overrides.bot_get("manual_risk_default", 0.5))
     b = InlineKeyboardBuilder()
     for r in ("0.25", "0.5", "1.0"):
         star = " ⭐" if float(r) == default_r else ""
         b.button(text=f"✅ Prendre à {r}% de risque{star}",
                  callback_data=f"tgl:{symbol}:{side}:{r}:{entry}:{sl}")
-    b.button(text="🚫 Laisser passer", callback_data="tg:refresh")
+    # « Laisser passer » = un VRAI refus tracé (avant : simple rafraîchissement, la mesure
+    # ne voyait donc jamais les signaux que tu écartes — c'est pourtant une information).
+    b.button(text="🚫 Laisser passer", callback_data=f"tgi:{symbol}")
     b.adjust(1)
     await cq.message.answer(
         "✋ <b>Prendre CE plan (démo)</b>\n\n"
@@ -249,7 +285,13 @@ async def cb_take_signal_go(cq: CallbackQuery) -> None:
     if denial:
         await cq.answer(denial, show_alert=True)
         return
-    _, symbol, side, risk, entry, sl = cq.data.split(":", 5)
+    try:                                   # fix revue : un callback tronqué levait une exception
+        _, symbol, side, risk, entry, sl = cq.data.split(":", 5)
+        float(risk), float(entry), float(sl)
+    except ValueError:
+        await cq.answer("Plan illisible (bouton trop ancien). Relance depuis /trading.",
+                        show_alert=True)
+        return
     await safe_edit(cq, "⏳ Ordre limite envoyé à l'EA, j'attends sa réponse…", None)
     await cq.answer()
     try:
@@ -263,6 +305,315 @@ async def cb_take_signal_go(cq: CallbackQuery) -> None:
         f"{icon} <b>{texts.esc(status)}</b> — {texts.esc(detail or 'ordre traité')}",
         reply_markup=_menu(),
     )
+
+
+# === 🔔 SIGNAUX D'ÉTUDE : ✋ prendre tel quel / ✏️ modifier & prendre / 🚫 ignorer ===========
+#
+# CES BOUTONS N'ATTENDENT JAMAIS L'HUMAIN CÔTÉ SYSTÈME. Le moteur automatique exécute (ou
+# n'exécute pas) ses setups tout seul, sans validation de personne : ne rien cliquer ne bloque
+# RIEN et ne retarde RIEN. Ici, c'est TA prise manuelle — un flux séparé, tracé à part
+# (HUMAN_DECISIONS.jsonl) pour que la mesure apprenne ce que l'humain ajoute ou coûte.
+#
+# Le plan complet vit dans le registre SIGNALS_INDEX.json écrit par le cerveau (lecture seule) :
+# le callback ne porte qu'un jeton de 10 caractères — budget Telegram de 64 octets oblige.
+
+def _px(value) -> str:
+    """Prix en texte sûr (ni notation exponentielle, ni arrondi destructeur type %g)."""
+    try:
+        s = f"{float(value):.5f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        return "0"
+    return s or "0"
+
+
+def _plan_lines(sig: dict) -> str:
+    stars = "⭐" * int(sig.get("stars") or 0)
+    tp_txt = _px(sig["tp"]) if sig.get("tp") else "1R automatique (règle mesurée)"
+    auto = ("🤖 Ce setup part AUSSI en automatique : le prendre ici AJOUTE une position "
+            "(risque doublé sur la même idée)." if sig.get("auto") else
+            "👤 Ce setup n'est PAS pris par le moteur automatique.")
+    return (f"• {texts.esc(sig['symbol'])} <b>{sig['side']}</b> "
+            f"{texts.esc(sig.get('tf') or '')} {texts.esc(sig.get('kind') or '')} {stars}\n"
+            f"• Entrée du plan : <b>{_px(sig['entry'])}</b>\n"
+            f"• Stop (SL) : <b>{_px(sig['sl'])}</b>\n"
+            f"• Objectif (TP) : <b>{tp_txt}</b>\n"
+            f"<i>{auto}</i>")
+
+
+async def _signal_or_alert(cq: CallbackQuery, token: str) -> dict | None:
+    """Le plan lu à chaud dans le registre, ou une alerte honnête si on ne le connaît plus."""
+    sig = signals_index.get_signal(token)
+    if sig is None:
+        await cq.answer("Ce signal n'est plus dans le registre du cerveau (fenêtre 48 h) — "
+                        "impossible de le rejouer à l'aveugle. Utilise /trading.", show_alert=True)
+    return sig
+
+
+def _parse_price(raw: str, keep: float) -> float | None:
+    """Saisie texte : virgule acceptée, « 0 » = garder la valeur du plan, négatif refusé."""
+    try:
+        v = float(str(raw).strip().replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+    if v < 0:
+        return None
+    return keep if v == 0 else v
+
+
+async def _submit_plan(cq: CallbackQuery, sig: dict, plan: dict, decision: str) -> None:
+    """Envoie le plan au pont (action LIMIT, p3 = sl:entry:tp), annonce le verdict, TRACE tout."""
+    p3 = f"{_px(plan['sl'])}:{_px(plan['entry'])}:{_px(plan['tp'])}"
+    await safe_edit(cq, "⏳ Ordre envoyé à l'EA, j'attends sa réponse…", None)
+    await cq.answer()
+    try:
+        status, detail = await mt5_bridge.submit(
+            cq.from_user.id, "LIMIT", sig["symbol"], sig["side"], str(plan["risk"]), p3)
+    except mt5_bridge.BridgeError as exc:
+        status, detail = "REFUSÉ", str(exc)
+    human_log.record(                       # fail-safe : ne casse jamais l'interaction
+        cq.from_user.id, sig.get("token", ""), sig.get("zone_id", ""), sig["symbol"], decision,
+        plan=plan, orig={"entry": sig["entry"], "sl": sig["sl"], "tp": sig["tp"]},
+        result=f"{status} {detail}".strip(),
+    )
+    try:
+        await db.log_action(cq.from_user.id, f"signal_{decision.lower()}",
+                            f"{sig['symbol']} {sig['side']} {p3} risque={plan['risk']} → {status}")
+    except Exception:                       # noqa: BLE001 — la base ne doit rien bloquer
+        pass
+    icon = "✅" if status == "OK" else "🚫"
+    await cq.message.answer(
+        f"{icon} <b>{texts.esc(status)}</b> — {texts.esc(detail or 'ordre traité')}",
+        reply_markup=_menu(),
+    )
+
+
+# --- ✋ Prendre tel quel --------------------------------------------------------------------
+
+@router.callback_query(F.data.startswith("sg:"))
+async def cb_signal_action(cq: CallbackQuery, state: FSMContext) -> None:
+    if not is_trader(cq.from_user.id):
+        await cq.answer("Action réservée aux comptes autorisés à trader.", show_alert=True)
+        return
+    try:
+        _, token, action = cq.data.split(":", 2)
+    except ValueError:
+        await cq.answer("Bouton illisible.", show_alert=True)
+        return
+    if action == "skip":
+        # Ignorer ne demande RIEN à l'EA : reste possible même pont coupé (et ça se trace).
+        await _do_ignore(cq, signals_index.get_signal(token), token)
+        return
+    denial = _deny(cq.from_user.id)
+    if denial:
+        await cq.answer(denial, show_alert=True)
+        return
+    sig = await _signal_or_alert(cq, token)
+    if sig is None:
+        return
+    if action == "take":
+        default_r = float(overrides.bot_get("manual_risk_default", 0.5))
+        b = InlineKeyboardBuilder()
+        for r in ("0.25", "0.5", "1.0"):
+            star = " ⭐" if float(r) == default_r else ""
+            b.button(text=f"✅ Prendre à {r}% de risque{star}", callback_data=f"sgr:{token}:{r}")
+        b.button(text="🚫 Ignorer", callback_data=f"sg:{token}:skip")
+        b.adjust(1)
+        await cq.message.answer(
+            "✋ <b>Prendre CE plan tel quel (démo)</b>\n\n" + _plan_lines(sig) + "\n\n"
+            "L'EA choisira le TYPE d'ordre selon où est le prix : <b>LIMITE</b> si le prix doit "
+            "revenir à l'entrée, <b>STOP</b> s'il ne l'a pas encore atteinte — le verdict te dira "
+            "lequel a été posé.\nChoisis ton risque :",
+            reply_markup=b.as_markup(),
+        )
+        await cq.answer()
+    elif action == "edit":
+        await state.set_state(EditSignal.entry)
+        await state.update_data(token=token, entry=sig["entry"], sl=sig["sl"],
+                                tp=sig["tp"], risk=float(overrides.bot_get("manual_risk_default", 0.5)))
+        await cq.message.answer(
+            "✏️ <b>Modifier &amp; prendre</b>\n\n" + _plan_lines(sig) + "\n\n"
+            f"Écris ta nouvelle <b>ENTRÉE</b>, ou <code>0</code> pour garder "
+            f"{_px(sig['entry'])} :",
+            reply_markup=_abort_kb(),
+        )
+        await cq.answer()
+    else:
+        await cq.answer("Action inconnue.", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("sgr:"))
+async def cb_signal_take_go(cq: CallbackQuery) -> None:
+    denial = _deny(cq.from_user.id)
+    if denial:
+        await cq.answer(denial, show_alert=True)
+        return
+    try:
+        _, token, risk = cq.data.split(":", 2)
+        risk_f = float(risk)
+    except ValueError:
+        await cq.answer("Bouton illisible.", show_alert=True)
+        return
+    sig = await _signal_or_alert(cq, token)     # relu à chaud : le plan a pu bouger/disparaître
+    if sig is None:
+        return
+    plan = {"entry": sig["entry"], "sl": sig["sl"], "tp": sig["tp"], "risk": risk_f}
+    await _submit_plan(cq, sig, plan, "TAKEN")
+
+
+# --- ✏️ Modifier & prendre : ENTRÉE → SL → TP → RISQUE (0 = garder la valeur du plan) -------
+
+@router.message(EditSignal.entry, F.text & ~F.text.startswith("/"))
+async def msg_sig_entry(message: Message, state: FSMContext) -> None:
+    if _deny(message.from_user.id):          # re-vérifié à CHAQUE étape (droits/pont peuvent tomber)
+        await state.clear()
+        return
+    data = await state.get_data()
+    value = _parse_price(message.text, data.get("entry"))
+    if value is None or value <= 0:
+        await message.answer("Prix invalide. Donne un prix, ou 0 pour garder celui du plan.")
+        return
+    await state.update_data(entry=value)
+    await state.set_state(EditSignal.sl)
+    await message.answer(
+        f"Écris ton <b>STOP (SL)</b>, ou <code>0</code> pour garder {_px(data.get('sl'))} :",
+        reply_markup=_abort_kb())
+
+
+@router.message(EditSignal.sl, F.text & ~F.text.startswith("/"))
+async def msg_sig_sl(message: Message, state: FSMContext) -> None:
+    if _deny(message.from_user.id):
+        await state.clear()
+        return
+    data = await state.get_data()
+    value = _parse_price(message.text, data.get("sl"))
+    if value is None or value <= 0:
+        await message.answer("Stop invalide. Donne un prix, ou 0 pour garder celui du plan.")
+        return
+    await state.update_data(sl=value)
+    await state.set_state(EditSignal.tp)
+    keep = _px(data.get("tp")) if data.get("tp") else "le TP 1R de l'EA"
+    await message.answer(
+        f"Écris ton <b>OBJECTIF (TP)</b>, ou <code>0</code> pour garder {keep} :",
+        reply_markup=_abort_kb())
+
+
+@router.message(EditSignal.tp, F.text & ~F.text.startswith("/"))
+async def msg_sig_tp(message: Message, state: FSMContext) -> None:
+    if _deny(message.from_user.id):
+        await state.clear()
+        return
+    data = await state.get_data()
+    value = _parse_price(message.text, data.get("tp") or 0.0)
+    if value is None:
+        await message.answer("Objectif invalide. Donne un prix, ou 0 pour garder celui du plan.")
+        return
+    await state.update_data(tp=value)
+    await state.set_state(EditSignal.risk)
+    await message.answer(
+        f"Écris ton <b>RISQUE</b> en % du compte (max {mt5_bridge.MAX_RISK_PCT}%), "
+        f"ou <code>0</code> pour garder {data.get('risk')}% :",
+        reply_markup=_abort_kb())
+
+
+@router.message(EditSignal.risk, F.text & ~F.text.startswith("/"))
+async def msg_sig_risk(message: Message, state: FSMContext) -> None:
+    if _deny(message.from_user.id):
+        await state.clear()
+        return
+    data = await state.get_data()
+    value = _parse_price(message.text, data.get("risk"))
+    if value is None or not (0 < value <= mt5_bridge.MAX_RISK_PCT):
+        await message.answer(f"Risque invalide : un nombre entre 0 et {mt5_bridge.MAX_RISK_PCT}, "
+                             "ou 0 pour garder le défaut.")
+        return
+    await state.update_data(risk=value)
+    # On QUITTE l'état de saisie mais on GARDE les données (le plan vit dans state, jamais
+    # dans le callback : budget 64 octets). La confirmation périme en 5 min comme ailleurs.
+    await state.set_state(None)
+    token = data.get("token", "")
+    sig = signals_index.get_signal(token)
+    if sig is None:
+        await state.clear()
+        await message.answer("Ce signal n'est plus dans le registre du cerveau — prise annulée.",
+                             reply_markup=_menu())
+        return
+    tp_before = _px(sig["tp"]) if sig.get("tp") else "1R auto"
+    tp_after = _px(data.get("tp")) if data.get("tp") else "1R auto"
+    b = InlineKeyboardBuilder()
+    b.button(text="✅ CONFIRMER ma version", callback_data=f"sgd:{token}:{int(time.time())}")
+    b.button(text="🚫 Annuler", callback_data="tg:abort")
+    b.adjust(1)
+    await message.answer(
+        "⚠️ <b>Confirmation — AVANT / APRÈS</b>\n\n"
+        f"<b>{texts.esc(sig['symbol'])} {sig['side']}</b> (démo)\n\n"
+        f"<b>Plan d'origine (cerveau)</b>\n"
+        f"• Entrée {_px(sig['entry'])} · SL {_px(sig['sl'])} · TP {tp_before}\n\n"
+        f"<b>Ton plan</b>\n"
+        f"• Entrée {_px(data.get('entry'))} · SL {_px(data.get('sl'))} · TP {tp_after}\n"
+        f"• Risque {value}% du compte\n\n"
+        "<i>Ta version est tracée telle quelle : la mesure comparera ce que l'humain change "
+        "au plan d'origine.</i>\n\nConfirmer ?",
+        reply_markup=b.as_markup(),
+    )
+
+
+@router.callback_query(F.data.startswith("sgd:"))
+async def cb_signal_edit_go(cq: CallbackQuery, state: FSMContext) -> None:
+    denial = _deny(cq.from_user.id)
+    if denial:
+        await cq.answer(denial, show_alert=True)
+        return
+    try:
+        _, token, ts = cq.data.split(":", 2)
+    except ValueError:
+        await cq.answer("Bouton illisible.", show_alert=True)
+        return
+    if _stale(ts):
+        await state.clear()
+        await cq.answer("Cette confirmation a expiré (plus de 5 min) — le prix a pu bouger. "
+                        "Reprends la saisie.", show_alert=True)
+        return
+    data = await state.get_data()
+    if data.get("token") != token or data.get("entry") is None:
+        await cq.answer("Ta saisie n'est plus en mémoire (bot redémarré ou autre action "
+                        "entamée). Recommence avec ✏️.", show_alert=True)
+        return
+    sig = await _signal_or_alert(cq, token)
+    if sig is None:
+        await state.clear()
+        return
+    plan = {"entry": data["entry"], "sl": data["sl"],
+            "tp": data.get("tp") or 0.0, "risk": data.get("risk")}
+    await state.clear()
+    await _submit_plan(cq, sig, plan, "MODIFIED")
+
+
+# --- 🚫 Ignorer : le refus aussi est une information à mesurer ------------------------------
+
+async def _do_ignore(cq: CallbackQuery, sig: dict | None, token: str, symbol: str = "") -> None:
+    try:                                     # on retire les boutons : le signal est classé
+        await cq.message.edit_reply_markup(reply_markup=None)
+    except Exception:                        # noqa: BLE001 — message trop ancien/déjà nettoyé
+        pass
+    sym = (sig or {}).get("symbol") or symbol
+    human_log.record(cq.from_user.id, token, (sig or {}).get("zone_id", ""), sym, "IGNORED",
+                     orig={"entry": (sig or {}).get("entry"), "sl": (sig or {}).get("sl"),
+                           "tp": (sig or {}).get("tp")})
+    try:
+        await db.log_action(cq.from_user.id, "signal_ignored", f"{sym} token={token}")
+    except Exception:                        # noqa: BLE001
+        pass
+    await cq.answer("🚫 Signal ignoré — c'est noté (ta décision compte dans la mesure).")
+
+
+@router.callback_query(F.data.startswith("tgi:"))
+async def cb_legacy_ignore(cq: CallbackQuery) -> None:
+    """« 🚫 Laisser passer » de l'ancien flux tgs:/tgl: — désormais un VRAI refus tracé."""
+    if not is_trader(cq.from_user.id):
+        await cq.answer("Action réservée aux comptes autorisés à trader.", show_alert=True)
+        return
+    symbol = cq.data.split(":", 1)[1] if ":" in cq.data else ""
+    await _do_ignore(cq, None, "", symbol)
 
 
 # --- ✏️ Modifier SL/TP d'une position (0 = garder la valeur actuelle) -----------------------

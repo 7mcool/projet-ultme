@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     voice_brief_enabled: bool = True
     voice_brief_hours: str = "07:00,13:00,20:00"
     voice_brief_utc_offset: int = 1
+    # Rappel écrit « tes trades + ton compte » (positions, ordres, compte) — créneau à part
+    # du brief vocal, réglable à chaud dans ⚙️ Réglages système.
+    trades_report_enabled: bool = True
+    trades_report_hours: str = "07:00"
 
     @property
     def admin_ids(self) -> set[int]:

@@ -119,6 +119,8 @@ class Settings(BaseSettings):
     strategy_regime_shadow: bool = False       # True = collecte les contrefactuels range (tag RANGE_SHADOW) en base
     strategy_regime_report_hours: int = -1     # >0 = le runner émet UNE fois le bilan trend/range après N heures (ex 48)
     strategy_d1_shadow: bool = True            # zones D1 en MESURE SHADOW pure (tag D1_ZONE_SHADOW, jamais armé/notifié)
+    strategy_v1_shadow: bool = True            # ancien edge v1 (CHoCH H4 + filtre sweep) remesuré en SHADOW pure
+                                               # (tag V1_CHOCH_SHADOW, jamais armé/notifié/exécuté)
 
     binance_api_key: str = ""
     binance_api_secret: str = ""

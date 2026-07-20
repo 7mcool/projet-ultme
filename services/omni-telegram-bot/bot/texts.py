@@ -5,10 +5,13 @@ import html
 import re
 
 WELCOME = (
-    "Bienvenue ! Je suis votre assistant intelligent connecte a DeepSeek, "
-    "relie a votre systeme de trading OMNI.\n\n"
-    "Utilisez le menu ci-dessous pour discuter avec l'IA ou consulter l'etat du systeme."
+    "Bienvenue ! Je suis votre assistant intelligent connecté à DeepSeek, "
+    "relié à votre système de trading OMNI.\n\n"
+    "Utilisez le menu ci-dessous pour discuter avec l'IA ou consulter l'état du système."
 )
+
+# En-tête du menu (Telegram exige un texte avec un clavier : autant qu'il soit sobre).
+MENU_TITLE = "🧭 <b>OMNI</b> — poste de commande"
 
 HELP = (
     "<b>Aide</b>\n\n"
@@ -23,6 +26,8 @@ HELP = (
     "/historique — derniers trades fermés\n"
     "/trading — 🎮 trading manuel : voir les positions réelles, fermer, annuler, prendre "
     "une position (comptes traders ; démo ; double confirmation)\n"
+    "/trades — 📋 tes trades + ton compte (positions auto/manuelles, ordres en attente, "
+    "équité, risque engagé) — envoyé aussi automatiquement le matin\n"
     "/chat — discuter avec l'IA\n"
     "/reset — nouvelle conversation\n"
     "/history — mes conversations\n"

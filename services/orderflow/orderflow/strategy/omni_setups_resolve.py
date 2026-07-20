@@ -18,7 +18,7 @@ import asyncio
 import logging
 
 from ..config import settings
-from ..storage import Storage
+from ..storage import Storage, is_final_resolution
 from .bars import read_bars
 
 log = logging.getLogger("orderflow.strategy.omni_setups_resolve")
@@ -92,6 +92,11 @@ async def run(storage: Storage | None = None, limit: int = 500, horizon: int = D
     for row in pending:
         sym = row.get("symbol")
         if not sym or row.get("entry") is None or row.get("sl") is None or row.get("tp") is None:
+            continue
+        # Le résolveur M1 du VPS voit l'intérieur des bougies : sa résolution fait FOI. Si la ligne
+        # est déjà finale et chiffrée, on ne la retouche pas (même garde côté SQL dans storage).
+        if is_final_resolution(row.get("status"), row.get("result_r")):
+            counts["SKIPPED_M1"] = counts.get("SKIPPED_M1", 0) + 1
             continue
         if sym not in bars_cache:
             bars_cache[sym] = read_bars(settings.crypto_bridge_dir, sym, "H4")

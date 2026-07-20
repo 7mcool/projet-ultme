@@ -148,7 +148,29 @@ CREATE TABLE IF NOT EXISTS omni_execution_events (
   ref text, risk_pct double precision, zone_key text, ingested_at timestamptz DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ix_omni_exec_events_symbol ON omni_execution_events(symbol, event_ms DESC);
+
+-- DÉCISIONS HUMAINES prises depuis Telegram sur un signal d'étude (prendre / modifier / ignorer).
+-- C'est la mesure de la MAIN de l'utilisateur, à côté de la mesure du robot : sans elle, on ne
+-- saurait jamais si ses modifications de SL/TP font mieux ou moins bien que le plan d'origine.
+CREATE TABLE IF NOT EXISTS omni_human_decisions (
+  id bigserial PRIMARY KEY, ts bigint, uid bigint, token text, zone_id text, symbol text,
+  decision text, entry double precision, sl double precision, tp double precision, risk double precision,
+  orig_entry double precision, orig_sl double precision, orig_tp double precision,
+  result text, created_at timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_omni_human_dec_zone ON omni_human_decisions(zone_id, ts DESC);
 """
+
+# Statuts FINAUX des deux résolveurs (H4 ici, M1 sur le VPS). Une ligne finale AVEC un result_r
+# mesuré ne doit plus jamais être réécrite : le M1 (bougie fine) fait foi sur le H4 (grossier).
+FINAL_STATUSES = ("TP_HIT", "SL_HIT", "EXPIRED", "CANCELLED", "BOTH_HIT_SAME_BAR",
+                  "AMBIGUOUS_FILL_BAR", "PLAN_INCOMPLETE", "ERROR")
+
+
+def is_final_resolution(status, result_r) -> bool:
+    """True si la ligne porte déjà une résolution DÉFINITIVE et chiffrée (statut final + result_r
+    non nul). Garde-fou anti-écrasement de la mesure : le résolveur H4 doit alors passer son tour."""
+    return bool(status in FINAL_STATUSES and result_r is not None)
 
 
 class Storage:
@@ -464,23 +486,83 @@ class Storage:
             return []
         async with self.pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT id, setup_id, symbol, dir, entry, sl, tp, "
+                "SELECT id, setup_id, symbol, dir, entry, sl, tp, status, result_r, "
                 "       coalesce(signal_dt, created_at) AS signal_dt, tag, confirm_mode "
                 "FROM omni_setups WHERE status IN ('PENDING_FILL','PENDING_MORE_BARS') AND entry IS NOT NULL AND sl IS NOT NULL "
                 "ORDER BY coalesce(signal_dt, created_at) LIMIT $1", limit)
             return [dict(r) for r in rows]
 
     async def resolve_setup_row(self, row_id: int, status: str, result_r: float | None,
-                                fill_dt, mfe_r: float | None, mae_r: float | None) -> None:
+                                fill_dt, mfe_r: float | None, mae_r: float | None) -> bool:
         """Écrit l'issue résolue d'un setup. `status` ∈ FILLED/TP_HIT/SL_HIT/EXPIRED/CANCELLED/BOTH_HIT_SAME_BAR.
-        Contrairement à l'ancien état (write-only), CET UPDATE ferme enfin la boucle de mesure du moteur zone."""
+        Contrairement à l'ancien état (write-only), CET UPDATE ferme enfin la boucle de mesure du moteur zone.
+
+        GARDE ANTI-ÉCRASEMENT : le résolveur M1 du VPS voit l'intérieur des bougies, celui-ci ne voit
+        que des H4. Si la ligne porte déjà une résolution finale chiffrée, on ne la touche PLUS — sinon
+        un SL/TP tranché finement serait remplacé par un verdict grossier (mesure corrompue en silence).
+        Double garde : test explicite + condition dans le WHERE (course entre les deux résolveurs).
+        Retourne True seulement si la ligne a réellement été écrite."""
         if not self.pool:
-            return
+            return False
         async with self.pool.acquire() as con:
-            await con.execute(
+            cur = await con.fetchrow("SELECT status, result_r FROM omni_setups WHERE id=$1", row_id)
+            if cur is not None and is_final_resolution(cur["status"], cur["result_r"]):
+                log.info("setup %s deja resolu par le resolveur fin (%s, result_r=%s) — H4 ne reecrit pas.",
+                         row_id, cur["status"], cur["result_r"])
+                return False
+            written = await con.fetchval(
                 "UPDATE omni_setups SET status=$2, result_r=$3, fill_dt=$4, mfe_r=$5, mae_r=$6, "
-                "resolved_at=now(), updated_at=now() WHERE id=$1",
-                row_id, status, result_r, fill_dt, mfe_r, mae_r)
+                "resolved_at=now(), updated_at=now() "
+                "WHERE id=$1 AND NOT (status = ANY($7::text[]) AND result_r IS NOT NULL) RETURNING id",
+                row_id, status, result_r, fill_dt, mfe_r, mae_r, list(FINAL_STATUSES))
+            return written is not None
+
+    # ---- Décisions humaines (Telegram) : mesure de la main de l'utilisateur ----
+    async def insert_human_decision(self, d: dict) -> bool:
+        """Persiste UNE décision humaine (TAKEN/MODIFIED/IGNORED). Retourne True si écrite."""
+        if not self.pool:
+            return False
+        plan = d.get("plan") or {}
+        orig = d.get("orig") or {}
+
+        def _num(src: dict, key: str):
+            v = src.get(key)
+            if v is None or v == "":
+                return None
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+
+        async with self.pool.acquire() as con:
+            row = await con.fetchrow(
+                "INSERT INTO omni_human_decisions(ts,uid,token,zone_id,symbol,decision,entry,sl,tp,risk,"
+                "orig_entry,orig_sl,orig_tp,result) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) "
+                "RETURNING id",
+                int(d.get("ts") or 0) or None, int(d.get("uid") or 0) or None, d.get("token"),
+                d.get("zone_id"), d.get("symbol"), d.get("decision"),
+                _num(plan, "entry"), _num(plan, "sl"), _num(plan, "tp"), _num(plan, "risk"),
+                _num(orig, "entry"), _num(orig, "sl"), _num(orig, "tp"), d.get("result"))
+            return row is not None
+
+    async def add_setup_variant(self, zone_id: str, name: str, plan: dict) -> bool:
+        """Ajoute une VARIANTE mesurable au dernier setup de cette zone (même mécanisme que les
+        contrefactuels shadow : variant_results->'plans'->'<name>'). Les vues v_omni_variant_*
+        la lisent alors sans modification. Retourne True si un setup a bien été trouvé et enrichi."""
+        if not self.pool:
+            return False
+        import json
+        payload = json.dumps(plan, ensure_ascii=False)
+        async with self.pool.acquire() as con:
+            row_id = await con.fetchval(
+                "UPDATE omni_setups SET variant_results = "
+                "  coalesce(variant_results,'{}'::jsonb) || jsonb_build_object('plans', "
+                "    coalesce(variant_results->'plans','{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb)), "
+                "  updated_at=now() "
+                "WHERE id=(SELECT id FROM omni_setups WHERE zone_id=$1 "
+                "          ORDER BY coalesce(signal_dt,created_at) DESC, id DESC LIMIT 1) RETURNING id",
+                zone_id, name, payload)
+            return row_id is not None
 
     async def resolved_outcomes_by_tag(self, days: int = 90) -> dict[str, list[float]]:
         """{tag: [result_r,...]} des setups RÉSOLUS (Étape 1, B1) → alimente gate.gate_map().

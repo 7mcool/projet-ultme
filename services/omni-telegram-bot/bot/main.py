@@ -37,6 +37,7 @@ async def set_commands(bot: Bot) -> None:
             BotCommand(command="positions", description="Dernières entrées journalisées"),
             BotCommand(command="historique", description="Derniers trades fermés"),
             BotCommand(command="trading", description="🎮 Trading manuel (démo, traders)"),
+            BotCommand(command="trades", description="📋 Mes trades + mon compte"),
             BotCommand(command="vocal", description="Brief vocal du jour (sans chiffres)"),
             BotCommand(command="chat", description="Discuter avec l'IA"),
             BotCommand(command="reset", description="Nouvelle conversation"),
@@ -69,10 +70,13 @@ async def main() -> None:
 
     log.info("OMNI Telegram bot démarré (polling). Environnement=%s", settings.environment)
     brief_task = asyncio.create_task(scheduler.run(bot))   # briefs vocaux planifiés
+    # Rappel écrit « tes trades + ton compte » : boucle SÉPARÉE (créneau et marqueur à part).
+    trades_task = asyncio.create_task(scheduler.run_trades_report(bot))
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         brief_task.cancel()
+        trades_task.cancel()
         await bot.session.close()
 
 

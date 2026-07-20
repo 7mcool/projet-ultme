@@ -247,6 +247,8 @@ async def cb_voice_cfg(cq: CallbackQuery) -> None:
     enabled = overrides.bot_get("voice_brief_enabled", settings.voice_brief_enabled)
     ai_on = overrides.bot_get("voice_ai_narrative", settings.voice_ai_narrative)
     voice = overrides.bot_get("voice_tts_voice", settings.voice_tts_voice)
+    tr_hours = overrides.bot_get("trades_report_hours", settings.trades_report_hours)
+    tr_on = overrides.bot_get("trades_report_enabled", settings.trades_report_enabled)
     b = InlineKeyboardBuilder()
     b.button(text=("🔕 Couper les briefs auto" if enabled else "🔔 Activer les briefs auto"),
              callback_data=f"sysv:bot:voice_brief_enabled:{'false' if enabled else 'true'}")
@@ -257,14 +259,22 @@ async def cb_voice_cfg(cq: CallbackQuery) -> None:
     b.button(text="Voix : Denise", callback_data="sysv:bot:voice_tts_voice:fr-FR-DeniseNeural")
     b.button(text=("Brief IA : couper" if ai_on else "Brief IA : activer"),
              callback_data=f"sysv:bot:voice_ai_narrative:{'false' if ai_on else 'true'}")
+    # 📋 Rappel écrit « trades + compte » : créneau INDÉPENDANT du brief vocal.
+    b.button(text=("🔕 Couper le rappel trades" if tr_on else "🔔 Activer le rappel trades"),
+             callback_data=f"sysv:bot:trades_report_enabled:{'false' if tr_on else 'true'}")
+    for h in ("07:00", "06:30", "07:00,20:00"):
+        b.button(text=f"Rappel trades : {h.replace(',', ' · ')}",
+                 callback_data=f"sysv:bot:trades_report_hours:{h}")
     b.button(text="⬅️ Retour", callback_data="menu:system")
-    b.adjust(1, 1, 1, 1, 2, 1, 1)
+    b.adjust(1, 1, 1, 1, 2, 1, 1, 1, 1, 1)
     await safe_edit(
         cq,
         "🎙️ <b>Briefs & voix</b>\n\n"
         f"• Briefs automatiques : {'🟢 activés' if enabled else '🔴 coupés'} · heures {texts.esc(hours)}\n"
         f"• Voix : {texts.esc(voice.split('-')[-1].replace('MultilingualNeural', '').replace('Neural', ''))}\n"
-        f"• Brief rédigé par l'IA : {'🟢 oui' if ai_on else '🔴 non (texte type)'}\n\n"
+        f"• Brief rédigé par l'IA : {'🟢 oui' if ai_on else '🔴 non (texte type)'}\n"
+        f"• 📋 Rappel « trades + compte » : {'🟢 activé' if tr_on else '🔴 coupé'} · "
+        f"heures {texts.esc(tr_hours)} <i>(créneau séparé du vocal)</i>\n\n"
         "<i>Appliqué immédiatement, sans redémarrage.</i>",
         b.as_markup(),
     )
@@ -299,7 +309,7 @@ async def cb_apply(cq: CallbackQuery) -> None:
         await cq.answer(f"Refusé : {exc}", show_alert=True)
         return
     await cq.answer("✅ Appliqué")
-    if key.startswith("voice"):
+    if key.startswith("voice") or key.startswith("trades_report"):
         await cb_voice_cfg(cq)
     else:
         await cb_risk(cq)

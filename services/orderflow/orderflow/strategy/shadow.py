@@ -46,6 +46,22 @@ def _plan(entry: float, sl: float, reward_r: float, direction: int,
     }
 
 
+def plan_from_levels(entry: float, sl: float, tp: float,
+                     current_price: float | None = None) -> dict:
+    """Plan mesurable construit à partir de niveaux IMPOSÉS (ex : SL/TP modifiés à la main dans
+    Telegram). RÉUTILISE `_plan` : la variante humaine a donc EXACTEMENT la même forme que les
+    contrefactuels shadow, et le résolveur / la vue v_omni_variant_results n'ont rien de spécial
+    à connaître. Le sens est déduit du stop (au-dessous de l'entrée = achat)."""
+    risk = abs(entry - sl)
+    d = 1 if entry >= sl else -1
+    reward_r = (abs(tp - entry) / risk) if risk > 0 else 0.0
+    plan = _plan(entry, sl, reward_r, d, _order_kind(entry, current_price, d))
+    # Le TP de l'humain est repris TEL QUEL : si son objectif est du « mauvais » côté, on mesure sa
+    # décision réelle, pas une version corrigée par nous (c'est tout l'intérêt de la variante).
+    plan["tp"] = round(float(tp), 8)
+    return plan
+
+
 def build_variants(entry: float, sl: float, atr: float, direction: int, hour_utc: int,
                    news_flag: float = 0.0, current_price: float | None = None) -> dict:
     """Construit les plans Shadow. ``direction`` vaut 1 (long) ou -1 (short).

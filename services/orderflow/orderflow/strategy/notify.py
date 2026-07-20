@@ -7,13 +7,20 @@ Ancrage honnête : tag obligatoire, pas un conseil.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
+import time
 
 import httpx
 
 from ..config import settings
+from .signals_index import build_token
 from .types import Setup
+
+# Heure LOCALE de l'utilisateur (Bénin, UTC+1, pas de changement d'heure) : le signal doit être
+# lisible tel quel, sans conversion mentale depuis UTC.
+LOCAL_UTC_OFFSET_H = 1
 
 log = logging.getLogger("orderflow.strategy.notify")
 
@@ -57,8 +64,16 @@ def _fr_dir(d: str) -> str:
     return "🟢 ACHAT (long)" if d == "long" else "🔴 VENTE (short)"
 
 
+_ZONE_FR = {
+    "OB": "Order Block (zone d'achat/vente institutionnelle)",
+    "FVG": "FVG (déséquilibre de prix, zone fraîche)",
+    "RANGE": "bord de range (retour à la moyenne)",
+    "CHOCH": "changement de caractère (CHoCH) après prise de liquidité",
+}
+
+
 def _fr_zone(kind: str, pd_side: str) -> str:
-    z = "Order Block (zone d'achat/vente institutionnelle)" if kind == "OB" else "FVG (déséquilibre de prix, zone fraîche)"
+    z = _ZONE_FR.get(kind, str(kind or "zone"))
     if pd_side == "discount":
         z += " · en discount (moitié basse = on achète bas ✅)"
     elif pd_side == "premium":
@@ -111,34 +126,9 @@ def _sources_line(statuses: dict | None) -> str:
     return "🔌 Sources externes : " + (" · ".join(out) if out else "état non fourni")
 
 
-def _guard_label(reason: str) -> str:
-    if not reason:
-        return ""
-    if reason == "BLOCK_MARKET_CLOSED":
-        return "marché fermé"
-    if reason.startswith("BLOCK_NEWS"):
-        return "annonce importante ou données news indisponibles"
-    return {
-        "BLOCK_DAILY_LOSS": "limite de perte quotidienne atteinte",
-        "BLOCK_DAILY_TARGET": "objectif quotidien atteint",
-        "BLOCK_LOSS_STREAK": "série de pertes maximale atteinte",
-        "BLOCK_CLUSTER": "trop d'expositions simultanées",
-        "BLOCK_EXPOSURE": "plafond de risque total atteint",
-        "BLOCK_ACCOUNT_EXPOSURE": "risque total du compte trop élevé ou position sans stop",
-        "BLOCK_OF_MISSING": "order flow crypto absent",
-        "BLOCK_OF_STALE": "order flow crypto périmé",
-        "BLOCK_LTF_MISSING": "bougies courtes absentes",
-        "BLOCK_LTF_STALE": "bougies courtes périmées",
-        "BLOCK_LTF_INVALID": "bougies courtes invalides",
-        "BLOCK_EXPIRY_TOO_SOON": "signal presque expiré",
-        "BLOCK_EXPIRY_UNSUPPORTED": "expiration d'ordre non prise en charge par le courtier",
-    }.get(reason, reason)
-
-
-def _order_label(kind: str) -> str:
-    if kind == "stop":
-        return "Entrée théorique (ordre stop, après cassure)"
-    return "Entrée théorique (ordre limite, sur repli)"
+# NOTE 20/07 : les libellés de blocage EA (_guard_label) et d'ordre théorique (_order_label) ont été
+# retirés. Le SIGNAL D'ÉTUDE ne parle plus d'exécution : il décrit le PLAN à étudier, point. L'état
+# d'exécution reste visible dans les logs du runner et dans les notifications du flux exécuté.
 
 
 def _pivots_block(pv: dict | None) -> str:
@@ -189,15 +179,92 @@ def _score_line(score: int) -> str:
     return f"🔴 <b>{score}/100 — Pas de trade proposé</b> (observation seulement)"
 
 
-def format_signal(s: Setup) -> str:
-    """Format COURT (décision utilisateur 19/07) : score, plan, objectifs, biais — l'essentiel.
-    Le contexte verbeux (pivots complets, sources, fusion) sort du message ; le commentaire IA
-    séparé reste là pour creuser."""
+def _fr_when(ts: float | None = None) -> str:
+    """Date/heure LISIBLE en heure locale (UTC+1, Bénin) : « 20/07 08:05 »."""
+    when = dt.datetime.fromtimestamp(float(ts if ts is not None else time.time()), dt.timezone.utc)
+    return (when + dt.timedelta(hours=LOCAL_UTC_OFFSET_H)).strftime("%d/%m %H:%M")
+
+
+_SESSION_FR = {"asia": "Asie", "london": "Londres", "overlap": "Londres+New York", "newyork": "New York"}
+_KZ_FR = {"london_kz": "killzone de Londres", "ny_kz": "killzone de New York", "none": "hors killzone"}
+
+
+def _confluence_lines(s: Setup) -> list[str]:
+    """Tout le CONTEXTE déjà calculé mais jamais montré : fusion (OTE/W1/EMA50/niveau rond), ADR,
+    session/killzone, liquidité (equal highs/lows), premium/discount. En OBSERVATION shadow :
+    ces briques n'ont encore altéré ni l'entrée, ni les étoiles."""
+    m = s.meta or {}
+    out: list[str] = []
+    fus = _fusion_line(m.get("fusion"))
+    if fus:
+        out.append(fus)
+
+    # Premium/discount : où se trouve l'entrée dans le range (le « on achète bas / on vend haut » des cours).
+    fib = m.get("pd_range_fib")
+    if s.pd_side:
+        pos = f" (repère {fib} du range)" if isinstance(fib, (int, float)) else ""
+        good = ((s.direction == "long" and s.pd_side == "discount")
+                or (s.direction == "short" and s.pd_side == "premium"))
+        out.append(f"   • Zone du range : {s.pd_side}{pos} {'✅ bon côté' if good else '⚠️ côté défavorable'}")
+
+    # Amplitude quotidienne : un objectif plus large que la journée moyenne est rarement atteint dans la journée.
+    adr = m.get("adr")
+    if adr:
+        ok = m.get("adr_tp_ok")
+        note = "objectif dans l'amplitude ✅" if ok else ("objectif au-delà de l'amplitude ⚠️" if ok is False else "")
+        out.append(f"   • Amplitude moyenne du jour (ADR) : {_fmt(adr)}"
+                   + (f" — {note}" if note else ""))
+
+    # Session / killzone (les cours les disent inutiles en swing → on les MESURE, on ne les impose pas).
+    sh = m.get("shadow") or {}
+    if sh.get("session") or sh.get("killzone"):
+        sess = _SESSION_FR.get(sh.get("session"), sh.get("session") or "?")
+        kz = _KZ_FR.get(sh.get("killzone"), sh.get("killzone") or "?")
+        out.append(f"   • Moment : session {sess} · {kz}")
+
+    # Liquidité : les egal sommets/creux que le prix « va chercher » (draw on liquidity).
+    liq = m.get("liquidity") or {}
+    if liq.get("pools"):
+        cible = "sommets égaux au-dessus" if liq.get("side") == "equal_highs_above" else "creux égaux en dessous"
+        beyond = " (au-delà de l'objectif)" if liq.get("beyond_tp") else ""
+        out.append(f"   • Liquidité : {liq['pools']} {cible}, le plus proche {_fmt(liq.get('nearest'))}{beyond}")
+    elif liq:
+        out.append("   • Liquidité : aucun sommet/creux égal repéré devant le prix")
+
+    if s.swept:
+        out.append("   • Liquidité balayée avant la zone (sweep) — hypothèse des cours, EN MESURE")
+    return out
+
+
+_ENGINE_FR = {
+    "range": "moteur RANGE (contrefactuel de retour à la moyenne)",
+    "d1": "cartographie D1 (top-down étendu)",
+    "v1_choch": "moteur V1 CHoCH + sweep (ancien edge remesuré)",
+}
+
+
+def _measure_line(s: Setup) -> str:
+    """Dire QUI a produit ce signal et rappeler que ces briques sont en mesure (verdict à n≥30)."""
+    m = s.meta or {}
+    engine = m.get("engine")
+    if engine:
+        who = _ENGINE_FR.get(engine, str(engine))
+    elif s.tag and not str(s.tag).startswith("SHADOW"):
+        who = str(s.tag)
+    else:
+        who = "moteur principal : tendance top-down par zones (biais D1→H4 + POI + confirmation)"
+    return (f"🔬 <b>En mesure</b> — produit par {who}.\n"
+            "Confluences, liquidité, moment de séance et IA restent en OBSERVATION shadow : "
+            "aucun verdict tant que n &lt; 30 résultats mesurés.")
+
+
+def format_signal(s: Setup, auto_taken: bool = False) -> str:
+    """SIGNAL D'ÉTUDE : tout ce qu'il faut pour ÉTUDIER le plan soi-même (date, étoiles, zone, plan,
+    confluences, état des sources) — et RIEN sur l'exécution de l'EA. Une seule ligne discrète
+    signale que le robot a lui aussi un ordre sur cette zone (`auto_taken`, fourni par le runner)."""
     m = s.meta or {}
     score = int(m.get("score100", 0) or 0)
     n_stars = int(m.get("stars", 0) or 0)
-    guard = s.guard_reason or m.get("guard_reason", "")
-    mode = m.get("execution_mode", "shadow_only")
 
     # Objectifs techniques compacts : "TP1 29098.29 (R1) · TP2 ... " + meilleur R:R en info
     sc = m.get("tp_scenarios") or []
@@ -205,49 +272,52 @@ def format_signal(s: Setup) -> str:
         tp_txt = "🎯 " + " · ".join(
             f"<b>{t['name']}</b> {_fmt(t['price'])} ({t.get('kind', '')})" for t in sc[:3])
         best_r = max((t.get("r") or 0) for t in sc[:3])
-        rr_txt = f"⚖️ TP de l'ordre : <b>1R fixe</b> (règle mesurée) · meilleur objectif ≈ {best_r}R (info)"
+        rr_txt = f"⚖️ Objectif de référence : <b>1R</b> ({_fmt(s.tp)}, règle mesurée) · le plus loin ≈ {best_r}R (info)"
     else:
-        tp_txt = f"🎯 TP : {_fmt(s.tp)}"
-        rr_txt = "⚖️ TP de l'ordre : <b>1R fixe</b> (règle mesurée)"
+        tp_txt = f"🎯 Objectif : {_fmt(s.tp)}"
+        rr_txt = "⚖️ Objectif de référence : <b>1R</b> (règle mesurée)"
 
     d1_ok = " ✅" if s.bias_d1 == s.direction else ""
     bias_txt = f"🌍 Biais : Jour {_fr_bias(s.bias_d1)}{d1_ok} · 4h {_fr_bias(s.bias_h4)}"
 
     cur, dist, status = m.get("cur_price"), m.get("dist_atr"), m.get("status", "")
-    ctx_now = (f"📍 Prix : {_fmt(cur)} → <b>{status}</b> (entrée à {dist}·ATR)"
+    ctx_now = (f"📍 Prix : {_fmt(cur)} → <b>{status}</b> (entrée à {dist}·ATR)\n"
                if cur is not None else "")
 
     news = m.get("news") or {}
-    news_txt = f"\n🗞️ {news['label']}" if news.get("label") else ""
+    news_txt = f"{_news_line(news)}\n" if news else ""
     warn = []
     if m.get("abnormal_candle"):
         warn.append("⚠️ bougie anormale (gros pic = piège possible)")
     if m.get("adr_tp_ok") is False:
         warn.append("⚠️ objectif au-delà de l'amplitude moyenne du jour")
-    warn_txt = ("\n" + "\n".join(warn)) if warn else ""
-    if guard:
-        execution = (f"🚫 Exécution bloquée : <b>{_guard_label(guard)}</b>. "
-                     "Le scénario reste enregistré et mesuré en Shadow.")
-    elif mode == "demo_requested":
-        execution = ("🧪 Exécution démo autorisée : l'EA vérifiera encore toutes ses limites "
-                     "avant de poser un ordre.")
-    else:
-        execution = "👁 Mode Shadow : <b>aucun ordre demandé</b>, scénario observé uniquement."
+    warn_txt = ("\n".join(warn) + "\n") if warn else ""
+
+    horizon = m.get("horizon")
+    horizon_txt = f" · {horizon}" if horizon else ""
     order_kind = "ordre limite (repli)" if m.get("order_kind", "limit") == "limit" else "ordre stop (cassure)"
+    conf = _confluence_lines(s)
+    conf_txt = ("\n".join(conf) + "\n") if conf else ""
+    # UNE ligne discrète, et seulement si l'EA travaille aussi cette zone. Aucun discours d'exécution.
+    auto_txt = "🤖 OMNI a aussi un ordre sur cette zone.\n" if auto_taken else ""
     return (
         f"{_banner(n_stars)}"
-        f"📡 <b>IDÉE DE TRADE TELEGRAM À ÉTUDIER</b>\n"
-        f"Ce message n'est pas un trade exécuté par EA_OMNI.\n"
+        f"📡 <b>SIGNAL D'ÉTUDE</b> · {_fr_when()}\n"
+        f"{_quality_line(n_stars)}\n"
         f"{_score_line(score)}\n"
-        f"📈 <b>{s.symbol}</b> · {_fr_dir(s.direction)} · {s.tf}\n"
+        f"📈 <b>{s.symbol}</b> · {_fr_dir(s.direction)} · {s.tf}{horizon_txt}\n"
+        f"🧱 Zone : {_fr_zone(s.kind, s.pd_side)}\n"
         f"💰 Entrée : <b>{_fmt(s.entry)}</b> — {order_kind}\n"
         f"🛑 Stop : <b>{_fmt(s.sl)}</b>\n"
         f"{tp_txt}\n"
         f"{rr_txt}\n"
         f"{bias_txt}\n"
         f"{ctx_now}"
-        f"{news_txt}{warn_txt}\n"
-        f"{execution}\n"
+        f"{conf_txt}"
+        f"{news_txt}{warn_txt}"
+        f"{_measure_line(s)}\n"
+        f"{_sources_line(m.get('source_status'))}\n"
+        f"{auto_txt}"
         f"{TAG}")
 
 
@@ -437,12 +507,18 @@ async def send(text: str, reply_markup: dict | None = None) -> bool:
 
 
 def signal_keyboard(s) -> dict | None:
-    """Bouton « prendre CE plan » sous un signal : le callback embarque le plan exact
-    (symbole, sens, entrée, SL) — le bot interactif le transforme en ordre LIMITE après
-    confirmation + re-validation EA. None si le callback dépasserait 64 octets."""
-    data = f"tgs:{s.symbol}:{s.direction}:{round(s.entry, 5)}:{round(s.sl, 5)}"
-    if len(data.encode()) > 64:
-        return None
-    return {"inline_keyboard": [[
-        {"text": "✋ Prendre CE plan (limite/stop auto)", "callback_data": data},
-    ]]}
+    """Clavier du SIGNAL D'ÉTUDE : prendre tel quel / modifier / ignorer.
+
+    Le callback ne transporte QUE le token (sha1[:10] du zone_id) : le plan exact vit dans
+    SIGNALS_INDEX.json que le bot lit. On tient donc très largement les 64 octets de Telegram,
+    même pour un symbole long — l'ancien format « tgs:SYMBOLE:sens:prix:prix » était à la limite.
+    Toute décision prise ici revient au cerveau par HUMAN_DECISIONS.jsonl (mesure)."""
+    token = build_token(s.zone_id)
+    rows = [("✋ Prendre tel quel", "take"), ("✏️ Modifier & prendre", "edit"), ("🚫 Ignorer", "skip")]
+    keyboard = []
+    for text, action in rows:
+        data = f"sg:{token}:{action}"
+        if len(data.encode()) > 64:            # garde-fou : jamais de bouton que Telegram refusera
+            return None
+        keyboard.append([{"text": text, "callback_data": data}])
+    return {"inline_keyboard": keyboard}

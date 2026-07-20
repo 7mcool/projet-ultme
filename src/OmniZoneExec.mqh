@@ -1056,10 +1056,16 @@ void TG_DoOpen(string id,string sym,string dirS,string riskS,string slS)
 
 void TG_DoLimit(string id,string sym,string dirS,string riskS,string p3)
 {
-   // Prise MANUELLE du plan d'un signal : ordre LIMITE au plan exact (p3 = "sl:entry").
+   // Prise MANUELLE du plan d'un signal : ordre LIMITE/STOP au plan exact.
+   // p3 = "sl:entry:tp" — le TP manuel est OPTIONNEL. L'ancienne forme "sl:entry" (2 champs)
+   // reste acceptee telle quelle (compatibilite pont) et garde le TP 1R fixe.
    string lv[];
-   if(StringSplit(p3,':',lv)<2)  { TG_Result(id,"ERR","parametres limite invalides"); return; }
+   int nlv=StringSplit(p3,':',lv);
+   if(nlv<2)                     { TG_Result(id,"ERR","parametres limite invalides"); return; }
    double slp=StringToDouble(lv[0]), entry=StringToDouble(lv[1]);
+   string tpRaw=(nlv>=3)?lv[2]:"";
+   StringTrimLeft(tpRaw); StringTrimRight(tpRaw);
+   double tpAsk=(tpRaw!="")?StringToDouble(tpRaw):0.0;   // 0 / vide / absent => on garde le 1R
    int dir=(dirS=="BUY")?1:((dirS=="SELL")?-1:0);
    if(dir==0)                    { TG_Result(id,"REFUSE","sens invalide"); return; }
    string guard=ZX_GuardReason();
@@ -1087,7 +1093,22 @@ void TG_DoLimit(string id,string sym,string dirS,string riskS,string p3)
    double lot=ZX_FlatLotSym(sym,dir,entry,slp,risk);
    if(lot<=0.0)                  { TG_Result(id,"ERR","lot incalculable (risque trop petit pour le lot minimum, ou marge)"); return; }
    int d=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
-   double tp=NormalizeDouble(entry+dir*MathAbs(entry-slp),d);   // TP FIX 1R (regle mesuree)
+   double tp=NormalizeDouble(entry+dir*MathAbs(entry-slp),d);   // TP FIX 1R (regle mesuree) par defaut
+   // TP MANUEL : accepte seulement s'il est coherent (du BON cote de l'entree selon le sens).
+   // Sinon on retombe honnetement sur le 1R et on le DIT dans le verdict (pas de silence).
+   string tpNote=StringFormat("TP 1R %s",DoubleToString(tp,d));
+   if(nlv>=3)
+   {
+      if(tpRaw=="" || tpAsk<=0.0)
+         tpNote=StringFormat("TP ignore (absent/invalide) -> 1R %s",DoubleToString(tp,d));
+      else if((dir>0 && tpAsk<=entry) || (dir<0 && tpAsk>=entry))
+         tpNote=StringFormat("TP ignore (incoherent : mauvais cote de l'entree) -> 1R %s",DoubleToString(tp,d));
+      else
+      {
+         tp=NormalizeDouble(tpAsk,d);
+         tpNote=StringFormat("TP manuel %s",DoubleToString(tp,d));
+      }
+   }
    CTrade t; t.SetExpertMagicNumber(TG_Magic(sym)); t.SetDeviationInPoints(50);
    bool ok; string typ;
    if(useStop)
@@ -1102,8 +1123,8 @@ void TG_DoLimit(string id,string sym,string dirS,string riskS,string p3)
                 :t.SellLimit(lot,entry,sym,slp,tp,ORDER_TIME_GTC,0,"TG:"+id);
       typ="LIMITE (repli : le prix doit revenir a l'entree)";
    }
-   if(ok) TG_Result(id,"OK",StringFormat("%s %s %.2f lot @ %s, SL %s, TP 1R %s — type %s",
-            dirS,sym,lot,DoubleToString(entry,d),DoubleToString(slp,d),DoubleToString(tp,d),typ));
+   if(ok) TG_Result(id,"OK",StringFormat("%s %s %.2f lot @ %s, SL %s, %s — type %s",
+            dirS,sym,lot,DoubleToString(entry,d),DoubleToString(slp,d),tpNote,typ));
    else   TG_Result(id,"ERR",StringFormat("echec pose ordre retcode=%d (trop proche du prix ?)",(int)t.ResultRetcode()));
 }
 
@@ -1179,6 +1200,9 @@ void TG_ExportPositions()
    int h=FileOpen("TG_POS.tmp",FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE) return;
    FileWriteString(h,StringFormat("T;%I64d\n",(long)TimeGMT()));
+   // Les champs AJOUTES le sont toujours EN FIN de ligne : le bot lit par index, inserer au milieu
+   // casserait silencieusement son parseur.
+   double floatPnl=0.0;
    for(int i=PositionsTotal()-1;i>=0;i--)
    {
       ulong tk=PositionGetTicket(i); if(tk==0) continue;
@@ -1188,11 +1212,20 @@ void TG_ExportPositions()
       ulong m=(ulong)PositionGetInteger(POSITION_MAGIC);
       // origine : AUTO (moteur zone), MANUEL (pont Telegram) ou LEGACY (ancien systeme)
       string org=ZX_IsZoneMagic(m)?"AUTO":((m>=4000000000&&m<4100000000)?"MANUEL":"LEGACY");
-      FileWriteString(h,StringFormat("P;%I64u;%s;%s;%.2f;%s;%s;%s;%.2f;%s\n",tk,sym,isBuy?"BUY":"SELL",
+      double pnl=PositionGetDouble(POSITION_PROFIT);
+      floatPnl+=pnl;
+      // commentaire de position : porte la cle de zone "ZL:..." -> relie la position au signal.
+      // On neutralise ';' et retours ligne, sinon le commentaire decalerait les colonnes du bot.
+      string cmt=PositionGetString(POSITION_COMMENT);
+      StringReplace(cmt,";","/"); StringReplace(cmt,"\n"," "); StringReplace(cmt,"\r"," ");
+      FileWriteString(h,StringFormat("P;%I64u;%s;%s;%.2f;%s;%s;%s;%.2f;%s;%I64d;%s\n",tk,sym,isBuy?"BUY":"SELL",
          PositionGetDouble(POSITION_VOLUME),DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN),d),
          DoubleToString(PositionGetDouble(POSITION_SL),d),DoubleToString(PositionGetDouble(POSITION_TP),d),
-         PositionGetDouble(POSITION_PROFIT),org));
+         pnl,org,(long)PositionGetInteger(POSITION_TIME),cmt));
    }
+   // Photo compte prise au meme instant que les positions ci-dessus (le rappel matinal doit pouvoir
+   // dire equity/balance/flottant sans recouper un autre fichier ecrit a une autre seconde).
+   double eq=AccountInfoDouble(ACCOUNT_EQUITY), bal=AccountInfoDouble(ACCOUNT_BALANCE);
    for(int i=OrdersTotal()-1;i>=0;i--)
    {
       ulong tk=OrderGetTicket(i); if(tk==0) continue;
@@ -1200,10 +1233,15 @@ void TG_ExportPositions()
       int d=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
       string typ=EnumToString((ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE));
       StringReplace(typ,"ORDER_TYPE_","");
-      FileWriteString(h,StringFormat("O;%I64u;%s;%s;%.2f;%s;%s;%s\n",tk,sym,typ,
+      ulong om=(ulong)OrderGetInteger(ORDER_MAGIC);
+      string oorg=ZX_IsZoneMagic(om)?"AUTO":((om>=4000000000&&om<4100000000)?"MANUEL":"LEGACY");
+      FileWriteString(h,StringFormat("O;%I64u;%s;%s;%.2f;%s;%s;%s;%s\n",tk,sym,typ,
          OrderGetDouble(ORDER_VOLUME_CURRENT),DoubleToString(OrderGetDouble(ORDER_PRICE_OPEN),d),
-         DoubleToString(OrderGetDouble(ORDER_SL),d),DoubleToString(OrderGetDouble(ORDER_TP),d)));
+         DoubleToString(OrderGetDouble(ORDER_SL),d),DoubleToString(OrderGetDouble(ORDER_TP),d),oorg));
    }
+   // TOTAUX en fin de fichier. Le flottant est la SOMME des profits des lignes P ci-dessus
+   // (donc sans swap/commission) : coherent avec ce que le bot affiche ligne par ligne.
+   FileWriteString(h,StringFormat("A;%.2f;%.2f;%.2f\n",eq,bal,floatPnl));
    FileClose(h);
    FileMove("TG_POS.tmp",FILE_COMMON,"TG_POS.txt",FILE_COMMON|FILE_REWRITE);
 }

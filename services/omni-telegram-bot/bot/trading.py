@@ -126,6 +126,25 @@ async def recent_closes(limit: int = 8) -> list[dict]:
     )
 
 
+async def day_realized() -> dict | None:
+    """Réalisé du JOUR (journal forward_trades) : trades fermés + somme des P&L.
+
+    Sert le rappel matinal « tes trades + ton compte ». Base absente/lente/en retard → None,
+    et le message se contente alors de ce que l'EA sait dire (mieux qu'un chiffre inventé)."""
+    if not available():
+        return None
+    try:
+        rows = await _rows(
+            "SELECT count(*) AS n, "
+            "coalesce(round(sum(profit)::numeric,2),0) AS pnl "
+            "FROM forward_trades "
+            "WHERE reason='CLOSE' AND dt >= date_trunc('day', now())"
+        )
+    except Exception:
+        return None
+    return dict(rows[0]) if rows else None
+
+
 async def signals(limit: int = 10) -> list[dict]:
     return await _rows(
         """

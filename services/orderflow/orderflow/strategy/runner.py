@@ -25,6 +25,7 @@ from . import bars as bars_mod
 from . import dxy_synth as dxy_synth_mod
 from . import omni_setups_resolve as setups_resolve_mod
 from . import feeds as feeds_mod
+from . import human_decisions as human_mod
 from . import lifecycle as lifecycle_mod
 from . import notify as notify_mod
 from . import ai as ai_mod
@@ -32,6 +33,8 @@ from . import news as news_mod
 from . import pivots as pivots_mod
 from . import range_engine as range_engine_mod
 from . import risk_guards as risk_guards_mod
+from . import signals_index as signals_index_mod
+from . import v1_engine as v1_engine_mod
 from . import synergy as synergy_mod
 from . import gate as gate_mod
 from .instruments import INSTRUMENTS, get, is_open, of_key_for
@@ -48,6 +51,20 @@ _news_held: set[str] = set()          # symboles dont un trade est actuellement 
 _setup_cache: dict[str, dict] = {}    # symbole → {zone_id: Setup} : STABILISE le POI (ordres non re-posés à chaque clignotement)
 _placed_notified: set[str] = set()    # zone_ids déjà notifiés « ORDRE PLACÉ » (PERSISTÉ → pas de doublon au redémarrage)
 _lot_warned: set[str] = set()         # zone_ids déjà notifiés « ordre non dimensionné » (LOT_OR_MARGIN, 1×/setup)
+_signals_index: dict[str, dict] = {}  # token → plan exact (SIGNALS_INDEX.json) : ce que le bot relit sur clic bouton
+
+
+def _index_setups(setups: list, feed_ids: set[str], now_ts: float) -> None:
+    """Met à jour le registre des signaux (mémoire) : un plan par token, `auto` = présent dans le feed
+    POI (l'EA travaille alors la même zone). `created_ts` est celui de la PREMIÈRE vue : c'est lui qui
+    pilote la purge 48 h — un signal actif ne doit pas se réinventer une jeunesse à chaque tour."""
+    for s in setups:
+        token, entry = signals_index_mod.entry_from_setup(
+            s, auto=s.zone_id in feed_ids, created_ts=int(now_ts))
+        prev = _signals_index.get(token)
+        if prev and prev.get("created_ts"):
+            entry["created_ts"] = prev["created_ts"]
+        _signals_index[token] = entry
 
 
 def _load_placed(path: str) -> set[str]:
@@ -464,6 +481,13 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     feed_setups = _select_feed_setups(poi_setups, state, now_ts)
     feeds_mod.write_feeds(settings.crypto_bridge_dir, symbol, bias, feed_setups, expiry_ts,
                           block_reason=block_reason)
+    # REGISTRE DES SIGNAUX : le clavier Telegram ne porte qu'un token ; le plan exact vit ici.
+    # `auto` = ce setup part AUSSI dans le feed POI → l'EA a un ordre sur cette zone.
+    feed_ids = {x.zone_id for x in feed_setups}
+    _index_setups(poi_setups, feed_ids, now_ts)
+    # Écrit AVANT la notification : si l'utilisateur clique dans la seconde qui suit, le bot doit
+    # déjà trouver le plan (sinon « signal inconnu » sur un message qui vient d'arriver).
+    signals_index_mod.write_index(settings.crypto_bridge_dir, _signals_index)
 
     # TRANSPARENCE : si un setup armé est RETENU par le kill-switch news, on AVERTIT dans Telegram (1× par fenêtre)
     # au lieu de laisser l'utilisateur face à un silence. Reprise notifiée quand la fenêtre passe.
@@ -512,8 +536,9 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             if now_ts - _signal_retry.get(s.zone_id, 0.0) < _SIGNAL_RETRY_S:
                 continue                                             # envoi raté il y a <60 s → on retentera
             _signal_retry[s.zone_id] = now_ts
-            delivered = await notify_mod.send(notify_mod.format_signal(s),
-                                              reply_markup=notify_mod.signal_keyboard(s))  # 📡 SIGNAL + bouton
+            delivered = await notify_mod.send(
+                notify_mod.format_signal(s, auto_taken=s.zone_id in feed_ids),
+                reply_markup=notify_mod.signal_keyboard(s))                      # 📡 SIGNAL D'ÉTUDE + boutons
             if not delivered:
                 log.warning("signal %s %s zone=%s NON livre — annonce PAS consommee (retry >=%.0fs)",
                             s.symbol, s.direction, s.zone_id, _SIGNAL_RETRY_S)
@@ -573,6 +598,26 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         except Exception as e:  # noqa: BLE001
             log.warning("d1 shadow %s: %s", symbol, type(e).__name__)
 
+    # MOTEUR V1 en SHADOW PURE : on continue de mesurer les DEUX briques réellement porteuses de
+    # l'ancienne v1 (CHoCH H4 + filtre sweep de liquidité), tag=V1_CHOCH_SHADOW. JAMAIS armé, JAMAIS
+    # notifié, JAMAIS dans le feed POI — verdict par le gate à n>=30 comme toute autre brique.
+    if settings.strategy_v1_shadow:
+        try:
+            for vs in v1_engine_mod.v1_setups(ins, d1, h4, equal_tol_atr=settings.strategy_equal_tol_atr):
+                await storage.insert_setup({
+                    "setup_id": vs.zone_id, "signal_dt": None, "symbol": vs.symbol,
+                    "instrument_class": vs.instrument_class, "zone_id": vs.zone_id, "tf": vs.tf,
+                    "kind": vs.kind, "side": vs.side, "dir": vs.direction, "bias_d1": vs.bias_d1,
+                    "bias_h4": vs.bias_h4, "pd_side": vs.pd_side, "fib_pos": vs.fib_pos, "swept": vs.swept,
+                    "entry": vs.entry, "sl": vs.sl, "tp": vs.tp, "rr": vs.rr, "atr": vs.atr,
+                    "risk_pct": vs.risk_pct, "confirm_mode": vs.confirm_mode,
+                    "confirm_score": vs.confirm_score, "guard_reason": vs.guard_reason,
+                    "fingerprint": vs.fingerprint, "tag": vs.tag,
+                    "shadow": json.dumps(vs.meta, ensure_ascii=False),
+                })
+        except Exception as e:  # noqa: BLE001 — la mesure shadow ne doit JAMAIS tuer la boucle ni notifier
+            log.warning("v1 shadow %s: %s", symbol, type(e).__name__)
+
 
 async def main() -> None:
     if not settings.strategy_enabled:
@@ -592,6 +637,7 @@ async def main() -> None:
     _placed_notified.update(_load_placed(placed_path))   # PERSISTÉ → pas de « ORDRE PLACÉ » en double au redémarrage
     _lot_warned.update(_load_placed(lot_path))           # idem « ordre non dimensionné » (finding #8)
     _setup_cache.update(_load_cache(cache_path))         # anti-churn survit au redémarrage (finding #1)
+    _signals_index.update(signals_index_mod.load_index(bd))  # les boutons envoyés avant un redémarrage restent cliquables
     lifecycle_mod.refresh_seen(state, time.time())   # au démarrage : pas de clôture en masse
     close_grace_s = settings.strategy_signal_close_grace_min * 60
     # curseur ZONE_EVENTS PERSISTÉ (finding #4) : on rattrape les ENTER/EXIT écrits pendant un arrêt (notifs/ledger
@@ -616,6 +662,20 @@ async def main() -> None:
                     await process_symbol(storage, sym, state, now)
                 except Exception as e:  # noqa: BLE001 — une erreur symbole ne tue pas la boucle
                     log.warning("process %s: %s", sym, type(e).__name__)
+        # REGISTRE DES SIGNAUX (contrat bot) : réécrit ENTIER à chaque cycle, purgé à 48 h.
+        # Écriture atomique → le bot ne lit jamais un fichier à moitié écrit.
+        try:
+            kept = signals_index_mod.purge(dict(_signals_index), now)
+            _signals_index.clear()
+            _signals_index.update(kept)
+        except Exception as e:  # noqa: BLE001 — le registre ne doit jamais tuer la boucle
+            log.warning("purge registre signaux: %s", type(e).__name__)
+        signals_index_mod.write_index(bd, _signals_index)
+        # DÉCISIONS HUMAINES (Telegram) : ingérées en incrémental, jamais fatales (module fail-safe).
+        try:
+            await human_mod.ingest(storage, bd)
+        except Exception as e:  # noqa: BLE001
+            log.warning("ingestion decisions humaines: %s", type(e).__name__)
         # Journal zone dédié → confirme la pose (ZONE_PENDING) + notifie les TRADES EXÉCUTÉS (ENTER)
         try:
             old_cursor = ev_cursor

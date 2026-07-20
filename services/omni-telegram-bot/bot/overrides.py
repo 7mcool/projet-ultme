@@ -24,6 +24,9 @@ BOT_BOUNDS: dict = {
     "voice_ai_narrative": None,
     "voice_tts_enabled": None,
     "voice_brief_hours": "hours",          # format "HH:MM,HH:MM,…" validé à part
+    # Rappel « tes trades + ton compte » : créneau INDÉPENDANT du brief vocal (défaut 07:00).
+    "trades_report_enabled": None,
+    "trades_report_hours": "hours",
     "voice_tts_voice": ["fr-FR-VivienneMultilingualNeural", "fr-FR-DeniseNeural", "fr-FR-HenriNeural"],
     "manual_risk_default": (0.1, 1.0),
 }

@@ -10,6 +10,7 @@ def main_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     b.button(text="💬 Discuter avec l'IA", callback_data="menu:chat")
     b.button(text="🧠 Nouvelle conversation", callback_data="chat:new")
     b.button(text="🎮 Trading manuel", callback_data="menu:trading")
+    b.button(text="📋 Mes trades & mon compte", callback_data="view:trades")
     b.button(text="📊 Tableau de bord", callback_data="view:dashboard")
     b.button(text="🌑 Bilan Shadow", callback_data="view:shadow")
     b.button(text="🎙️ Brief vocal", callback_data="view:voice")

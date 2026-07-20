@@ -47,13 +47,13 @@ async def cmd_start(message: Message, state: FSMContext, is_admin: bool = False)
 async def cmd_menu(message: Message, state: FSMContext, is_admin: bool = False) -> None:
     await state.clear()
     await db.get_or_create_user(message.from_user)
-    await message.answer("Menu principal :", reply_markup=keyboards.main_menu(is_admin))
+    await message.answer(texts.MENU_TITLE, reply_markup=keyboards.main_menu(is_admin))
 
 
 @router.callback_query(F.data == "menu:main")
 async def cb_main(cq: CallbackQuery, state: FSMContext, is_admin: bool = False) -> None:
     await state.clear()
-    await safe_edit(cq, "Menu principal :", keyboards.main_menu(is_admin))
+    await safe_edit(cq, texts.MENU_TITLE, keyboards.main_menu(is_admin))
     await cq.answer()
 
 

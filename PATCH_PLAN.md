@@ -1,5 +1,36 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-20 (~08h00 UTC) : DEUX FLUX ENFIN SÉPARÉS — TES signaux d'étude d'un côté, les trades d'OMNI de l'autre.** (plan approuvé, déployé, EA recompilé 0 erreur, 247+71 tests verts)
+> Tu avais vu juste : jusqu'ici « ton signal » et « l'ordre d'OMNI » étaient le MÊME événement habillé
+> autrement — d'où la phrase « l'ordre AUTO est déjà en place » qui t'a fait tiquer. C'est fini.
+> - **📡 TES SIGNAUX D'ÉTUDE** : nouveau message, à toi. **Date et heure**, **étoiles toujours
+>   visibles** (0 à 5 ; elles existaient mais n'étaient JAMAIS affichées sous 4 !), note sur 100,
+>   nature de la zone en clair, entrée/SL/objectifs, **toutes les confluences qu'on mesure ensemble**
+>   (OTE, semaine, EMA50, niveaux ronds, ADR, session/killzone, liquidité, premium-discount), le
+>   **moteur qui l'a produit** et l'état des sources (TC, TradingView, macro, news). Plus AUCUN
+>   discours d'exécution — juste une petite ligne « 🤖 OMNI a aussi un ordre sur cette zone » quand
+>   c'est le cas, comme tu l'as demandé.
+> - **✏️ MODIFIER & PRENDRE / ✋ PRENDRE TEL QUEL / 🚫 IGNORER** : tu peux saisir TON entrée, TON SL,
+>   TON TP et TON risque avant d'envoyer (récapitulatif avant/après, annulable à tout moment). Le TP
+>   libre a demandé une évolution de l'EA (avant il était forcé à 1R). **Rien ne t'attend jamais** :
+>   ce n'est pas une confirmation, le moteur auto continue tout seul quoi que tu fasses.
+> - **🎓 ET ÇA APPREND** : chaque décision (prise, modifiée, ignorée) est enregistrée ; un plan que tu
+>   modifies devient une **variante mesurée** du signal, résolue comme les autres → tu verras dans
+>   🧪 Modules si tes ajustements font mieux que le plan d'origine. Aucune règle promue sans n≥30.
+> - **📋 RAPPEL « TES TRADES + TON COMPTE » chaque matin** (07h00, heure réglable depuis ⚙️, ou à la
+>   demande avec **/trades**) : positions auto/manuelles avec gain-perte et durée, ordres en attente
+>   avec leur origine, équité, solde, résultat du jour, risque engagé. L'EA exporte maintenant l'heure
+>   d'ouverture, l'origine des ordres et une ligne de totaux cohérente.
+> - **🧹 VIEUX CODE TRIÉ** (sans casser le repli) : 6 fonctions mortes supprimées ; le cron de la v1
+>   qui tournait à vide ne bloque plus la mesure v2 ; **l'interrupteur LEGACY_OFF faisait semblant**
+>   (il n'était lu qu'après le court-circuit) — il désarme vraiment la v1 maintenant ; et **un seul
+>   résolveur fait foi** sur la mesure (le M1), l'autre ne peut plus écraser un résultat.
+> - **📐 ET LA v1 RESTE MESURÉE**, comme tu l'as demandé : nouveau moteur **V1_CHoCH en shadow pur**
+>   (CHoCH + prise de liquidité = ses deux edges mesurés) — jamais exécuté, verdict au gate, visible
+>   dans 🧪 Modules. Il a déjà produit son premier setup.
+> - Vérifs : EA recompilé **0 erreur** et rechargé (les 4 ordres ont survécu au redémarrage, mêmes
+>   tickets) ; registre de signaux lu par le bot ✔ ; signal d'étude + rappel matinal envoyés en vrai.
+
 > **>>> 2026-07-20 (~07h00 UTC) : TES SIGNAUX À ÉTUDIER — 3 bugs réels trouvés, corrigés, et les 4 plans actifs RENVOYÉS sur ton téléphone.** (plan approuvé, déployé, 218/218 tests verts)
 > Tu avais raison de râler. Le canal Telegram marche (tu as vu le test), mais la chaîne d'annonce
 > avait 3 vrais défauts :

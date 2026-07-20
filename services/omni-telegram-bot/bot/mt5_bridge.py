@@ -91,21 +91,30 @@ def build_command(user_id: int, action: str, symbol: str,
             raise BridgeError("SL obligatoire et positif")
         p1 = p1.upper()
     if action == "LIMIT":
-        # p1=dir, p2=risk, p3="sl:entry" — prise manuelle du plan EXACT d'un signal.
+        # p1=dir, p2=risk, p3="sl:entry:tp" — prise manuelle du plan EXACT d'un signal.
+        # COMPATIBILITÉ : l'ancienne forme à deux champs "sl:entry" reste acceptée (des
+        # messages Telegram plus anciens portent encore ce format) ; TP absent ou ≤ 0 =
+        # l'EA garde son TP 1R fixe (la règle mesurée), il ne devine rien.
         if p1.upper() not in ("BUY", "SELL"):
             raise BridgeError("sens invalide (BUY/SELL)")
+        fields = p3.split(":")
+        if len(fields) not in (2, 3):
+            raise BridgeError("plan illisible (attendu sl:entry ou sl:entry:tp)")
         try:
             risk = float(p2)
-            sl_s, _, entry_s = p3.partition(":")
-            slp, entry = float(sl_s), float(entry_s)
+            slp, entry = float(fields[0]), float(fields[1])
+            tp = float(fields[2]) if len(fields) == 3 and fields[2].strip() else 0.0
         except ValueError:
-            raise BridgeError("risque, SL ou entrée non numérique")
+            raise BridgeError("risque, SL, entrée ou TP non numérique")
         if not (0 < risk <= MAX_RISK_PCT):
             raise BridgeError(f"risque hors limite (0 < r ≤ {MAX_RISK_PCT}%)")
         if slp <= 0 or entry <= 0:
             raise BridgeError("SL et entrée obligatoires")
         if (p1.upper() == "BUY" and slp >= entry) or (p1.upper() == "SELL" and slp <= entry):
             raise BridgeError("SL du mauvais côté de l'entrée")
+        if tp > 0 and ((p1.upper() == "BUY" and tp <= entry)
+                       or (p1.upper() == "SELL" and tp >= entry)):
+            raise BridgeError("TP du mauvais côté de l'entrée")
         p1 = p1.upper()
     if action == "SET":
         # symbol = nom de l'interrupteur cible ; p1 = "0"/"1".
@@ -189,7 +198,7 @@ async def _wait_result(cmd_id: str) -> tuple[str, str]:
 
 def read_positions() -> dict:
     """Photo TG_POS.txt exportée par l'EA : positions et ordres RÉELS avec tickets."""
-    out = {"ts": None, "positions": [], "pendings": []}
+    out = {"ts": None, "positions": [], "pendings": [], "totals": None}
     try:
         with open(_path("TG_POS.txt"), "r", encoding="utf-8", errors="ignore") as f:
             txt = f.read()
@@ -205,12 +214,19 @@ def read_positions() -> dict:
                     "ticket": p[1], "symbol": p[2], "dir": p[3], "lot": p[4],
                     "entry": p[5], "sl": p[6], "tp": p[7], "profit": p[8],
                     "origin": p[9] if len(p) > 9 else "?",   # AUTO / MANUEL / LEGACY
+                    # Champs ajoutés le 20/07 côté EA (en FIN de ligne : les index ci-dessus ne bougent pas).
+                    "opened": p[10] if len(p) > 10 else "",   # epoch d'ouverture → « depuis 3 h »
+                    "comment": p[11] if len(p) > 11 else "",  # « ZL:… » = lien vers la zone/le signal
                 })
             elif p[0] == "O" and len(p) >= 8:
                 out["pendings"].append({
                     "ticket": p[1], "symbol": p[2], "type": p[3], "lot": p[4],
                     "price": p[5], "sl": p[6], "tp": p[7],
+                    "origin": p[8] if len(p) > 8 else "?",    # AUTO / MANUEL / LEGACY (ajout 20/07)
                 })
+            elif p[0] == "A" and len(p) >= 4:
+                # Totaux pris au MÊME instant que les positions (photo cohérente).
+                out["totals"] = {"equity": p[1], "balance": p[2], "floating": p[3]}
         except (IndexError, ValueError):
             continue
     return out
