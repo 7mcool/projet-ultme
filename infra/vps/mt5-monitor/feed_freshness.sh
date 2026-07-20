@@ -110,6 +110,15 @@ for f in "$COMMON"/BARS_*.csv; do
   tf="${body##*_}"
   sym="${body%_*}"
   case "$tf" in M15|H1|H4|D1) ;; *) continue ;; esac
+  # INSTRUMENT RETIRÉ DU SUIVI (leçon du 20/07, USDSGD remplacé par USOIL) : ses vieux fichiers
+  # restent sur le disque et vieillissent pour toujours → alerte à vie sur un flux qu'on ne suit
+  # même plus. L'univers qui fait foi est celui que le cerveau publie (SIGNALS_INDEX/BIAS) ;
+  # à défaut, on retombe sur « tous les fichiers » (comportement d'avant, prudent).
+  if [ -f "$COMMON/BIAS_${sym}.txt" ] || [ -f "$COMMON/POI_${sym}.txt" ]; then
+    :
+  elif ls "$COMMON"/BIAS_*.txt >/dev/null 2>&1; then
+    continue                       # le cerveau publie bien un univers, et ce symbole n'y est plus
+  fi
   # Marche ferme : on ne juge que les cryptos (le reste dort legitimement).
   if [ "$FOREX_OPEN" -eq 0 ]; then
     if type market_is_crypto_symbol >/dev/null 2>&1; then

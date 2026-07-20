@@ -1,5 +1,17 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-20 (~22h40 UTC) : petit correctif — l'alerte « USDSGD bougies périmées » était un faux positif de ma part.**
+> USDSGD ayant été retiré (remplacé par USOIL), ses anciens fichiers de bougies restaient sur le
+> disque : la surveillance les voyait vieillir et alertait sur un flux qu'on ne suit même plus.
+> Fichiers morts supprimés, et la surveillance **ignore désormais tout instrument qui n'est plus
+> publié par le cerveau** — un actif retiré ne peut plus déclencher d'alerte à vie.
+> Vérifié : 64 flux de bougies contrôlés, aucun problème. Rien touché côté trading.
+> **Au passage, ta question « on n'arrive pas à se connecter à l'application »** : le bot Telegram
+> répond normalement ; en revanche MT5 n'accepte **qu'une session à la fois** par mot de passe —
+> quand tu te connectes depuis le téléphone, le terminal du VPS est éjecté, et inversement (une
+> connexion depuis une autre adresse a bien été vue à 20h46). Solution : utiliser le **mot de passe
+> investisseur** (lecture seule) sur vos téléphones, ou un second compte démo pour vos essais.
+
 > **>>> 2026-07-20 (~21h00 UTC) : LE DÉSORDRE DES SIGNAUX ÉTAIT UN BUG — RÉPARÉ + ENVOI MIS EN RENDEZ-VOUS + TU RÈGLES TOUT TOI-MÊME + USOIL REMPLACE USDSGD.** (384 + 174 tests verts, EA 0 erreur, 16 charts)
 > **Ce que tu as signalé** : « des signaux sans cesse, des invalidations sans cesse, en même temps —
 > c'est du désordre, il n'y a plus de logique ».
