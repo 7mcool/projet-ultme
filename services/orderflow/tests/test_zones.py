@@ -36,3 +36,43 @@ def test_zone_mitigation_counts_touches():
     z = zn.find_order_blocks(OB_DEMAND, sw, direction=1)[0]
     after = series([(11, 12, 8.5, 11)])           # une bougie qui replonge dans la zone [9,12]
     assert zn.zone_mitigation(z, after) == 1
+
+
+def _bar(ts, o, h, l, c):
+    from orderflow.strategy.types import Bar
+    return Bar(ts=ts, open=o, high=h, low=l, close=c, volume=1.0)
+
+
+def test_manipulation_ne_tue_pas_la_zone():
+    """COURS (SMC §2) : « une casse AVEC LE CORPS dont la bougie suivante RÉINTÈGRE immédiatement
+    équivaut à une casse-mèche → à éviter aussi ». Le sweep de liquidité est ATTENDU par la méthode :
+    il ne doit pas invalider la zone. Seule une casse CONFIRMÉE la tue."""
+    from orderflow.strategy.types import Zone
+    from orderflow.strategy.zones import refresh_zone_status
+
+    def zone():
+        return Zone(symbol="EURUSDm", tf="H4", kind="OB", side="demand", proximal=1.1000,
+                    distal=1.0950, impulse_hi=1.1100, impulse_lo=1.0950, created_ts=100,
+                    formed_ts=100)
+
+    # 1) Sweep : clôture sous le distal PUIS réintégration → la zone SURVIT.
+    z = refresh_zone_status(zone(), [_bar(200, 1.098, 1.099, 1.0900, 1.0930),
+                                     _bar(300, 1.093, 1.1020, 1.0925, 1.1000)])
+    assert z.status != "invalidated"
+
+    # 2) Casse CONFIRMÉE : deux clôtures sous le distal, sans retour → zone morte.
+    z = refresh_zone_status(zone(), [_bar(200, 1.098, 1.099, 1.0900, 1.0930),
+                                     _bar(300, 1.093, 1.0935, 1.0880, 1.0900)])
+    assert z.status == "invalidated"
+
+    # 3) Mèche seule (clôture DANS la zone) → jamais une casse.
+    z = refresh_zone_status(zone(), [_bar(200, 1.100, 1.1005, 1.0900, 1.0990),
+                                     _bar(300, 1.099, 1.1010, 1.0985, 1.1005)])
+    assert z.status != "invalidated"
+
+    # 4) Vente (supply) : symétrique — sweep au-dessus puis réintégration → survit.
+    zs = Zone(symbol="EURUSDm", tf="H4", kind="OB", side="supply", proximal=1.1000,
+              distal=1.1050, impulse_hi=1.1050, impulse_lo=1.0900, created_ts=100, formed_ts=100)
+    zs = refresh_zone_status(zs, [_bar(200, 1.102, 1.1100, 1.1015, 1.1070),
+                                  _bar(300, 1.107, 1.1075, 1.0980, 1.1000)])
+    assert zs.status != "invalidated"

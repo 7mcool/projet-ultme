@@ -33,7 +33,9 @@ INSTRUMENTS: dict[str, Instrument] = {
     "NZDUSDm": Instrument("NZDUSDm", "fx", "price_action", "", 5, 1e-5, False),
     "USDCADm": Instrument("USDCADm", "fx", "price_action", "", 5, 1e-5, False),
     "USDCHFm": Instrument("USDCHFm", "fx", "price_action", "", 5, 1e-5, False),
-    "USDSGDm": Instrument("USDSGDm", "fx", "price_action", "", 5, 1e-5, False),
+    # 20/07 : USDSGDm retiré (demande utilisateur, paire peu suivie) et remplacé par le pétrole WTI.
+    # Nom broker vérifié en direct (BARS_USOILm_* exportés, 3 décimales, ex. 85.695).
+    "USOILm":  Instrument("USOILm", "commodity", "price_action", "", 3, 1e-3, False),
     "XAUUSDm": Instrument("XAUUSDm", "metal", "price_action", "", 2, 1e-2, False),
     "XAGUSDm": Instrument("XAGUSDm", "metal", "price_action", "", 3, 1e-3, False),
     "BTCUSDm": Instrument("BTCUSDm", "crypto", "order_flow", "BTC", 2, 1e-2, True),

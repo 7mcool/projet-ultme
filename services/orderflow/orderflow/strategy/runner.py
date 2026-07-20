@@ -47,8 +47,6 @@ log = logging.getLogger("orderflow.strategy")
 
 _pivots_cache: dict[str, dict] = {}   # derniers pivots par symbole (pour enrichir le message trade exécuté)
 _price_cache: dict[str, float] = {}   # dernier prix par symbole (pour évaluer TP/SL/expiration à la clôture)
-_signal_retry: dict[str, float] = {}  # zone_id → dernier ESSAI d'annonce Telegram raté (retry espacé, jamais perdu)
-_SIGNAL_RETRY_S = 60.0                # espacement mini des retries d'annonce (la boucle crypto tourne en 5 s)
 _news_held: set[str] = set()          # symboles dont un trade est actuellement RETENU par le kill-switch news
 _setup_cache: dict[str, dict] = {}    # symbole → {zone_id: Setup} : STABILISE le POI (ordres non re-posés à chaque clignotement)
 _placed_notified: set[str] = set()    # zone_ids déjà notifiés « ORDRE PLACÉ » (PERSISTÉ → pas de doublon au redémarrage)
@@ -58,6 +56,57 @@ _sources_obs: dict[str, dict] = {}    # symbole → {synergy, bars} : matière d
 _bias_obs: dict[str, dict] = {}       # symbole → {d1,h4,veto} : dit POURQUOI les autres symboles sont muets
 _news_hold: dict[str, tuple[float, str]] = {}   # symbole → (fin de fenêtre news, raison) : HYSTÉRÉSIS (LOT 2)
 _news_hold_logged: set[str] = set()   # symboles dont le maintien news est déjà journalisé (1 ligne/fenêtre)
+
+# ───────────────────── SIGNAUX D'ÉTUDE : RENDEZ-VOUS FIXES (décision utilisateur 20/07) ─────────────────────
+# Un setup NOUVEAU est enregistré et mesuré tout de suite, mais il n'est ENVOYÉ qu'à la prochaine
+# fenêtre — d'où cette file d'attente. Elle est persistée : un redémarrage entre la détection et le
+# rendez-vous ne doit pas faire disparaître une opportunité.
+_pending_signals: dict[str, dict] = {}   # zone_id → {symbol, score, stars, row_id, ts} en attente d'envoi
+# La fenêtre en cours : on ne tient le rendez-vous QU'UNE fois par occurrence (le cerveau boucle
+# toutes les 5 s ; sans ce garde-fou, la « fenêtre » redeviendrait un robinet).
+_window_state: dict = {"wid": "", "sent": 0, "summary_done": False}
+# Ce que le résumé de fenêtre aura à dire. Ces compteurs sont EXACTS (incrémentés d'un fait réel) et
+# ne sont remis à zéro que lorsque le résumé est effectivement LIVRÉ — jamais d'invention, jamais de
+# perte silencieuse.
+_window_counts: dict[str, int] = {"minor": 0, "invalidated": 0, "expired": 0, "terminated": 0}
+# DURÉE D'UNE FENÊTRE : 6 minutes. Choisie STRICTEMENT plus longue que la recartographie
+# (strategy_refresh_seconds = 300 s par défaut) : sinon un rendez-vous pourrait tomber entre deux
+# passes et être manqué. Assez courte, en revanche, pour rester un rendez-vous et non une plage.
+SIGNAL_WINDOW_MIN = 6
+
+
+def _parse_signal_windows(raw: str) -> list[tuple[int, int]]:
+    """« 00:05,04:05 » → [(0,5),(4,5)], en UTC, trié et dédoublonné. Une entrée illisible est
+    ignorée sans lever : un réglage mal tapé ne doit jamais rendre le cerveau muet."""
+    out: list[tuple[int, int]] = []
+    for part in (raw or "").replace(";", ",").split(","):
+        p = part.strip()
+        if not p:
+            continue
+        h, _, m = p.partition(":")
+        try:
+            hh, mm = int(h), int(m or 0)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= hh < 24 and 0 <= mm < 60 and (hh, mm) not in out:
+            out.append((hh, mm))
+    return sorted(out)
+
+
+def current_window(now_ts: float, raw_windows: str, duration_min: int = SIGNAL_WINDOW_MIN) -> str:
+    """Identifiant de la fenêtre EN COURS (« 2026-07-20T08:05 », UTC) ou "" hors fenêtre.
+    L'identifiant porte la date : deux rendez-vous du même horaire, à deux jours différents, sont
+    deux occurrences distinctes (le plafond et le résumé se réarment)."""
+    u = dt.datetime.fromtimestamp(float(now_ts), dt.timezone.utc)
+    span = max(1, int(duration_min)) * 60
+    for hh, mm in _parse_signal_windows(raw_windows):
+        base = u.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        # …et la même fenêtre ouverte la VEILLE : une fenêtre de 23:58 déborde sur le lendemain.
+        for start in (base, base - dt.timedelta(days=1)):
+            delta = (u - start).total_seconds()
+            if 0 <= delta < span:
+                return start.strftime("%Y-%m-%dT%H:%M")
+    return ""
 
 
 def _index_setups(setups: list, feed_ids: set[str], now_ts: float) -> None:
@@ -250,12 +299,41 @@ def _brain_overrides() -> dict:
         v = raw.get("strategy_max_aggregate_r")
         if isinstance(v, (int, float)) and 1.0 <= float(v) <= 10.0:
             data["strategy_max_aggregate_r"] = float(v)
+        # RENDEZ-VOUS DES SIGNAUX D'ÉTUDE (contrat partagé avec le bot : mêmes clés, mêmes bornes).
+        # Une valeur hors borne est IGNORÉE : on retombe sur le défaut config, jamais sur un réglage
+        # absurde qui rendrait le canal muet ou l'ouvrirait en grand par accident.
+        v = raw.get("strategy_signal_windows")
+        if isinstance(v, str) and 1 <= len(_parse_signal_windows(v)) <= 24:
+            data["strategy_signal_windows"] = v
+        v = raw.get("strategy_signal_max_per_window")
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= int(v) <= 20:
+            data["strategy_signal_max_per_window"] = int(v)
+        v = raw.get("strategy_signal_min_score")
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= int(v) <= 100:
+            data["strategy_signal_min_score"] = int(v)
+        v = raw.get("strategy_signal_quiet")
+        if isinstance(v, bool):
+            data["strategy_signal_quiet"] = int(v)
+        elif isinstance(v, (int, float)) and int(v) in (0, 1):
+            data["strategy_signal_quiet"] = int(v)
     except (OSError, ValueError, TypeError):
         pass
     if data != _brain_ov_cache["data"]:
         log.info("overrides cerveau appliqués (panneau ⚙️) : %s", data or "aucun (défauts)")
     _brain_ov_cache["data"] = data
     return data
+
+
+def _signal_settings() -> dict:
+    """Réglages du rendez-vous, override du bot PRIORITAIRE sur le défaut config (relu à chaud)."""
+    ov = _brain_overrides()
+    return {
+        "windows": str(ov.get("strategy_signal_windows", settings.strategy_signal_windows)),
+        "max_per_window": int(ov.get("strategy_signal_max_per_window",
+                                     settings.strategy_signal_max_per_window)),
+        "min_score": int(ov.get("strategy_signal_min_score", settings.strategy_signal_min_score)),
+        "quiet": int(ov.get("strategy_signal_quiet", settings.strategy_signal_quiet)),
+    }
 
 
 def _zone_live_enabled(bridge_dir: str) -> bool:
@@ -698,7 +776,11 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         _price_cache[symbol] = cur_px          # prix MT5 (échelle du setup) pour l'évaluation de clôture
     for s in setups:
         # CYCLE DE VIE : un setup = UNE opportunité. NOUVEAU → on l'envoie 1× ; sinon silencieux, sauf MISE À JOUR.
-        if lifecycle_mod.is_new(state, s):
+        # Un plan dont le stop est DÉJÀ franchi n'est pas une opportunité : ne pas l'annoncer
+        # (sinon : annonce → clôture « invalidé » → ré-annonce, la boucle du 20/07 20h).
+        if lifecycle_mod.plan_already_dead(s, cur_px):
+            continue
+        if lifecycle_mod.is_new(state, s, now_ts):
             inserted = await storage.insert_setup({
                 "setup_id": s.zone_id, "signal_dt": None, "symbol": s.symbol, "instrument_class": s.instrument_class,
                 "zone_id": s.zone_id, "tf": s.tf, "kind": s.kind, "side": s.side, "dir": s.direction,
@@ -708,50 +790,33 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                 "guard_reason": s.guard_reason, "fingerprint": s.fingerprint, "tag": s.tag,
                 "shadow": json.dumps(s.meta, ensure_ascii=False),
             })
-            # Le dédup Telegram, c'est le CYCLE DE VIE (signal_state.json), PAS la base : une ligne
-            # déjà persistée (état perdu, zone reformée le même jour) ne rend plus le signal muet.
-            if now_ts - _signal_retry.get(s.zone_id, 0.0) < _SIGNAL_RETRY_S:
-                continue                                             # envoi raté il y a <60 s → on retentera
-            _signal_retry[s.zone_id] = now_ts
-            # SEUIL IA (contrat L4) : décidé AVANT l'envoi, pour que le message d'étude puisse le
+            # SEUIL IA (contrat L4) : décidé DÈS LA DÉTECTION, pour que le message d'étude puisse le
             # dire en une ligne (« IA non sollicitée : … ») au lieu de laisser un silence.
-            ai_asked = ai_mod.should_ask(
+            s.meta["ai_asked"] = bool(ai_mod.should_ask(
                 (s.meta or {}).get("score100"), (s.meta or {}).get("stars"),
-                min_score=settings.strategy_ai_min_score, min_stars=settings.strategy_ai_min_stars)
-            s.meta["ai_asked"] = bool(ai_asked)
+                min_score=settings.strategy_ai_min_score, min_stars=settings.strategy_ai_min_stars))
             s.meta["ai_skip_reason"] = ai_mod.skip_reason(
                 (s.meta or {}).get("score100"), (s.meta or {}).get("stars"),
                 min_score=settings.strategy_ai_min_score, min_stars=settings.strategy_ai_min_stars)
-            # CONTRAT K2 — DEUX messages : d'abord le COURT (c'est lui qui porte le clavier, il doit
-            # arriver en premier et rester lisible d'un coup d'œil), puis le DÉTAILLÉ sans clavier.
-            # Les deux portent le MÊME horodatage : « 1/2 » et « 2/2 » d'un seul et même signal.
-            # L'annonce n'est consommée QUE si le COURT est livré : sans lui, pas de boutons, donc
-            # pas d'opportunité — on retentera plutôt que de la perdre.
-            delivered = await notify_mod.send(
-                notify_mod.format_signal_court(s, when_ts=now_ts),
-                reply_markup=notify_mod.signal_keyboard(s))                      # 📡 SIGNAL D'ÉTUDE + boutons
-            if not delivered:
-                log.warning("signal %s %s zone=%s NON livre — annonce PAS consommee (retry >=%.0fs)",
-                            s.symbol, s.direction, s.zone_id, _SIGNAL_RETRY_S)
-                continue                                             # un signal = UNE opportunité : jamais consommée à vide
-            _signal_retry.pop(s.zone_id, None)
-            # Le détail suit immédiatement. S'il échoue, le signal reste valide (le plan est déjà
-            # dans SIGNALS_INDEX.json et le court est parti) : on le journalise sans tout rejouer.
-            if not await notify_mod.send(
-                    notify_mod.format_signal_detail(s, auto_taken=s.zone_id in feed_ids,
-                                                    when_ts=now_ts, others=_bias_obs)):
-                log.warning("detail du signal %s zone=%s non livre (le message court est parti)",
-                            s.symbol, s.zone_id)
-            if inserted is not None and ai_asked:
-                _t = asyncio.create_task(
-                    _ai_followup(storage, s, inserted))              # analyse IA persistée en fond
-                _ai_tasks.add(_t); _t.add_done_callback(_ai_tasks.discard)  # réf. forte → pas de GC prématuré
+            # RENDEZ-VOUS : le setup est acté et MESURÉ tout de suite (base + cycle de vie), mais il
+            # n'est pas envoyé ici. Il entre en file d'attente et partira à la prochaine fenêtre,
+            # s'il est encore vivant, assez bon et parmi les meilleurs (cf. _flush_signal_window).
             lifecycle_mod.note_new(state, s, now_ts, cur_px)
-            log.info("signal NOUVEAU %s %s entry=%s stars=%s", s.symbol, s.direction, s.entry,
+            st_new = state.get(s.zone_id)
+            if st_new is not None:
+                st_new["sent"] = False              # rien n'a encore été dit à l'utilisateur
+            _pending_signals[s.zone_id] = {
+                "symbol": s.symbol, "score": int((s.meta or {}).get("score100") or 0),
+                "stars": int((s.meta or {}).get("stars") or 0), "row_id": inserted, "ts": now_ts,
+            }
+            log.info("signal EN ATTENTE de fenêtre %s %s entry=%s score=%s stars=%s",
+                     s.symbol, s.direction, s.entry, (s.meta or {}).get("score100"),
                      (s.meta or {}).get("stars"))
         else:
             lifecycle_mod.touch(state, s, now_ts)                    # toujours actif → on rafraîchit, silencieux
-            if lifecycle_mod.check_tp1(state, s, cur_px):            # MISE À JOUR : TP1 franchi
+            # MISE À JOUR : TP1 franchi. On ne la notifie QUE si le signal a réellement été envoyé —
+            # commenter le TP1 d'un plan que l'utilisateur n'a jamais vu serait du bruit pur.
+            if lifecycle_mod.check_tp1(state, s, cur_px) and (state.get(s.zone_id) or {}).get("sent"):
                 await notify_mod.send(notify_mod.format_update(
                     s.symbol, "🎯 Objectif 1 (TP1) franchi — info seulement : le TP de l'ordre reste FIX 1R (partiel/BE/trailing mesurés perdants, on ne touche pas)."))
                 log.info("signal MAJ TP1 %s", s.symbol)
@@ -817,6 +882,117 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             log.warning("v1 shadow %s: %s", symbol, type(e).__name__)
 
 
+def close_needs_own_message(closure: dict, placed: set) -> bool:
+    """Cette fin de vie mérite-t-elle son PROPRE message, ou part-elle dans le résumé de fenêtre ?
+
+    Règle (décision utilisateur 20/07) : le résumé remplace les clôtures unitaires, SAUF pour un
+    signal qui a été ANNONCÉ et dont l'ordre a été réellement PRIS sur la démo — l'utilisateur suit
+    ce plan-là, il doit savoir ce qui lui arrive. « Pris » = l'EA a journalisé la pose de l'ordre
+    (placed_notified), le seul fait vérifiable côté cerveau."""
+    return bool(closure.get("sent")) and bool(
+        closure.get("placed_notified") or closure.get("zone_id") in (placed or set()))
+
+
+async def _announce_signal(storage: Storage, state: dict, zone_id: str, item: dict,
+                           setup: Setup, now_ts: float) -> bool:
+    """Envoie UN signal d'étude : le court « 1/2 » (qui porte le clavier) PUIS le détail « 2/2 ».
+    Les deux partent en UN SEUL LOT (send_many) : rien ne peut s'intercaler entre eux, et ils
+    portent le même horodatage. Retourne False si le COURT n'est pas livré — sans lui il n'y a ni
+    boutons ni opportunité, donc le signal RESTE en attente (jamais consommé à vide)."""
+    court = notify_mod.format_signal_court(setup, when_ts=now_ts)
+    detail = notify_mod.format_signal_detail(
+        setup, auto_taken=bool((setup.meta or {}).get("feed_selected")),
+        when_ts=now_ts, others=_bias_obs)
+    results = await notify_mod.send_many([(court, notify_mod.signal_keyboard(setup)), (detail, None)])
+    if not results or not results[0]:
+        log.warning("signal %s zone=%s NON livre — il reste en attente du prochain rendez-vous",
+                    setup.symbol, zone_id)
+        return False
+    if len(results) < 2 or not results[1]:
+        # Le plan est déjà dans SIGNALS_INDEX.json et le court est parti : l'opportunité tient.
+        log.warning("detail du signal %s zone=%s non livre (le message court est parti)",
+                    setup.symbol, zone_id)
+    st = state.get(zone_id)
+    if st is not None:
+        st["sent"] = True                    # c'est CE drapeau qui autorise plus tard une clôture propre
+    row_id = item.get("row_id")
+    if row_id is not None and (setup.meta or {}).get("ai_asked"):
+        _t = asyncio.create_task(_ai_followup(storage, setup, row_id))   # analyse IA persistée en fond
+        _ai_tasks.add(_t); _t.add_done_callback(_ai_tasks.discard)       # réf. forte → pas de GC prématuré
+    log.info("signal ENVOYÉ %s %s entry=%s score=%s stars=%s", setup.symbol, setup.direction,
+             setup.entry, item.get("score"), item.get("stars"))
+    return True
+
+
+async def _flush_signal_window(storage: Storage, state: dict, now_ts: float) -> None:
+    """LE RENDEZ-VOUS. Hors fenêtre : rien ne part (les setups s'accumulent, mesurés en base).
+    Dans la fenêtre, UNE fois par occurrence : on envoie les MEILLEURS (score100 décroissant, puis
+    étoiles) dans la limite du plafond et au-dessus du seuil de qualité, puis UN résumé pour tout le
+    reste. Un envoi raté n'est pas consommé : le signal repart au rendez-vous suivant."""
+    cfg = _signal_settings()
+    wid = current_window(now_ts, cfg["windows"])
+    if not wid:
+        return                                    # hors fenêtre : le canal d'étude reste silencieux
+    if _window_state.get("wid") != wid:
+        _window_state.update({"wid": wid, "sent": 0, "summary_done": False})
+    if _window_state.get("summary_done"):
+        return                                    # rendez-vous déjà tenu pour cette occurrence
+
+    # 1) Ce qui est encore une opportunité réelle au moment du rendez-vous.
+    ready: list[dict] = []
+    for zid, item in list(_pending_signals.items()):
+        if zid not in state:
+            _pending_signals.pop(zid, None)       # déjà clôturé par le cycle de vie : plus rien à dire
+            continue
+        setup = _setup_cache.get(item.get("symbol") or "", {}).get(zid)
+        if setup is None:
+            continue                              # zone momentanément absente de la carte : on réessaiera
+        if lifecycle_mod.plan_already_dead(setup, _price_cache.get(setup.symbol)):
+            continue                              # stop déjà franchi : le cycle de vie va le clôturer
+        ready.append({"zid": zid, "setup": setup, "item": item,
+                      "score": int(item.get("score") or 0), "stars": int(item.get("stars") or 0),
+                      "ts": float(item.get("ts") or now_ts)})
+    # LES MEILLEURS D'ABORD : score /100 décroissant, puis étoiles, puis le plus ancien détecté.
+    ready.sort(key=lambda r: (-r["score"], -r["stars"], r["ts"]))
+
+    quiet = bool(cfg["quiet"])
+    slots = max(0, int(cfg["max_per_window"]) - int(_window_state.get("sent") or 0))
+    retenus = [] if quiet else [r for r in ready if r["score"] >= int(cfg["min_score"])][:slots]
+
+    envoyes: set[str] = set()
+    rates: set[str] = set()
+    for r in retenus:
+        if await _announce_signal(storage, state, r["zid"], r["item"], r["setup"], now_ts):
+            envoyes.add(r["zid"])
+            _window_state["sent"] = int(_window_state.get("sent") or 0) + 1
+        else:
+            rates.add(r["zid"])
+
+    # 2) Tout le reste : cartographié et mesuré, mais pas envoyé un par un → COMPTÉ, puis relâché.
+    for r in ready:
+        zid = r["zid"]
+        if zid in rates:
+            continue                              # échec réseau : on ne le compte pas, on le regarde revenir
+        _pending_signals.pop(zid, None)
+        if zid not in envoyes:
+            _window_counts["minor"] = _window_counts.get("minor", 0) + 1
+
+    _window_state["summary_done"] = True
+    if quiet:
+        # MODE SILENCIEUX : aucun signal d'étude, aucun résumé — la mesure, elle, n'a pas bougé.
+        log.info("fenêtre %s : mode SILENCIEUX — %d setups mesurés sans envoi", wid, len(ready))
+        return
+    resume = notify_mod.format_window_summary(_window_counts, others=_bias_obs, when_ts=now_ts)
+    if not resume:
+        return                                    # rien à signaler : on n'envoie pas un message vide
+    if await notify_mod.send(resume):
+        for k in _window_counts:
+            _window_counts[k] = 0                 # remis à zéro SEULEMENT une fois le résumé livré
+        log.info("résumé de fenêtre %s envoyé", wid)
+    else:
+        log.warning("résumé de fenêtre %s non livré — les comptes restent dus au prochain point", wid)
+
+
 async def main() -> None:
     if not settings.strategy_enabled:
         log.info("strategy_enabled=false — cerveau au repos.")
@@ -831,10 +1007,15 @@ async def main() -> None:
     lot_path = os.path.join(bd, "lot_warned.json")
     cache_path = os.path.join(bd, "setup_cache.json")
     cursor_path = os.path.join(bd, "ev_cursor.json")
+    pending_path = os.path.join(bd, "signal_pending.json")
     state = lifecycle_mod.load(state_path)
+    notify_mod.start_worker()                            # UNE file d'envoi : ordre d'arrivée garanti
     _placed_notified.update(_load_placed(placed_path))   # PERSISTÉ → pas de « ORDRE PLACÉ » en double au redémarrage
     _lot_warned.update(_load_placed(lot_path))           # idem « ordre non dimensionné » (finding #8)
     _setup_cache.update(_load_cache(cache_path))         # anti-churn survit au redémarrage (finding #1)
+    # File d'attente des signaux : un redémarrage entre la détection et le rendez-vous ne doit pas
+    # faire disparaître une opportunité déjà mesurée.
+    _pending_signals.update(lifecycle_mod.load(pending_path))
     _signals_index.update(signals_index_mod.load_index(bd))  # les boutons envoyés avant un redémarrage restent cliquables
     lifecycle_mod.refresh_seen(state, time.time())   # au démarrage : pas de clôture en masse
     close_grace_s = settings.strategy_signal_close_grace_min * 60
@@ -860,6 +1041,12 @@ async def main() -> None:
                     await process_symbol(storage, sym, state, now)
                 except Exception as e:  # noqa: BLE001 — une erreur symbole ne tue pas la boucle
                     log.warning("process %s: %s", sym, type(e).__name__)
+        # RENDEZ-VOUS DES SIGNAUX D'ÉTUDE : APRÈS la passe de tous les symboles, pour que « les
+        # meilleurs d'abord » se juge sur la photo complète du marché, pas symbole par symbole.
+        try:
+            await _flush_signal_window(storage, state, now)
+        except Exception as e:  # noqa: BLE001 — le rendez-vous ne doit jamais tuer la boucle
+            log.warning("fenetre d'envoi des signaux: %s", type(e).__name__)
         # REGISTRE DES SIGNAUX (contrat bot) : réécrit ENTIER à chaque cycle, purgé à 48 h.
         # Écriture atomique → le bot ne lit jamais un fichier à moitié écrit.
         try:
@@ -1010,13 +1197,23 @@ async def main() -> None:
                     k: v for k, v in c.items() if k not in ("zone_id", "reason")
                 }
                 continue
+            # EXCEPTION au résumé (lue AVANT les discard ci-dessous, qui effacent la preuve).
+            suivi = close_needs_own_message(c, _placed_notified)
             _setup_cache.get(c["symbol"], {}).pop(c["zone_id"], None)   # anti-churn : le POI ne le reverra plus → l'EA annule
             _placed_notified.discard(c["zone_id"])                      # un même zone_id réapparu pourra re-notifier « ORDRE PLACÉ »
             _lot_warned.discard(c["zone_id"])                          # idem pour l'alerte « ordre non dimensionné »
-            _signal_retry.pop(c["zone_id"], None)                      # zone finie → plus d'annonce due
+            _pending_signals.pop(c["zone_id"], None)                   # zone finie → plus d'envoi dû
             try:
-                await notify_mod.send(notify_mod.format_close(c["symbol"], c))
-                log.info("signal CLÔTURÉ %s raison=%s", c["symbol"], c.get("reason"))
+                if suivi:
+                    await notify_mod.send(notify_mod.format_close(c["symbol"], c))
+                else:
+                    # Tout le reste part dans le RÉSUMÉ de la prochaine fenêtre : c'est ce flot de
+                    # clôtures unitaires, mêlé aux nouveaux signaux, qui rendait le canal illisible.
+                    raison = str(c.get("reason") or "invalidated")
+                    cle = raison if raison in _window_counts else "invalidated"
+                    _window_counts[cle] = _window_counts.get(cle, 0) + 1
+                log.info("signal CLÔTURÉ %s raison=%s (message propre=%s)",
+                         c["symbol"], c.get("reason"), suivi)
             except Exception as e:  # noqa: BLE001
                 log.warning("notify close %s: %s", c.get("symbol"), type(e).__name__)
         lifecycle_mod.save(state_path, state)          # persiste l'état (survit aux redémarrages)
@@ -1024,6 +1221,7 @@ async def main() -> None:
         _save_placed(lot_path, _lot_warned)            # #8 : dédup « ordre non dimensionné » persistée
         _save_cache(cache_path, _setup_cache)          # #1 : anti-churn survit au redémarrage
         _save_int(cursor_path, ev_cursor)              # #4 : curseur ZONE_EVENTS persisté
+        lifecycle_mod.save(pending_path, _pending_signals)   # signaux qui attendent leur rendez-vous
         if do_refresh:
             last_refresh = now
             try:

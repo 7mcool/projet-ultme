@@ -190,7 +190,10 @@ void ZX_ExportTF(string sym,ENUM_TIMEFRAMES tf,string tfName,int nbars)
 // (le cerveau Python voit ainsi les 16 pour SIGNALER/mesurer, même si l'EA n'est attaché qu'à BTC/ETH).
 string ZX_ExtraSymbols()
 {
-   return "EURUSDm,GBPUSDm,USDJPYm,AUDUSDm,NZDUSDm,USDCADm,USDCHFm,USDSGDm,"
+   // 20/07 : USDSGDm retiré (demande utilisateur) et remplacé par le pétrole WTI. Si le broker ne
+   // cote pas USOILm, l'export saute proprement (ZX_ExportTF ignore un symbole sans historique) et
+   // il n'y aura simplement pas de BARS_USOILm_*.csv → c'est notre test d'existence.
+   return "EURUSDm,GBPUSDm,USDJPYm,AUDUSDm,NZDUSDm,USDCADm,USDCHFm,USOILm,"
           "XAUUSDm,XAGUSDm,BTCUSDm,ETHUSDm,USTECm,US500m,JP225m,AUS200m,DXY";
 }
 

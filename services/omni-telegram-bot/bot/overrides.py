@@ -18,7 +18,8 @@ from .config import settings
 
 _BOT_PATH = "data/bot_overrides.json"
 
-# clé -> (min, max) pour les numériques ; None = booléen ; liste = énumération
+# clé -> (min, max) pour les numériques ; None = booléen ; liste = énumération ;
+#        "hours" = créneaux "HH:MM,HH:MM…" (6 max) ; "hours:N" = idem avec N créneaux max.
 BOT_BOUNDS: dict = {
     "voice_brief_enabled": None,
     "voice_ai_narrative": None,
@@ -34,17 +35,64 @@ BOT_BOUNDS: dict = {
 BRAIN_BOUNDS: dict = {
     "strategy_cluster_max_positions": (1, 10),
     "strategy_max_aggregate_r": (1.0, 10.0),
+    # --- Envoi des signaux d'étude (contrat cerveau ↔ bot, relu à chaud par le runner) ---
+    # Les signaux ne partent plus en continu : rendez-vous fixes, les meilleurs d'abord.
+    "strategy_signal_windows": "hours:12",     # heures UTC "HH:MM,…" (1 à 12 créneaux)
+    "strategy_signal_max_per_window": (1, 20),
+    "strategy_signal_min_score": (0, 100),
+    "strategy_signal_quiet": (0, 1),           # 1 = aucun envoi, la mesure continue
 }
 
+# Réglages entiers (le reste des numériques est flottant) — sert au transtypage des saisies.
+INT_KEYS: frozenset = frozenset({
+    "strategy_cluster_max_positions",
+    "strategy_signal_max_per_window",
+    "strategy_signal_min_score",
+    "strategy_signal_quiet",
+})
 
-def _valid_hours(raw: str) -> bool:
-    parts = [p.strip() for p in str(raw).replace(";", ",").split(",") if p.strip()]
-    if not parts or len(parts) > 6:
-        return False
+_HOURS_MAX_DEFAULT = 6
+
+
+def is_hours_rule(rule) -> bool:
+    return isinstance(rule, str) and rule.split(":", 1)[0] == "hours"
+
+
+def hours_max(rule) -> int:
+    """Nombre de créneaux acceptés par une règle « hours » / « hours:N »."""
+    _, _, n = str(rule).partition(":")
+    return int(n) if n.isdigit() and int(n) > 0 else _HOURS_MAX_DEFAULT
+
+
+def normalize_hours(raw, max_slots: int = _HOURS_MAX_DEFAULT) -> str:
+    """« 8:5 , 12:05 » → « 08:05,12:05 » (doublons retirés, ordre chronologique).
+
+    Lève ValueError si un créneau est illisible, hors plage, ou s'il y en a trop / aucun :
+    c'est la SEULE porte d'entrée des heures saisies à la main.
+    """
+    txt = str(raw).replace(";", ",").replace(" ", ",")
+    parts = [p for p in (q.strip() for q in txt.split(",")) if p]
+    if not parts:
+        raise ValueError("aucun créneau : écris au moins une heure au format HH:MM")
+    slots: list[str] = []
     for p in parts:
-        h, _, m = p.partition(":")
-        if not (h.isdigit() and m.isdigit() and 0 <= int(h) < 24 and 0 <= int(m) < 60):
-            return False
+        h, sep, m = p.partition(":")
+        if not (sep and h.isdigit() and m.isdigit() and len(h) <= 2 and len(m) <= 2
+                and 0 <= int(h) < 24 and 0 <= int(m) < 60):
+            raise ValueError(f"créneau illisible : « {p} » (attendu HH:MM entre 00:00 et 23:59)")
+        slot = f"{int(h):02d}:{int(m):02d}"
+        if slot not in slots:
+            slots.append(slot)
+    if len(slots) > max_slots:
+        raise ValueError(f"{len(slots)} créneaux : {max_slots} au maximum")
+    return ",".join(sorted(slots))
+
+
+def _valid_hours(raw, max_slots: int = _HOURS_MAX_DEFAULT) -> bool:
+    try:
+        normalize_hours(raw, max_slots)
+    except ValueError:
+        return False
     return True
 
 
@@ -55,17 +103,27 @@ def _check(bounds: dict, key: str, value):
     if rule is None:
         if not isinstance(value, bool):
             raise ValueError("booléen attendu")
-    elif rule == "hours":
-        if not _valid_hours(value):
-            raise ValueError("format heures invalide (HH:MM,HH:MM)")
+    elif is_hours_rule(rule):
+        if not _valid_hours(value, hours_max(rule)):
+            raise ValueError(f"format heures invalide (HH:MM,HH:MM… — "
+                             f"{hours_max(rule)} créneaux max)")
     elif isinstance(rule, list):
         if value not in rule:
             raise ValueError("valeur hors énumération")
     else:
         lo, hi = rule
-        v = float(value)
+        try:
+            v = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"nombre attendu, entre {_num(lo)} et {_num(hi)}") from None
         if not (lo <= v <= hi):
-            raise ValueError(f"hors borne [{lo}-{hi}]")
+            raise ValueError(f"hors borne : entre {_num(lo)} et {_num(hi)}")
+
+
+def _num(x) -> str:
+    """Borne lisible : 10 plutôt que 10.0, 0.1 reste 0.1."""
+    f = float(x)
+    return str(int(f)) if f == int(f) else str(f)
 
 
 def _read(path: str) -> dict:

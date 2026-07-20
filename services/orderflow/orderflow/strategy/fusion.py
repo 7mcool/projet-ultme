@@ -79,6 +79,8 @@ def round_step(klass: str, digits: int) -> float:
         return 1000.0          # BTC : milliers
     if klass == "index":
         return 100.0
+    if klass == "commodity":
+        return 1.0             # pétrole : le dollar rond (85.00, 86.00) est le repère suivi
     if digits == 3:            # JPY (3 décimales)
         return 1.0             # figure = 1.000
     return 0.01               # majors 5 décimales : figure = 0.0100

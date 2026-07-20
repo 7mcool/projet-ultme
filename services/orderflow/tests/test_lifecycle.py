@@ -104,3 +104,33 @@ def test_persist_roundtrip(tmp_path):
     lifecycle.save(p, state)
     reloaded = lifecycle.load(p)
     assert "Z1" in reloaded and reloaded["Z1"]["symbol"] == "BTCUSDm"
+
+
+def test_pas_de_signal_mort_ne_ni_de_reannonce_immediate():
+    """INCIDENT 20/07 20h : 131 messages en 1 h — le même setup BTCUSD annoncé toutes les 8 s,
+    invalidé aussitôt (prix sous le stop), ré-annoncé au cycle suivant."""
+    from types import SimpleNamespace
+    from orderflow.strategy import lifecycle as lc
+
+    mort = SimpleNamespace(zone_id="BTCUSDm:M15:FVG:demand:65504:65456", direction="long",
+                           symbol="BTCUSDm", sl=65281.45, entry=65456.65, tp=65600.0, meta={})
+    assert lc.plan_already_dead(mort, 65173.97) is True      # prix SOUS le stop → rien à étudier
+    assert lc.plan_already_dead(mort, 65500.0) is False      # plan encore valable
+    assert lc.plan_already_dead(mort, None) is False         # prix inconnu → on n'invente pas
+
+    vente = SimpleNamespace(zone_id="Z2", direction="short", symbol="EURUSDm",
+                            sl=100.0, entry=98.0, tp=96.0, meta={})
+    assert lc.plan_already_dead(vente, 101.0) is True
+    assert lc.plan_already_dead(vente, 99.0) is False
+
+    lc._recent_closed.clear()
+    state = {}
+    now = 1_000_000.0
+    assert lc.is_new(state, mort, now) is True
+    lc.note_new(state, mort, now, None)
+    assert lc.is_new(state, mort, now) is False              # suivi → pas de doublon
+    lc.evaluate_closures(state, now + 10, lambda s: 65173.97, 1800.0)
+    assert mort.zone_id not in state
+    assert lc.is_new(state, mort, now + 20) is False         # clos il y a 10 s → PAS de ré-annonce
+    assert lc.is_new(state, mort, now + 10 + lc.REANNOUNCE_COOLDOWN_S + 1) is True
+    lc._recent_closed.clear()

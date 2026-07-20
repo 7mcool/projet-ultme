@@ -1,11 +1,17 @@
 """⚙️ Réglages SYSTÈME depuis Telegram (ADMIN seulement) — l'autonomie sans l'assistant.
 
-Trois familles, trois mécanismes :
+Quatre familles, trois mécanismes :
 - Interrupteurs (exécution, v1, pont, arrêt d'urgence) → action SET du pont SIGNÉ (même
   sécurité que le trading manuel : signature, anti-rejeu, verrou démo, double confirmation).
 - Risque & plafonds → BRAIN_OVERRIDES.json (le cerveau le relit à chaud, bornes strictes).
-- Briefs vocaux / voix → overrides bot persistés, appliqués immédiatement.
+- 📡 Envoi des signaux (fenêtres, plafond par fenêtre, seuil de qualité, silence) → idem.
+- Briefs vocaux / voix / rappel trades → overrides bot persistés, appliqués immédiatement.
 Chaque changement est notifié en clair (traçabilité).
+
+TOUT réglage chiffré ou horaire a, en plus des raccourcis, un bouton ✍️ « Saisir ma valeur »
+qui ouvre une saisie texte bornée (demande utilisateur du 20/07 : « je veux SAISIR MES MODIFS…
+être INDÉPENDANT »). La description, les bornes et la validation vivent dans bot/settings_ui.py
+— module pur, testé sans aiogram ; ici on ne fait qu'afficher et acheminer.
 """
 from __future__ import annotations
 
@@ -19,7 +25,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from .. import keyboards, mt5_bridge, overrides, texts
+from .. import keyboards, mt5_bridge, overrides, settings_ui, texts
 from ..config import settings
 from .common import safe_edit
 
@@ -28,6 +34,11 @@ router = Router()
 
 class EmergencyStop(StatesGroup):
     confirm = State()
+
+
+class FreeValue(StatesGroup):
+    """✍️ Saisie LIBRE d'un réglage : l'utilisateur tape sa valeur, on valide, on écrit."""
+    value = State()
 
 
 def _is_admin(uid: int) -> bool:
@@ -48,6 +59,7 @@ def _menu() -> object:
     b = InlineKeyboardBuilder()
     b.button(text="🔌 Interrupteurs", callback_data="sys:switches")
     b.button(text="🛡️ Risque & plafonds", callback_data="sys:risk")
+    b.button(text="📡 Envoi des signaux", callback_data="sys:signals")
     b.button(text="🎙️ Briefs & voix", callback_data="sys:voice")
     b.button(text="⬅️ Retour", callback_data="menu:main")
     b.adjust(1)
@@ -68,7 +80,10 @@ async def _show_root(target, uid: int) -> None:
         f"• v1 archivée (LEGACY_OFF) : {_switch_state('LEGACY_OFF')}\n"
         f"• Pont manuel (TG_CMD_ON) : {_switch_state('TG_CMD_ON')}\n"
         f"• Arrêt d'urgence (CLOSE_ALL) : {_switch_state('CLOSE_ALL')}\n\n"
-        "Chaque bascule passe par le pont signé et te sera confirmée."
+        f"• 📡 Envoi des signaux : {texts.esc(settings_ui.format_value('strategy_signal_windows'))} "
+        f"UTC · {texts.esc(settings_ui.format_value('strategy_signal_max_per_window'))} par fenêtre\n\n"
+        "Chaque bascule passe par le pont signé et te sera confirmée.\n"
+        "<i>Dans chaque rubrique, ✍️ « Saisir ma valeur » te laisse écrire toi-même.</i>"
     )
     if isinstance(target, CallbackQuery):
         await safe_edit(target, txt, _menu())
@@ -78,12 +93,14 @@ async def _show_root(target, uid: int) -> None:
 
 
 @router.message(Command("systeme"))
-async def cmd_system(message: Message) -> None:
+async def cmd_system(message: Message, state: FSMContext) -> None:
+    await state.clear()          # sortie propre d'une saisie abandonnée (même patron que /trading)
     await _show_root(message, message.from_user.id)
 
 
 @router.callback_query(F.data == "menu:system")
-async def cb_system(cq: CallbackQuery) -> None:
+async def cb_system(cq: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
     await _show_root(cq, cq.from_user.id)
 
 
@@ -206,6 +223,39 @@ async def msg_estop(message: Message, state: FSMContext) -> None:
     )
 
 
+# --- Écrans de réglages : raccourcis EN BOUTONS + ✍️ SAISIE LIBRE pour chaque valeur --------
+#
+# Aucun réglage n'est « à prendre ou à laisser » : à côté des raccourcis, chaque réglage a son
+# bouton ✍️ qui ouvre une saisie texte bornée (demande 20/07 : « je veux être INDÉPENDANT »).
+# Les callbacks ne portent qu'un CODE court et un INDEX de raccourci (budget 64 octets).
+
+def _group_kb(group: str) -> object:
+    b = InlineKeyboardBuilder()
+    sizes: list[int] = []
+    for key in settings_ui.GROUPS[group].keys:
+        spec = settings_ui.SPECS[key]
+        for i in range(len(spec.presets)):
+            b.button(text=settings_ui.preset_label(key, i),
+                     callback_data=f"sysp:{spec.code}:{i}")
+        b.button(text=f"✍️ Saisir ma valeur — {spec.short}", callback_data=f"sysi:{spec.code}")
+        sizes += [1] * (len(spec.presets) + 1)
+    b.button(text="⬅️ Retour", callback_data="menu:system")
+    sizes.append(1)
+    b.adjust(*sizes)
+    return b.as_markup()
+
+
+_RISK_NOTE = ("<i>Le plafond « à réduire progressivement quand tout ira bien » — ta décision "
+              "consignée.</i>")
+
+# Rubrique → callback de son écran (retour après une saisie libre).
+_GROUP_CB = {"risk": "sys:risk", "signals": "sys:signals", "voice": "sys:voice"}
+
+
+async def _show_group(cq: CallbackQuery, group: str, extra: str = "") -> None:
+    await safe_edit(cq, settings_ui.render_group(group, extra), _group_kb(group))
+
+
 # --- 🛡️ Risque & plafonds (BRAIN_OVERRIDES, relu à chaud par le cerveau) -------------------
 
 @router.callback_query(F.data == "sys:risk")
@@ -213,26 +263,18 @@ async def cb_risk(cq: CallbackQuery) -> None:
     if not _is_admin(cq.from_user.id):
         await cq.answer("Réservé admin.", show_alert=True)
         return
-    cur = overrides.brain_all()
-    b = InlineKeyboardBuilder()
-    for v in ("2", "4", "6", "10"):
-        b.button(text=f"Positions max : {v}", callback_data=f"sysv:brain:strategy_cluster_max_positions:{v}")
-    for v in ("4", "6", "10"):
-        b.button(text=f"Plafond risque : {v}%", callback_data=f"sysv:brain:strategy_max_aggregate_r:{v}")
-    for v in ("0.25", "0.5", "1.0"):
-        b.button(text=f"Risque manuel défaut : {v}%", callback_data=f"sysv:bot:manual_risk_default:{v}")
-    b.button(text="⬅️ Retour", callback_data="menu:system")
-    b.adjust(2, 2, 3, 3, 1)
-    await safe_edit(
-        cq,
-        "🛡️ <b>Risque & plafonds</b>\n\n"
-        f"• Positions simultanées max (remplies) : <b>{cur.get('strategy_cluster_max_positions', 'défaut (4)')}</b>\n"
-        f"• Plafond de risque total rempli : <b>{cur.get('strategy_max_aggregate_r', 'défaut (10)')}%</b>\n"
-        f"• Risque par défaut des prises manuelles : <b>{overrides.bot_get('manual_risk_default', 0.5)}%</b>\n\n"
-        "<i>Appliqué à chaud par le cerveau au cycle suivant (≤ 1 min). Le plafond « à réduire "
-        "progressivement quand tout ira bien » — ta décision consignée.</i>",
-        b.as_markup(),
-    )
+    await _show_group(cq, "risk", _RISK_NOTE)
+    await cq.answer()
+
+
+# --- 📡 Envoi des signaux (contrat cerveau : fenêtres, plafond, qualité, silence) -----------
+
+@router.callback_query(F.data == "sys:signals")
+async def cb_signals(cq: CallbackQuery) -> None:
+    if not _is_admin(cq.from_user.id):
+        await cq.answer("Réservé admin.", show_alert=True)
+        return
+    await _show_group(cq, "signals")
     await cq.answer()
 
 
@@ -243,17 +285,19 @@ async def cb_voice_cfg(cq: CallbackQuery) -> None:
     if not _is_admin(cq.from_user.id):
         await cq.answer("Réservé admin.", show_alert=True)
         return
-    hours = overrides.bot_get("voice_brief_hours", settings.voice_brief_hours)
+    await _show_voice(cq)
+    await cq.answer()
+
+
+async def _show_voice(cq: CallbackQuery) -> None:
+    """Rendu SEUL (sans accuser réception) : réutilisable après une saisie déjà acquittée."""
     enabled = overrides.bot_get("voice_brief_enabled", settings.voice_brief_enabled)
     ai_on = overrides.bot_get("voice_ai_narrative", settings.voice_ai_narrative)
     voice = overrides.bot_get("voice_tts_voice", settings.voice_tts_voice)
-    tr_hours = overrides.bot_get("trades_report_hours", settings.trades_report_hours)
     tr_on = overrides.bot_get("trades_report_enabled", settings.trades_report_enabled)
     b = InlineKeyboardBuilder()
     b.button(text=("🔕 Couper les briefs auto" if enabled else "🔔 Activer les briefs auto"),
              callback_data=f"sysv:bot:voice_brief_enabled:{'false' if enabled else 'true'}")
-    for h in ("07:00,13:00,20:00", "07:00,20:00", "08:00,13:00,20:00"):
-        b.button(text=f"Heures : {h.replace(',', ' · ')}", callback_data=f"sysv:bot:voice_brief_hours:{h}")
     b.button(text="Voix : Vivienne (recommandée)",
              callback_data="sysv:bot:voice_tts_voice:fr-FR-VivienneMultilingualNeural")
     b.button(text="Voix : Denise", callback_data="sysv:bot:voice_tts_voice:fr-FR-DeniseNeural")
@@ -262,34 +306,155 @@ async def cb_voice_cfg(cq: CallbackQuery) -> None:
     # 📋 Rappel écrit « trades + compte » : créneau INDÉPENDANT du brief vocal.
     b.button(text=("🔕 Couper le rappel trades" if tr_on else "🔔 Activer le rappel trades"),
              callback_data=f"sysv:bot:trades_report_enabled:{'false' if tr_on else 'true'}")
-    for h in ("07:00", "06:30", "07:00,20:00"):
-        b.button(text=f"Rappel trades : {h.replace(',', ' · ')}",
-                 callback_data=f"sysv:bot:trades_report_hours:{h}")
+    sizes = [1, 2, 1, 1]
+    # Heures (briefs + rappel) : raccourcis ET saisie libre, comme partout ailleurs.
+    for key in settings_ui.GROUPS["voice"].keys:
+        spec = settings_ui.SPECS[key]
+        for i, val in enumerate(spec.presets):
+            b.button(text=f"{spec.short} : {val.replace(',', ' · ')}",
+                     callback_data=f"sysp:{spec.code}:{i}")   # heures : lisibles telles quelles
+        b.button(text=f"✍️ Saisir mes heures — {spec.short}", callback_data=f"sysi:{spec.code}")
+        sizes += [1] * (len(spec.presets) + 1)
     b.button(text="⬅️ Retour", callback_data="menu:system")
-    b.adjust(1, 1, 1, 1, 2, 1, 1, 1, 1, 1)
-    await safe_edit(
-        cq,
-        "🎙️ <b>Briefs & voix</b>\n\n"
-        f"• Briefs automatiques : {'🟢 activés' if enabled else '🔴 coupés'} · heures {texts.esc(hours)}\n"
-        f"• Voix : {texts.esc(voice.split('-')[-1].replace('MultilingualNeural', '').replace('Neural', ''))}\n"
+    sizes.append(1)
+    b.adjust(*sizes)
+    voice_name = voice.split("-")[-1].replace("MultilingualNeural", "").replace("Neural", "")
+    extra = (
+        f"• Briefs automatiques : {'🟢 activés' if enabled else '🔴 coupés'}\n"
+        f"• Voix : {texts.esc(voice_name)}\n"
         f"• Brief rédigé par l'IA : {'🟢 oui' if ai_on else '🔴 non (texte type)'}\n"
-        f"• 📋 Rappel « trades + compte » : {'🟢 activé' if tr_on else '🔴 coupé'} · "
-        f"heures {texts.esc(tr_hours)} <i>(créneau séparé du vocal)</i>\n\n"
-        "<i>Appliqué immédiatement, sans redémarrage.</i>",
-        b.as_markup(),
+        f"• 📋 Rappel « trades + compte » : {'🟢 activé' if tr_on else '🔴 coupé'} "
+        f"<i>(créneau séparé du vocal)</i>"
     )
+    await safe_edit(cq, settings_ui.render_group("voice", extra), b.as_markup())
+
+
+# --- ✍️ SAISIE LIBRE : raccourci (sysp:) ou valeur tapée à la main (sysi: → FSM) ------------
+
+def _abort_kb() -> object:
+    b = InlineKeyboardBuilder()
+    b.button(text="🚫 Annuler la saisie", callback_data="sysi:cancel")
+    return b.as_markup()
+
+
+async def _back_to_group(cq: CallbackQuery, group: str) -> None:
+    """Retour à l'écran d'origine. On NE ré-accuse PAS réception : cq.answer() a déjà été
+    appelé par l'action, et Telegram refuse la seconde réponse au même callback."""
+    if group == "voice":
+        await _show_voice(cq)
+    else:
+        await _show_group(cq, group if group in settings_ui.GROUPS else "risk",
+                          _RISK_NOTE if group == "risk" else "")
+
+
+@router.callback_query(F.data.startswith("sysp:"))
+async def cb_preset(cq: CallbackQuery) -> None:
+    """Raccourci : le callback ne porte qu'un code + un index, la valeur vient des SPECS."""
+    if not _is_admin(cq.from_user.id):
+        await cq.answer("Réservé admin.", show_alert=True)
+        return
+    try:
+        _, code, index = cq.data.split(":", 2)
+    except ValueError:
+        await cq.answer("Bouton illisible.", show_alert=True)
+        return
+    key = settings_ui.by_code(code)
+    raw = settings_ui.preset(key, index) if key else None
+    if raw is None:
+        await cq.answer("Ce raccourci n'existe plus.", show_alert=True)
+        return
+    try:
+        settings_ui.set_from_text(key, raw)
+    except (ValueError, OSError) as exc:
+        await cq.answer(f"Refusé : {exc}", show_alert=True)
+        return
+    await cq.answer("✅ Appliqué")
+    await _back_to_group(cq, settings_ui.group_of(key))
+
+
+@router.callback_query(F.data == "sysi:cancel")
+async def cb_input_cancel(cq: CallbackQuery, state: FSMContext) -> None:
+    if not _is_admin(cq.from_user.id):
+        await cq.answer("Réservé admin.", show_alert=True)
+        return
+    data = await state.get_data()
+    await state.clear()
+    await cq.answer("Saisie annulée — rien n'a été modifié.")
+    key = data.get("sysi_key")
+    await _back_to_group(cq, settings_ui.group_of(key) if key in settings_ui.SPECS else "risk")
+
+
+@router.callback_query(F.data.startswith("sysi:"))
+async def cb_input_open(cq: CallbackQuery, state: FSMContext) -> None:
+    if not _is_admin(cq.from_user.id):
+        await cq.answer("Réservé admin.", show_alert=True)
+        return
+    key = settings_ui.by_code(cq.data.split(":", 1)[1])
+    if key is None:
+        await cq.answer("Réglage inconnu.", show_alert=True)
+        return
+    await state.set_state(FreeValue.value)
+    await state.update_data(sysi_key=key)
+    await cq.message.answer(settings_ui.prompt(key), reply_markup=_abort_kb())
     await cq.answer()
 
 
+@router.message(FreeValue.value, F.text & ~F.text.startswith("/"))
+async def msg_free_value(message: Message, state: FSMContext) -> None:
+    # Droits RE-VÉRIFIÉS à la saisie : ils ont pu tomber depuis l'ouverture de l'écran.
+    if not _is_admin(message.from_user.id):
+        await state.clear()
+        return
+    data = await state.get_data()
+    key = data.get("sysi_key")
+    if key not in settings_ui.SPECS:
+        await state.clear()
+        await message.answer("Saisie perdue (bot redémarré). Rouvre ⚙️ Réglages système.",
+                             reply_markup=_menu())
+        return
+    spec = settings_ui.SPECS[key]
+    try:
+        value = settings_ui.set_from_text(key, message.text)
+    except ValueError as exc:
+        # Refus = on RESTE dans la saisie, rien n'est écrit, les bornes sont rappelées.
+        await message.answer(
+            f"🚫 {texts.esc(str(exc))}\n\n"
+            f"Réessaie (exemple : <code>{texts.esc(spec.example)}</code>), "
+            "ou touche « 🚫 Annuler la saisie ».",
+            reply_markup=_abort_kb())
+        return
+    except OSError as exc:
+        await state.clear()
+        await message.answer(f"🚫 Écriture impossible : {texts.esc(str(exc))}",
+                             reply_markup=_menu())
+        return
+    await state.clear()
+    where = ("le cerveau l'applique au cycle suivant (≤ 1 min)" if spec.store == "brain"
+             else "appliqué immédiatement")
+    group = settings_ui.group_of(key)
+    b = InlineKeyboardBuilder()
+    b.button(text="⬅️ Revoir la rubrique", callback_data=_GROUP_CB[group])
+    b.button(text="⚙️ Réglages système", callback_data="menu:system")
+    b.adjust(1)
+    await message.answer(
+        f"✅ <b>{spec.label}</b> = "
+        f"<code>{texts.esc(str(value))}{spec.unit}</code>\n"
+        f"<i>Ta valeur, {where}.</i>",
+        reply_markup=b.as_markup())
+
+
 # --- Application générique des valeurs sysv:{store}:{clé}:{valeur} --------------------------
+# (interrupteurs booléens et voix ; les réglages chiffrés/horaires passent par sysp:/sysi:)
 
 def _cast(store: str, key: str, raw: str):
     if raw in ("true", "false"):
         return raw == "true"
+    if key in settings_ui.SPECS:            # même validation que la saisie libre
+        return settings_ui.parse(key, raw)
     bounds = overrides.BOT_BOUNDS if store == "bot" else overrides.BRAIN_BOUNDS
     rule = bounds.get(key)
     if isinstance(rule, tuple):
-        return int(raw) if key == "strategy_cluster_max_positions" else float(raw)
+        return int(raw) if key in overrides.INT_KEYS else float(raw)
     return raw
 
 
@@ -298,7 +463,11 @@ async def cb_apply(cq: CallbackQuery) -> None:
     if not _is_admin(cq.from_user.id):
         await cq.answer("Réservé admin.", show_alert=True)
         return
-    _, store, key, raw = cq.data.split(":", 3)
+    try:
+        _, store, key, raw = cq.data.split(":", 3)
+    except ValueError:
+        await cq.answer("Bouton illisible.", show_alert=True)
+        return
     try:
         value = _cast(store, key, raw)
         if store == "bot":
@@ -309,7 +478,9 @@ async def cb_apply(cq: CallbackQuery) -> None:
         await cq.answer(f"Refusé : {exc}", show_alert=True)
         return
     await cq.answer("✅ Appliqué")
-    if key.startswith("voice") or key.startswith("trades_report"):
-        await cb_voice_cfg(cq)
+    if key in settings_ui.SPECS:
+        await _back_to_group(cq, settings_ui.group_of(key))
+    elif key.startswith("voice") or key.startswith("trades_report"):
+        await _show_voice(cq)                # pas de second cq.answer() (Telegram le refuse)
     else:
-        await cb_risk(cq)
+        await _show_group(cq, "risk", _RISK_NOTE)

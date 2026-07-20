@@ -39,8 +39,27 @@ def _tp1(setup) -> float | None:
         return None
 
 
-def is_new(state: dict, setup) -> bool:
-    return setup.zone_id not in state
+_recent_closed: dict[str, float] = {}     # zone_id → ts de clôture (anti ré-annonce immédiate)
+REANNOUNCE_COOLDOWN_S = 3600.0            # 1 h : une idée close ne revient pas dans la minute
+
+
+def plan_already_dead(setup, cur_price) -> bool:
+    """Le stop du plan est-il DÉJÀ franchi par le prix courant ? Alors il n'y a rien à étudier :
+    l'annoncer produirait un signal mort-né, aussitôt clôturé « invalidé » (boucle du 20/07 : 131
+    messages en une heure sur BTCUSD). Prix inconnu = on n'invente rien, on laisse passer."""
+    if cur_price is None or setup.sl is None:
+        return False
+    return (cur_price <= setup.sl) if setup.direction == "long" else (cur_price >= setup.sl)
+
+
+def is_new(state: dict, setup, now_ts: float | None = None) -> bool:
+    if setup.zone_id in state:
+        return False
+    if now_ts is not None:
+        closed_at = _recent_closed.get(setup.zone_id)
+        if closed_at is not None and now_ts - closed_at < REANNOUNCE_COOLDOWN_S:
+            return False                  # même idée close il y a peu : on ne la re-sonne pas
+    return True
 
 
 def note_new(state: dict, setup, now_ts: float, cur_price=None) -> None:
@@ -115,5 +134,9 @@ def evaluate_closures(state: dict, now_ts: float, price_of, grace_s: float) -> l
             reason = "invalidated"                                # disparu de la détection
         if reason:
             closed.append({"zone_id": zid, "reason": reason, **st})
+            _recent_closed[zid] = now_ts          # anti ré-annonce immédiate (cf. is_new)
             del state[zid]
+    # purge : on ne garde la mémoire des clôtures que le temps du cooldown
+    for zid in [k for k, t in _recent_closed.items() if now_ts - t > REANNOUNCE_COOLDOWN_S * 2]:
+        _recent_closed.pop(zid, None)
     return closed

@@ -7,6 +7,7 @@ Ancrage honnête : tag obligatoire, pas un conseil.
 """
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import logging
@@ -568,6 +569,42 @@ def format_close(symbol: str, info: dict) -> str:
             f"ℹ️ Fin de suivi. Un nouveau signal ne partira que si un NOUVEAU setup apparaît.")
 
 
+def format_window_summary(counts: dict, others: dict | None = None,
+                          when_ts: float | None = None) -> str:
+    """RÉSUMÉ DE FENÊTRE : UN message qui dit ce qui n'a PAS fait l'objet d'un message unitaire.
+
+    POURQUOI : l'utilisateur recevait des signaux et des invalidations en continu, souvent les deux
+    en même temps — impossible d'étudier quoi que ce soit. Les setups mineurs et les fins de vie ne
+    méritent pas un message chacun ; ils méritent un COMPTE EXACT, une fois par rendez-vous.
+    Rien n'est inventé : chaque nombre vient d'un compteur du cerveau. Si tous les compteurs sont à
+    zéro, on ne dit RIEN (un « rien à signaler » toutes les 4 h serait du bruit de plus).
+    `others` = photo de biais des symboles → la ligne factuelle sur les instruments muets."""
+    mineurs = int(counts.get("minor") or 0)
+    invalides = int(counts.get("invalidated") or 0)
+    expires = int(counts.get("expired") or 0)
+    termines = int(counts.get("terminated") or 0)
+    if not (mineurs or invalides or expires or termines):
+        return ""
+    lignes = [f"🗓️ <b>POINT DE {_fr_when(when_ts)}</b> — ce qui n'a pas été envoyé un par un"]
+    if mineurs:
+        lignes.append(f"   • 🗺️ <b>{mineurs}</b> setup(s) cartographié(s) mais NON envoyé(s) "
+                      "(sous le seuil de qualité, ou hors des meilleurs du rendez-vous) — "
+                      "enregistrés et mesurés, consultables dans /signaux.")
+    if invalides:
+        lignes.append(f"   • 🚫 <b>{invalides}</b> idée(s) invalidée(s) depuis le dernier point "
+                      "(stop/zone cassé, ou zone disparue de la carte).")
+    if expires:
+        lignes.append(f"   • ⌛ <b>{expires}</b> idée(s) expirée(s) (fenêtre de validité écoulée).")
+    if termines:
+        lignes.append(f"   • 🏁 <b>{termines}</b> idée(s) menée(s) à l'objectif.")
+    muets = format_others_line(others)
+    if muets:
+        lignes.append(muets)
+    lignes.append("ℹ️ Les signaux à étudier partent aux rendez-vous fixes. Les TRADES (ordre placé, "
+                  "exécuté, clôturé) restent notifiés immédiatement.")
+    return "\n".join(lignes)
+
+
 _OTYPE_FR = {
     "BUY_LIMIT":  "🟢 ordre LIMITE d'achat (on attend un repli du prix)",
     "BUY_STOP":   "🟢 ordre STOP d'achat (on attend une cassure haussière)",
@@ -670,11 +707,9 @@ def format_calendar(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-async def send(text: str, reply_markup: dict | None = None) -> bool:
-    """reply_markup : clavier inline optionnel (JSON Telegram). Les signaux portent un bouton
-    « prendre ce plan » — le callback est traité par le bot interactif (MÊME token, il polle).
-    Retourne True si AU MOINS un destinataire a accepté le message : un signal = UNE
-    opportunité, l'appelant ne doit consommer l'annonce que sur True."""
+async def _post(text: str, reply_markup: dict | None = None) -> bool:
+    """ENVOI RÉEL d'UN message (le réseau, rien d'autre). Retourne True si AU MOINS un destinataire
+    a accepté : un signal = UNE opportunité, l'appelant ne consomme l'annonce que sur True."""
     token = settings.strategy_telegram_bot_token
     chats = settings.strategy_telegram_chat_ids
     if not token or not chats:
@@ -704,6 +739,119 @@ async def send(text: str, reply_markup: dict | None = None) -> bool:
                 detail = f" HTTP {r.status_code} {r.text[:200]}" if r is not None else ""
                 log.warning("Telegram envoi echoue chat=%s: %s%s", chat, type(e).__name__, detail)
     return delivered
+
+
+# ─────────────────────────── FILE D'ATTENTE D'ENVOI (ordre garanti) ───────────────────────────
+# POURQUOI : les envois partent de plusieurs endroits en concurrence (boucle principale, tâches IA
+# fire-and-forget, événements d'ordres de l'EA). Chacun ouvrait sa propre connexion HTTP : l'ordre
+# d'ARRIVÉE dans Telegram n'était alors garanti par personne, d'où l'entrelacement constaté (le
+# détail « 2/2 » d'un signal arrivant après le court « 1/2 » d'un autre symbole). Ici, TOUT passe
+# par UNE file et UN worker qui envoie en SÉRIE, dans l'ordre d'arrivée.
+_queue: "asyncio.Queue | None" = None      # file unique (None = pas de worker → envoi direct)
+_worker: "asyncio.Task | None" = None      # le worker qui vide la file
+_worker_loop = None                        # boucle asyncio propriétaire du worker (fail-safe tests)
+
+
+def _normalize(message) -> tuple[str, dict | None]:
+    """Accepte « texte », (texte, clavier) ou {"text":…, "reply_markup":…}."""
+    if isinstance(message, str):
+        return message, None
+    if isinstance(message, dict):
+        return str(message.get("text") or ""), message.get("reply_markup")
+    seq = list(message)
+    return str(seq[0] if seq else ""), (seq[1] if len(seq) > 1 else None)
+
+
+async def _pump(queue: "asyncio.Queue") -> None:
+    """UN seul worker : il prend les lots dans l'ordre et les envoie en SÉRIE. Un lot (send_many)
+    est envoyé d'un bloc — rien ne peut s'intercaler entre le « 1/2 » et le « 2/2 » d'un signal.
+    Le worker ne meurt JAMAIS d'une erreur d'envoi : il répond False à l'appelant et continue."""
+    while True:
+        msgs, fut = await queue.get()
+        results: list[bool] = []
+        try:
+            for text, markup in msgs:
+                results.append(await _post(text, markup))
+        except asyncio.CancelledError:
+            results += [False] * (len(msgs) - len(results))
+            if not fut.done():
+                fut.set_result(results)          # jamais d'appelant abandonné en attente
+            queue.task_done()
+            raise
+        except Exception as e:  # noqa: BLE001 — un message cassé ne doit pas figer toute la file
+            log.warning("file d'envoi Telegram : lot abandonne (%s)", type(e).__name__)
+            results += [False] * (len(msgs) - len(results))
+        if not fut.done():
+            fut.set_result(results)
+        queue.task_done()
+
+
+def start_worker() -> None:
+    """Démarre le worker d'envoi (à appeler UNE fois depuis la boucle du cerveau).
+    Idempotent : rappelé sur la même boucle, il ne crée pas un second worker."""
+    global _queue, _worker, _worker_loop
+    loop = asyncio.get_running_loop()
+    if _worker is not None and not _worker.done() and _worker_loop is loop:
+        return
+    _queue = asyncio.Queue()
+    _worker_loop = loop
+    _worker = loop.create_task(_pump(_queue))
+    log.info("file d'envoi Telegram demarree (ordre d'arrivee garanti)")
+
+
+async def stop_worker(drain: bool = True) -> None:
+    """Arrête le worker. `drain` : on attend que la file soit VIDE avant de couper — un message
+    déjà accepté ne doit pas disparaître avec le worker."""
+    global _queue, _worker, _worker_loop
+    worker, queue = _worker, _queue
+    _worker = _queue = _worker_loop = None
+    if worker is None:
+        return
+    if drain and queue is not None and not worker.done():
+        await queue.join()
+    worker.cancel()
+    try:
+        await worker
+    except asyncio.CancelledError:
+        pass
+    except Exception:  # noqa: BLE001 — l'arrêt ne doit jamais lever
+        pass
+
+
+async def _enqueue(msgs: list[tuple[str, dict | None]]) -> list[bool]:
+    """Pousse un lot dans la file et attend son verdict d'envoi.
+    FAIL-SAFE : sans worker (tests, scripts, worker mort) ou depuis une AUTRE boucle asyncio,
+    on envoie en direct exactement comme avant — aucun message perdu, aucun dupliqué."""
+    queue, worker = _queue, _worker
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:                       # pragma: no cover — send() est toujours awaité
+        loop = None
+    if queue is None or worker is None or worker.done() or loop is None or loop is not _worker_loop:
+        return [await _post(text, markup) for text, markup in msgs]
+    fut = loop.create_future()
+    queue.put_nowait((msgs, fut))
+    return await fut
+
+
+async def send(text: str, reply_markup: dict | None = None) -> bool:
+    """reply_markup : clavier inline optionnel (JSON Telegram). Les signaux portent un bouton
+    « prendre ce plan » — le callback est traité par le bot interactif (MÊME token, il polle).
+    Retourne True si AU MOINS un destinataire a accepté le message : un signal = UNE
+    opportunité, l'appelant ne doit consommer l'annonce que sur True. (Contrat inchangé : seul
+    le CHEMIN change — le message passe désormais par la file d'attente quand elle tourne.)"""
+    results = await _enqueue([(text, reply_markup)])
+    return bool(results and results[0])
+
+
+async def send_many(messages: list) -> list[bool]:
+    """Envoie plusieurs messages COLLÉS ET ORDONNÉS (le court « 1/2 » puis le détail « 2/2 » d'un
+    même signal) : le lot est traité d'un bloc par le worker, donc rien ne s'intercale entre eux.
+    Retourne la liste des verdicts de livraison, dans l'ordre des messages fournis."""
+    msgs = [_normalize(m) for m in (messages or [])]
+    if not msgs:
+        return []
+    return await _enqueue(msgs)
 
 
 def signal_keyboard(s) -> dict | None:

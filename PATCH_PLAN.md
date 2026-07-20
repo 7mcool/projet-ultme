@@ -1,5 +1,32 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-20 (~21h00 UTC) : LE DÉSORDRE DES SIGNAUX ÉTAIT UN BUG — RÉPARÉ + ENVOI MIS EN RENDEZ-VOUS + TU RÈGLES TOUT TOI-MÊME + USOIL REMPLACE USDSGD.** (384 + 174 tests verts, EA 0 erreur, 16 charts)
+> **Ce que tu as signalé** : « des signaux sans cesse, des invalidations sans cesse, en même temps —
+> c'est du désordre, il n'y a plus de logique ».
+> - **C'ÉTAIT UN BUG** : **131 signaux en une heure** sur BTCUSD — le même setup annoncé toutes les
+>   8 secondes, invalidé aussitôt, ré-annoncé. Une zone dont le prix avait cassé le stop restait
+>   cartographiée indéfiniment. Réparé, vérifié : **0 signal parasite** ensuite.
+> - **TA REMARQUE SUR LA MANIPULATION ÉTAIT JUSTE** (les cours : « une casse avec le corps dont la
+>   bougie suivante réintègre immédiatement équivaut à une casse-mèche »). Ma première correction
+>   était trop brutale : désormais une zone n'est tuée que si la cassure est **confirmée** — un
+>   simple **sweep de liquidité ne tue plus la zone**, il est même ce que la méthode attend.
+> - **ENVOI FIXE, ORDONNÉ, CONTRÔLÉ** : les signaux d'étude partent aux **rendez-vous** (après chaque
+>   clôture 4h : 00h05 · 04h05 · 08h05 · 12h05 · 16h05 · 20h05 UTC), **3 maximum**, **les meilleurs
+>   d'abord**, **seuil 50/100**, et **un seul résumé** pour le reste (« X mineurs, Y invalidées »).
+>   Plus aucun message d'invalidation isolé. **Ordre garanti** : une file unique — le 1/2 et le 2/2
+>   d'un signal ne peuvent plus être séparés. Les notifs de **trades restent immédiates**.
+> - **TU ES INDÉPENDANT** : ⚙️ Réglages → **📡 Envoi des signaux** (rendez-vous, plafond, seuil,
+>   silencieux) avec **✍️ Saisir ma valeur** pour taper tes heures et tes chiffres au clavier —
+>   idem pour les briefs, le rappel et les plafonds de risque.
+> - **USDSGD retiré → USOIL (pétrole WTI)** : vérifié chez le broker (bougies exportées) et chez
+>   TradingView (`FX:USOIL`), classe « matière première », 16 graphiques actifs avec l'EA.
+> - **Ce qui n'a PAS été fait, et pourquoi (les cours)** : stop au point mort à +1 % du jour (les
+>   cours : +1R **du trade**, jamais selon la journée, et interdit en range ; notre mesure dit BE
+>   perdant) ; éloigner un ordre pour éviter qu'il se déclenche (introuvable dans les cours : on
+>   choisit la zone profonde d'avance, sinon on abandonne) ; placer sur tous les actifs (les cours
+>   disent « 2-3 actifs maximum »). Et un **signal invalidé n'est pas un mauvais signal** : le stop
+>   est posé là où le scénario meurt — 131 par heure, ça oui, c'était anormal.
+
 > **>>> 2026-07-20 (~17h20 UTC) : TES ORDRES NE SONT PLUS BALAYÉS À CHAQUE TRADE.** (plan approuvé, EA 0 erreur, 356 tests verts, prouvé en production)
 > **Ta question** : « pourquoi dès qu'un signal est exécuté tous les ordres placés disparaissent ? »
 > **La réponse** : une garde de l'EA comptait les entrées remplies dans l'heure ; à la 2e, elle

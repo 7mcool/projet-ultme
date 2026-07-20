@@ -31,7 +31,7 @@ declare -A TV=(
   [NZDUSDm]="OANDA:NZDUSD"  [XAUUSDm]="OANDA:XAUUSD"  [XAGUSDm]="TVC:SILVER"
   [BTCUSDm]="COINBASE:BTCUSD" [ETHUSDm]="COINBASE:ETHUSD"
   [US500m]="SP:SPX"         [USTECm]="NASDAQ:NDX"     [JP225m]="TVC:NI225"
-  [AUS200m]="OANDA:AU200AUD" [USDSGDm]="OANDA:USDSGD"
+  [AUS200m]="OANDA:AU200AUD" [USOILm]="FX:USOIL"
 )
 
 # Tickers de CONTEXTE : collectes en base comme les autres, mais ce ne sont pas des instruments

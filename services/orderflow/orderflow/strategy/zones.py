@@ -110,8 +110,34 @@ def zone_mitigation(zone: Zone, bars_after: list[Bar]) -> int:
 
 
 def refresh_zone_status(zone: Zone, bars_after: list[Bar]) -> Zone:
-    """Met à jour mitigations/status d'une zone au vu des bougies postérieures à sa création."""
+    """Met à jour mitigations/status d'une zone au vu des bougies postérieures à sa création.
+
+    ZONE CASSÉE = ZONE MORTE (correctif 20/07 20h30) : les cours placent le stop « juste au-delà du
+    distal, à l'endroit qui invalide le scénario ». Donc si une bougie CLÔTURE au-delà du distal, le
+    scénario n'existe plus — la zone doit disparaître de la carte.
+    Sans ce test, une zone traversée restait cartographiée : elle était annoncée, aussitôt clôturée
+    « invalidée » par le cycle de vie, puis ré-annoncée au cycle suivant… 131 messages en une heure
+    sur BTCUSD (prix 65174 sous un stop à 65281). Le bruit venait de là, pas d'un excès de setups."""
     zone.mitigations = zone_mitigation(zone, bars_after)
     if zone.mitigations > 1 and zone.status in ("fresh", "armed"):
         zone.status = "mitigated"
+    # MANIPULATION (cours, DEEP_SMART_MONEY_CONCEPTS §2) : « une casse AVEC LE CORPS mais dont la
+    # bougie suivante RÉINTÈGRE immédiatement équivaut à une casse-mèche → à éviter aussi ».
+    # Donc une seule clôture au-delà du distal NE SUFFIT PAS : c'est souvent le sweep de liquidité
+    # que la méthode ATTEND avant le vrai mouvement. On exige une casse CONFIRMÉE — la bougie
+    # suivante ne réintègre pas la zone (ou la clôture au-delà se répète).
+    idx = [i for i, b in enumerate(bars_after) if b.ts > (zone.formed_ts or zone.created_ts)]
+    for i in idx:
+        b = bars_after[i]
+        beyond = (b.close < zone.distal) if zone.side == "demand" else (b.close > zone.distal)
+        if not beyond:
+            continue
+        nxt = bars_after[i + 1] if i + 1 < len(bars_after) else None
+        if nxt is None:
+            continue                       # casse pas encore confirmée : on attend la bougie suivante
+        reintegre = (nxt.close >= zone.distal) if zone.side == "demand" else (nxt.close <= zone.distal)
+        if reintegre:
+            continue                       # manipulation/sweep : la zone SURVIT (les cours l'attendent)
+        zone.status = "invalidated"
+        break
     return zone

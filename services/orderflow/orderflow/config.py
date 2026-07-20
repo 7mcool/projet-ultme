@@ -90,6 +90,18 @@ class Settings(BaseSettings):
     # --- CYCLE DE VIE des signaux d'étude : 1 setup = 1 opportunité (NOUVEAU→MAJ→CLÔTURÉ), jamais répétée ---
     strategy_lifecycle: bool = True            # True = un setup n'est annoncé qu'UNE fois + MAJ (TP1) + clôture ; jamais de répétition
     strategy_signal_close_grace_min: int = 30  # un setup pas revu depuis N min = CLÔTURÉ (invalidé). Grâce anti-flicker (order flow)
+    # --- SIGNAUX D'ÉTUDE = RENDEZ-VOUS, PAS ROBINET (décision utilisateur 20/07) ---
+    # POURQUOI : envoyés au fil de l'eau, les signaux d'étude arrivaient sans cesse, entrelacés avec
+    # leurs propres invalidations — rien d'étudiable. Ils partent désormais à des HEURES FIXES (UTC),
+    # juste après chaque clôture H4 (le moment où la carte des zones vient d'être refaite), en nombre
+    # PLAFONNÉ et au-dessus d'un SEUIL de qualité. Ce qui n'est pas envoyé n'est pas perdu : c'est
+    # enregistré, mesuré, visible dans /signaux, et compté dans le résumé de fenêtre.
+    # Les notifications de TRADES (ordre placé / exécuté / clôturé) ne sont PAS concernées.
+    # Les quatre réglages sont relus À CHAUD via tg_bridge/BRAIN_OVERRIDES.json (panneau ⚙️ du bot).
+    strategy_signal_windows: str = "00:05,04:05,08:05,12:05,16:05,20:05"  # heures UTC "HH:MM,…"
+    strategy_signal_max_per_window: int = 3    # plafond par rendez-vous : les MEILLEURS d'abord (borne 1-20)
+    strategy_signal_min_score: int = 50        # sous ce score100, aucun envoi (mesure poursuivie) (borne 0-100)
+    strategy_signal_quiet: int = 0             # 1 = AUCUN signal d'étude ; la mesure, elle, continue
     # --- Garde-fous FUSION (mesurés d'abord, gate dur seulement si activé) ---
     strategy_abnormal_atr_k: float = 3.5       # bougie H4 anormale si amplitude > k·ATR (spike = piège)
     strategy_veto_abnormal: bool = False       # True = ne pas armer sur bougie anormale (défaut : annoter+mesurer)
