@@ -36,11 +36,22 @@ def poi_line(s: Setup, generated_ts: int, expiry_ts: int, block: str = "",
         trigger = float(m.get("trigger") or 0.0)
     except (TypeError, ValueError):
         trigger = 0.0
+    # QUALITÉ transmise à l'EA (20/07) : elle ne change RIEN au plan, elle sert uniquement de
+    # dérogation à la garde de rythme (« un bon signal passe quand même », décision utilisateur).
+    try:
+        q100 = int(m.get("score100") or 0)
+    except (TypeError, ValueError):
+        q100 = 0
+    try:
+        stars = int(m.get("stars") or 0)
+    except (TypeError, ValueError):
+        stars = 0
     return (f"setup_id={s.zone_id}|side={s.side}|dir={s.direction}|entry={s.entry}|sl={s.sl}|tp={s.tp}"
             f"|risk_pct={s.risk_pct}|armed=1|tf={s.tf}|confirm={s.confirm_mode}|score={s.confirm_score}"
             f"|pd={s.pd_side}|swept={1 if s.swept else 0}"
             f"|order_kind={order_kind}|trigger={trigger}"
             f"|block={block}|block_soft={block_soft}"
+            f"|q100={q100}|stars={stars}"
             f"|generated={generated_ts}|expiry={stable_expiry}")
 
 
@@ -64,7 +75,8 @@ def _poi_signature(lines: list[str]) -> str:
     stable = []
     for line in lines:
         stable.append("|".join(p for p in line.split("|")
-                               if not p.startswith(("generated=", "score=", "block_soft="))))
+                               if not p.startswith(("generated=", "score=", "block_soft=",
+                                                    "q100=", "stars="))))
     return "\n".join(stable)
 
 

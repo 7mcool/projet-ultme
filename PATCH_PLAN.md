@@ -1,5 +1,24 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-20 (~17h20 UTC) : TES ORDRES NE SONT PLUS BALAYÉS À CHAQUE TRADE.** (plan approuvé, EA 0 erreur, 356 tests verts, prouvé en production)
+> **Ta question** : « pourquoi dès qu'un signal est exécuté tous les ordres placés disparaissent ? »
+> **La réponse** : une garde de l'EA comptait les entrées remplies dans l'heure ; à la 2e, elle
+> annulait **TOUS** les ordres en attente, sur tous les symboles (c'est ce qui a effacé tes 9 ordres
+> à 14h10). Elle mélangeait deux choses très différentes : protéger le capital, et régler le rythme.
+> **Ce qui change** — les gardes sont maintenant séparées :
+> - **DURES (inchangées, elles annulent tout)** : perte du jour, objectif du jour, série de pertes,
+>   drawdown, exposition du compte, position sans stop. Là, un ordre en attente est dangereux parce
+>   qu'il peut se remplir — on le retire, c'est normal.
+> - **SOUPLE (le rythme d'entrées)** : elle **n'annule plus rien**. Elle empêche seulement de poser
+>   de NOUVEAUX ordres. Tes ordres déjà placés gardent leur place.
+> - **DÉROGATION QUALITÉ** (ta phrase : « du moment où les signaux sont bons voire très bons, il n'y
+>   a pas de problème ») : un setup noté **≥ 75/100 ou 4 étoiles** est posé **même** pendant la garde
+>   de rythme. Chaque dérogation est journalisée pour qu'on mesure ce qu'elle rapporte.
+> **PREUVE EN DIRECT (17h19)** : 3 positions se sont remplies dans l'heure — dont deux à 22 secondes
+> d'intervalle — et **14 ordres en attente sont toujours là**. Avant, il n'en serait resté aucun.
+> Le vrai filet reste en place : le plafond de risque total (10 %) et la détection d'une position
+> sans stop, eux, arrêtent toujours tout. C'est le RISQUE qui borne, plus un compteur de rythme.
+
 > **>>> 2026-07-20 (~16h00 UTC) : TU AVAIS RAISON — 3 VRAIS BUGS TROUVÉS ET RÉPARÉS + 2 SCÉNARIOS PAR IDÉE + 16 CHARTS.** (plan approuvé, déployé, EA 0 erreur, 354 + 97 tests verts)
 > Tu as dit « il y a un truc qui cloche, je ne crois pas que ce soit juste un manque de setups ».
 > L'audit (6 enquêteurs) t'a donné raison sur toute la ligne.

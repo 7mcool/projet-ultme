@@ -359,6 +359,10 @@ struct ZXPoi
    // Champs ABSENTS (ancien feed) = "limit"/0 → comportement STRICTEMENT identique à avant.
    string order_kind;
    double trigger;
+   // QUALITÉ du setup (20/07) : sert UNIQUEMENT de dérogation à la garde souple de rythme.
+   // Champs absents = 0 → qualité inconnue → aucune dérogation (comportement prudent).
+   double q100;            // note de confluence /100 calculée par le cerveau
+   int    stars;           // 0..5 (0 = signal standard)
 };
 
 // LOT 4 — le plan est-il un STOP (scénario B, cassure) ? Tout ce qui n'est pas exactement "stop"
@@ -539,6 +543,9 @@ int ZX_ReadPoiFor(string sym,ZXPoi &out[])
       // tolérance de dérive et le journal restent tous cohérents avec UN seul prix — celui de
       // l'ordre. Un trigger incohérent est rejeté par ZX_PoiDataValid (fail-closed, pas de trade).
       if(z.order_kind=="stop" && z.trigger>0.0) z.entry=z.trigger;
+      // QUALITÉ (dérogation au rythme). Absents = 0 = pas de dérogation.
+      z.q100=StringToDouble(ZX_field(line,"q100"));
+      z.stars=(int)StringToInteger(ZX_field(line,"stars"));
       if(!ZX_PoiDataValid(z)) continue;
       ArrayResize(out,n+1); out[n]=z; n++;
    }
@@ -802,8 +809,13 @@ double ZX_AccountDrawdownPct()
    return MathMax(0.0,100.0*(peak-eq)/peak);
 }
 
-//--- garde-fous compte (double garde EA) : retourne "" si OK, sinon un code BLOCK_* ---
-string ZX_GuardReason()
+//--- garde-fous compte (double garde EA). DEUX NATURES depuis le 20/07 (décision utilisateur) :
+//    DURE  = le capital est en jeu → on annule TOUT et on ne pose plus (un ordre en attente peut se
+//            remplir et aggraver la situation).
+//    SOUPLE= simple question de RYTHME → on ne pose plus de NOUVEAU, mais on n'annule RIEN.
+//    Avant, les deux étaient confondues : 2 remplissages dans l'heure balayaient les 9 ordres en
+//    attente (constaté le 20/07 à 14h10). Un ordre en attente ne coûte rien tant qu'il dort.
+string ZX_HardGuardReason()
 {
    // OMNI_v2 : garde-fous sur les trades ZONE UNIQUEMENT (les pertes legacy ne bloquent JAMAIS v2).
    if(ZoneMaxDailyLossPct<=0.0) return "BLOCK_CONFIG_RISK";
@@ -818,8 +830,24 @@ string ZX_GuardReason()
       if(unbounded || ZoneMaxAggregateRiskPct<=0.0 || acctRisk>=ZoneMaxAggregateRiskPct)
          return "BLOCK_ACCOUNT_EXPOSURE";
    }
+   return "";
+}
+
+// SOUPLE : rythme d'entrées. N'annule jamais ; empêche seulement de poser du nouveau — et un setup
+// de bonne qualité (q100 >= ZoneHighQualityScore ou 4 étoiles) y échappe (demande utilisateur :
+// « du moment où les signaux sont bons voire très bons il n'y a pas de problème »).
+string ZX_SoftGuardReason()
+{
    if(ZoneMaxEntriesPerHour>0 && ZX_ZoneEntriesLastHour() >= ZoneMaxEntriesPerHour) return "BLOCK_CLUSTER";
    return "";
+}
+
+// Somme des deux : conservée pour l'affichage/journal existant (ACCT, panneau, LogRow).
+string ZX_GuardReason()
+{
+   string h=ZX_HardGuardReason();
+   if(h!="") return h;
+   return ZX_SoftGuardReason();
 }
 
 // Interrupteur de PRISE D'ORDRE via fichier Common ZONE_LIVE.txt (contient "1" = live démo). Absent/0 =
@@ -968,6 +996,19 @@ void ZX_SyncOrdersForSym(string sym)
       }
       if(ZX_HasPendingSym(sym,z.key)) continue;
       if(ZX_HasZonePosKey(sym,z.key)) continue;          // #2 : DÉJÀ une position sur cette zone → ne PAS re-poser (anti N× risque)
+      // GARDE SOUPLE (rythme d'entrées) appliquée À LA POSE : elle n'annule rien, elle retient
+      // seulement les NOUVEAUX ordres — et un setup bon/très bon y échappe (décision utilisateur).
+      if(ZX_SoftGuardReason()!="")
+      {
+         bool bon=(z.q100>=ZoneHighQualityScore && ZoneHighQualityScore>0.0) || z.stars>=4;
+         if(!bon) continue;
+         string qk="ZX.QBYPASS."+z.key;
+         if(!GlobalVariableCheck(qk))
+         {
+            GlobalVariableSet(qk,(double)TimeGMT());
+            ZX_EventSym(sym,"ZONE_QUALITY_BYPASS",z.setup_id,z.dir,z.entry,z.sl,z.tp,z.q100);
+         }
+      }
       // K5 + LOT 4 — deux plafonds, dans cet ordre :
       //  1) GLOBAL par symbole, tous horizons confondus (ZoneMaxPosPerSymbolAllAB, défaut 6
       //     = 3 horizons × 2 scénarios) ;
@@ -1067,8 +1108,10 @@ void ZX_SyncOrders()
       return;
    }
 
-   // halt global (Global-SL) OU garde compte (perte jour / streak / DD / target) : annuler TOUT, ne rien poser
-   string guard=ZX_GuardReason();
+   // Halt global (Global-SL) ou garde DURE (perte jour / streak / drawdown / objectif / exposition)
+   // = le capital est en jeu → annuler TOUT, ne rien poser. La garde SOUPLE (rythme d'entrées) ne
+   // passe PLUS par ici : elle est appliquée à la pose, ordre par ordre (voir ZX_SyncOrdersForSym).
+   string guard=ZX_HardGuardReason();
    if(GlobalHalted() || guard!="")
    {
       if(guard!="") LogRow(guard,0,0,0,0,0,0,0,0);

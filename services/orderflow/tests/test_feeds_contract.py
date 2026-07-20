@@ -57,3 +57,32 @@ def test_write_feeds_skips_rewrite_when_useful_content_unchanged(tmp_path):
     feeds.write_feeds(str(tmp_path), "BTCUSDm", bias, [make(100.5, 0.35)], 1784764837824)
     txt = poi.read_text(encoding="utf-8")
     assert "entry=100.5" in txt and "SENTINELLE" not in txt
+
+
+def test_feed_transmet_la_qualite_pour_la_derogation():
+    """20/07 : la garde de rythme ne doit plus balayer les ordres, et un BON signal doit pouvoir
+    être posé malgré elle → l'EA a besoin de la note et des étoiles dans la ligne POI."""
+    from orderflow.strategy.feeds import poi_line
+    from orderflow.strategy.types import Setup
+    s = Setup(symbol="EURUSDm", instrument_class="forex", tf="H4", kind="OB", side="demand",
+              direction="long", zone_id="Z1", entry=1.1, sl=1.09, tp=1.11, rr=1.0, atr=0.01,
+              risk_pct=1.0, bias_d1="long", bias_h4="long", pd_side="discount", fib_pos=0.3,
+              swept=True, confirm_mode="price_action", confirm_score=0.8, guard_reason="",
+              meta={"score100": 82, "stars": 4})
+    line = poi_line(s, 1, 2)
+    assert "|q100=82|" in line and "|stars=4|" in line
+
+    sans = Setup(symbol="EURUSDm", instrument_class="forex", tf="H4", kind="OB", side="demand",
+                 direction="long", zone_id="Z2", entry=1.1, sl=1.09, tp=1.11, rr=1.0, atr=0.01,
+                 risk_pct=1.0, bias_d1="long", bias_h4="long", pd_side="discount", fib_pos=0.3,
+                 swept=True, confirm_mode="price_action", confirm_score=0.8, guard_reason="",
+                 meta={})
+    assert "|q100=0|" in poi_line(sans, 1, 2)      # inconnu = 0 = aucune dérogation
+
+
+def test_qualite_hors_signature_anti_churn():
+    """La note bouge avec TC/TV : elle ne doit pas provoquer une réécriture du feed à chaque cycle."""
+    from orderflow.strategy.feeds import _poi_signature
+    a = "setup_id=Z|entry=1.1|q100=50|stars=2|generated=1"
+    b = "setup_id=Z|entry=1.1|q100=90|stars=5|generated=2"
+    assert _poi_signature([a]) == _poi_signature([b])
