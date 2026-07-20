@@ -83,6 +83,9 @@ ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS ai_completed_at timestamptz;
 ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS mark_r double precision;
 ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS observed_bars int;
 ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS resolver_tf text;
+-- AUDIT DES STOPS (cours) : meilleur gain atteint APRÈS que le stop ait été touché, en R.
+-- NULL = non mesuré (résolution ancienne ou résolveur externe) → verdict « inconnu », jamais 0.
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS post_sl_mfe_r double precision;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_omni_setups_id ON omni_setups(id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_omni_setup_fp_day
   ON omni_setups(fingerprint, date_trunc('day', (coalesce(signal_dt, created_at)) AT TIME ZONE 'UTC'));
@@ -370,8 +373,12 @@ class Storage:
                     zone_key)
             row = await con.fetchrow(
                 "INSERT INTO omni_trades(position_id,symbol,dir,entry,sl,tp,lot,risk_pct,zone_key,setup_id,"
-                "opened_event_ms,opened_at,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,"
-                "coalesce(to_timestamp($11::double precision/1000.0),now()),'OPEN') "
+                # $11 servait À LA FOIS de bigint (colonne) et de double precision (to_timestamp) :
+                # Postgres n'arrivait pas à en déduire UN type → AmbiguousParameterError, l'insertion
+                # échouait, le curseur d'événements repartait en arrière et rejouait la même ligne en
+                # boucle (772 fois le 20/07). Un cast explicite de chaque usage lève l'ambiguïté.
+                "opened_event_ms,opened_at,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::bigint,"
+                "coalesce(to_timestamp($11::bigint::double precision/1000.0),now()),'OPEN') "
                 "ON CONFLICT (position_id) DO NOTHING RETURNING position_id",
                 position_id, symbol, dir_, entry, sl, tp, lot, risk_pct, zone_key, setup_id, event_ms)
             return row is not None
@@ -493,7 +500,8 @@ class Storage:
             return [dict(r) for r in rows]
 
     async def resolve_setup_row(self, row_id: int, status: str, result_r: float | None,
-                                fill_dt, mfe_r: float | None, mae_r: float | None) -> bool:
+                                fill_dt, mfe_r: float | None, mae_r: float | None,
+                                post_sl_mfe_r: float | None = None) -> bool:
         """Écrit l'issue résolue d'un setup. `status` ∈ FILLED/TP_HIT/SL_HIT/EXPIRED/CANCELLED/BOTH_HIT_SAME_BAR.
         Contrairement à l'ancien état (write-only), CET UPDATE ferme enfin la boucle de mesure du moteur zone.
 
@@ -512,10 +520,27 @@ class Storage:
                 return False
             written = await con.fetchval(
                 "UPDATE omni_setups SET status=$2, result_r=$3, fill_dt=$4, mfe_r=$5, mae_r=$6, "
+                # coalesce : un résolveur qui ne mesure pas l'après-stop (M1 externe) n'EFFACE pas
+                # une mesure déjà écrite. Absence de mesure ≠ mesure nulle.
+                "post_sl_mfe_r=coalesce($8, post_sl_mfe_r), "
                 "resolved_at=now(), updated_at=now() "
                 "WHERE id=$1 AND NOT (status = ANY($7::text[]) AND result_r IS NOT NULL) RETURNING id",
-                row_id, status, result_r, fill_dt, mfe_r, mae_r, list(FINAL_STATUSES))
+                row_id, status, result_r, fill_dt, mfe_r, mae_r, list(FINAL_STATUSES), post_sl_mfe_r)
             return written is not None
+
+    async def stop_audit_rows(self, days: int = 90) -> list[dict]:
+        """Lignes des STOPS TOUCHÉS sur la fenêtre : {status, post_sl_mfe_r, symbol, tag, tf}.
+
+        Le CLASSEMENT (bruit / vraie invalidation / inconnu) est fait par `strategy.sl_audit`, pure
+        et testable : le SQL ne fait que ramener la mesure brute, il n'invente aucun verdict."""
+        if not self.pool or not self.schema_ok:
+            return []
+        async with self.pool.acquire() as con:
+            rows = await con.fetch(
+                "SELECT symbol, tf, coalesce(tag,'?') tag, status, post_sl_mfe_r FROM omni_setups "
+                "WHERE status IN ('SL_HIT','BOTH_HIT_SAME_BAR') "
+                "AND coalesce(resolved_at, updated_at) > now() - ($1||' days')::interval", str(days))
+        return [dict(r) for r in rows]
 
     # ---- Décisions humaines (Telegram) : mesure de la main de l'utilisateur ----
     async def insert_human_decision(self, d: dict) -> bool:

@@ -122,3 +122,24 @@ def symbol_news(events: list, symbol: str, now_utc: dt.datetime,
         extra = ""
     return {"block": bool(block), "mins": round(mins, 1), "ccy": ccy, "impact": impact,
             "label": f"{icon} news {impact} {ccy} {when}{extra}"}
+
+
+def hold_until(now_ts: float, news_ctx: dict | None, window_min: int = 30) -> float:
+    """HYSTÉRÉSIS du kill-switch news (LOT 2) : instant (epoch s) jusqu'auquel on maintient le refus.
+
+    POURQUOI : le blocage news s'allumait et s'éteignait au fil des cycles (calendrier rechargé,
+    seuil AI_NEWS qui oscille, event le plus proche qui change) → l'EA annulait puis reposait
+    l'ordre en boucle (10 annulations news en 6 h le 20/07). Une fois un symbole écarté pour news,
+    on ne repose donc RIEN avant la FIN de la fenêtre.
+
+    Fin de fenêtre = event + window_min. `mins` (signé, minutes jusqu'à l'event) vient de
+    symbol_news ; sans lui (kill-switch global AI_NEWS, sans horodatage), on tient une fenêtre
+    pleine — jamais moins, jamais deviné plus fin que la donnée.
+    """
+    window_s = max(0, int(window_min)) * 60
+    mins = (news_ctx or {}).get("mins")
+    try:
+        remaining = float(mins) * 60.0 + window_s
+    except (TypeError, ValueError):
+        remaining = float(window_s)
+    return float(now_ts) + max(0.0, remaining)

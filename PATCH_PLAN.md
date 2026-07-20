@@ -1,5 +1,52 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-20 (~16h00 UTC) : TU AVAIS RAISON — 3 VRAIS BUGS TROUVÉS ET RÉPARÉS + 2 SCÉNARIOS PAR IDÉE + 16 CHARTS.** (plan approuvé, déployé, EA 0 erreur, 354 + 97 tests verts)
+> Tu as dit « il y a un truc qui cloche, je ne crois pas que ce soit juste un manque de setups ».
+> L'audit (6 enquêteurs) t'a donné raison sur toute la ligne.
+> - **🔴 BUG 1 — la mesure était MORTE depuis 14h02.** Une erreur SQL bloquait l'enregistrement du
+>   1er trade ; le système rejouait la même ligne **772 fois** et TOUT restait coincé derrière : plus
+>   aucune notification « ordre placé », plus aucun trade en base (le registre était **vide**).
+>   C'est exactement ton « je ne vois aucun ordre placé ». **Réparé** — et la pompe est désormais
+>   increvable : une ligne qui échoue 3 fois est mise de côté (avec alerte) au lieu de tout bloquer.
+> - **🔴 BUG 2 — l'ORDER BLOCK, le POI central des cours, était quasi mort.** Le détecteur ne
+>   regardait que le dernier sommet/creux validé : une cassure survenue 3 bougies plus tôt était
+>   oubliée. Mesuré : Order Block trouvé sur **5 % des cas** (2 sur 673 zones aujourd'hui !) contre
+>   **72 %** en regardant les 3 derniers points. Le système ne tradait quasiment que des FVG.
+>   **Réparé** — et un Order Block est déjà réapparu sur USDCHF dans l'heure.
+> - **🔴 BUG 3 — tes ordres étaient annulés pour rien.** À 14h10 la garde « 2 entrées/heure » a
+>   supprimé **les 9 ordres en attente**. Or ta règle est claire : un ordre en attente ne risque
+>   rien. **Corrigé** : les limites de capacité empêchent d'en poser de nouveaux, elles n'annulent
+>   plus ceux qui existent. Et les news ne font plus le va-et-vient (une fois écarté, on attend la
+>   fin de la fenêtre).
+> - **🎯 DEUX SCÉNARIOS PAR IDÉE (ta demande, conforme aux cours)** : les cours enseignent BIEN les
+>   deux entrées — repli (limite) ET cassure confirmée par une clôture (stop). Chaque zone valide
+>   produit maintenant **un plan A et un plan B**, chacun avec SON stop. Déjà vivant sur USDCHF.
+> - **🛡️ STOPS PLUS JUSTES** : les cours disent « jamais collé au niveau, marge anti-mèche selon
+>   l'UT et la volatilité, SL large plutôt que serré ». Une **marge proportionnelle à la volatilité**
+>   est ajoutée au stop structurel. Et l'outil que les cours recommandent eux-mêmes est branché :
+>   chaque stop touché sera classé **« bruit »** (le prix repartait dans notre sens) ou **« vraie
+>   invalidation »**.
+> - **🤖 L'IA ne parle plus dans le vide** : avis DeepSeek uniquement si score ≥ 75 ou 4 étoiles
+>   (aujourd'hui : 25 appels inutiles → 0). Son message est restructuré et aéré.
+> - **📩 Les deux messages d'un signal sont liés** : « 1/2 — l'essentiel » (avec les boutons) et
+>   « 2/2 — le détail du même signal ». Et le détail dit **pourquoi les autres symboles n'ont rien**.
+> - **📝 RUBRIQUE « MES REMARQUES »** : `/remarque` (ou le bouton du menu) enregistre ce que tu veux
+>   me dire ; je les relis **chaque heure** et je corrige d'un coup. Honnêteté : ce réveil vit tant
+>   que ma session est ouverte — sinon tes remarques s'accumulent sans se perdre.
+> - **🖥️ 16 CHARTS avec l'EA** (au lieu de 11) : USTEC, US500, JP225, AUS200 et USDSGD ont enfin le
+>   leur, doublons supprimés, profil Default sauvegardé. À savoir : ça n'ajoute pas de trading (le
+>   chart maître pilotait déjà les 16) — ça ajoute un **secours** si le maître tombe.
+> - **🔧 Sources** : TradingView passe de 11 à 16 instruments (tickers vérifiés un par un) ; le DXY
+>   ne sera plus « périmé » à tort (l'âge se mesure à la clôture de la bougie, pas à son ouverture) ;
+>   les bougies H1 se rattrapent et le M1 est enfin exporté ; et la veille des sources **répare
+>   avant d'alerter** — comme tu l'as demandé.
+> - **Tes 2 trades du jour étaient CONFORMES** (TP exactement 1R, entrée au plan, stop structurel,
+>   biais respecté) mais de qualité moyenne (53/100 et 40/100) et **corrélés** (deux paris risk-on).
+>   Ils sont redevenus positifs. Le vrai enseignement : la corrélation n'est pas encore surveillée.
+> - **Pourquoi 9 symboles sur 16 n'ont rien** : le biais D1→H4 les met en veto (Jour en range = 5,
+>   4h contraire = 4). Mesuré sur 3200 tours : le biais n'est exploitable que **44,7 %** du temps.
+>   C'est fidèle aux cours (jamais contre le 4h) — mais maintenant c'est ÉCRIT dans tes signaux.
+
 > **>>> 2026-07-20 (~15h10 UTC) : /sources RÉPARÉ · SIGNAUX EN 2 MESSAGES · LES 3 HORIZONS TRADENT · MAILS REFAITS · 5 NOUVEAUX GARDIENS.** (plan approuvé, déployé, EA recompilé 0 erreur, 299 + 76 tests verts)
 > - **`/sources` était un BUG, pas un manque de données.** Toutes tes sources étaient vivantes (TC
 >   16/16, TradingView, macro, news, IA) — la vue interrogeait le mauvais endroit dans la base et ne

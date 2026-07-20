@@ -112,14 +112,16 @@ async def cb_positions(cq: CallbackQuery) -> None:
         await safe_edit(cq, "Aucune entrée récente.", keyboards.back_menu())
         await cq.answer()
         return
-    lines = ["<b>📈 Dernières entrées (récentes)</b>\n"]
+    # AÉRATION 20/07 : une ligne vide entre chaque entrée (« c'est trop collé »).
+    lines = ["<b>📈 Dernières entrées (récentes)</b>", ""]
     for r in rows:
         snd = "ACHAT 🔼" if (r["dir"] or "").upper() == "BUY" else "VENTE 🔽"
         lines.append(
             f"• {texts.esc(r['symbol'])} {snd} · entrée {r['entry']} · SL {r['sl']} · TP {r['tp']} "
             f"· {r['lot']} lot · {r['risk_pct']}%"
         )
-    lines.append("\n<i>Vue indicative (journal). Les positions vraiment ouvertes en direct viendront via le pont MT5.</i>")
+        lines.append("")
+    lines.append("<i>Vue indicative (journal). Les positions vraiment ouvertes en direct viendront via le pont MT5.</i>")
     await safe_edit(cq, "\n".join(lines), keyboards.back_menu())
     await cq.answer()
 
@@ -135,11 +137,12 @@ async def cb_history(cq: CallbackQuery) -> None:
         await safe_edit(cq, "Aucun trade fermé récent.", keyboards.back_menu())
         await cq.answer()
         return
-    lines = ["<b>📋 Derniers trades fermés</b>\n"]
+    lines = ["<b>📋 Derniers trades fermés</b>", ""]
     for r in rows:
         icon = "✅" if (r["profit"] or 0) > 0 else ("❌" if (r["profit"] or 0) < 0 else "➖")
         lines.append(f"{icon} {texts.esc(r['symbol'])} · {r['profit']} $ · {_fmt_dt2(r['dt'])}")
-    await safe_edit(cq, "\n".join(lines), keyboards.back_menu())
+        lines.append("")
+    await safe_edit(cq, "\n".join(lines).rstrip(), keyboards.back_menu())
     await cq.answer()
 
 
@@ -154,12 +157,13 @@ async def cb_signals(cq: CallbackQuery) -> None:
         await safe_edit(cq, "Aucun signal récent.", keyboards.back_menu())
         await cq.answer()
         return
-    lines = ["<b>🔔 Signaux récents (statut + raison)</b>\n"]
+    lines = ["<b>🔔 Signaux récents (statut + raison)</b>", ""]
     for r in rows:
         lines.append(
             f"• {texts.esc(r['symbol'])} {r.get('dir') or ''} — {texts.esc(trading.reason_fr(r['reason']))}"
         )
-    await safe_edit(cq, "\n".join(lines), keyboards.back_menu())
+        lines.append("")
+    await safe_edit(cq, "\n".join(lines).rstrip(), keyboards.back_menu())
     await cq.answer()
 
 
@@ -181,15 +185,13 @@ def render_system(data: dict) -> str:
     ]
     counts = list(data.get("counts") or [])
     if counts:
-        lines.extend(
-            f"• {texts.esc(trading.reason_fr(c['reason']))} : {c['n']}" for c in counts
-        )
+        # AÉRATION 20/07 : une ligne vide entre chaque motif — la liste se lit d'un coup d'œil.
+        for c in counts:
+            lines.append(f"• {texts.esc(trading.reason_fr(c['reason']))} : {c['n']}")
+            lines.append("")
     else:
-        lines.append("• Rien de journalisé sur les dernières 24 h.")
-    lines += [
-        "",
-        "<i>Un refus n'est pas une panne : c'est un garde-fou qui a fait son travail.</i>",
-    ]
+        lines += ["• Rien de journalisé sur les dernières 24 h.", ""]
+    lines.append("<i>Un refus n'est pas une panne : c'est un garde-fou qui a fait son travail.</i>")
     return "\n".join(lines)
 
 

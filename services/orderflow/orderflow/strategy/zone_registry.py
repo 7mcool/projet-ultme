@@ -20,11 +20,11 @@ from .confirm import direct as confirm_direct
 from .confirm import orderflow as confirm_of
 from .confirm import price_action as confirm_pa
 from .confirm.base import Confirmation
-from .entry import adr, atr, build_entry
+from .entry import adr, atr, build_breakout, build_entry
 from .instruments import Instrument
 from .premium_discount import zone_pd_ok
 from .liquidity import swept_before_zone, equal_levels
-from .structure import find_swings, detect_choch
+from .structure import body_closed_beyond, find_swings, detect_choch
 from .types import Bias, Setup, Zone
 
 
@@ -258,7 +258,10 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                equal_tol_atr: float = 0.0, synergy_veto: bool = False,
                of_veto_enabled: bool = False,
                of_arm_min: int = 25,
-               bias_bars: list | None = None) -> tuple[Bias, list[Zone], list[Setup]]:
+               bias_bars: list | None = None,
+               bos_lookback_pivots: int = 1,
+               sl_buffer_atr: float = 0.15,
+               scenario_b: bool = False) -> tuple[Bias, list[Zone], list[Setup]]:
     """`h4` = bougies de CARTOGRAPHIE (H4 swing, H1 day, M15 intraday — cf. contrat K5).
     `bias_bars` = bougies servant au BIAIS : le VETO reste D1→H4 pour les TROIS horizons (charte),
     donc les passes H1/M15 passent les vraies H4 ici. Absent = biais calculé sur `h4` (ancien
@@ -277,7 +280,8 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
     # combo sweep+FVG = candidat en MESURE shadow (seuil d'adoption pré-enregistré PF>=1.25,
     # AUCUN résultat encore — le sweep n'était jamais loggé ; cf. PLAN_APPLICATION items D/J).
     zones: list[Zone] = []
-    zones += zones_mod.find_order_blocks(h4, swings, direction, symbol=symbol, tf=tf, max_ob=multi_ob)
+    zones += zones_mod.find_order_blocks(h4, swings, direction, symbol=symbol, tf=tf, max_ob=multi_ob,
+                                         bos_lookback_pivots=bos_lookback_pivots)
     zones += zones_mod.find_fvg(h4, direction, symbol=symbol, tf=tf)
 
     atr_val = atr(h4, period=14)
@@ -368,7 +372,7 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             continue
 
         fvg_bounds = (z.zone_lo, z.zone_hi) if z.kind == "FVG" else None
-        e = build_entry(z, atr_val, fvg_bounds=fvg_bounds)
+        e = build_entry(z, atr_val, sl_buffer_atr=sl_buffer_atr, fvg_bounds=fvg_bounds)
         if e is None:
             continue
         zid = make_zone_id(z, ins.digits)
@@ -397,6 +401,11 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             "digits": ins.digits,                                    # décimales de l'instrument (affichage exact)
             "status": _status(entry_dist_atr),
             "order_kind": order_kind,
+            # Contrat L1/L2 : scénario A = repli sur zone (limite), B = cassure confirmée (stop).
+            "scenario": "A",
+            "trigger": 0.0,
+            "sl_atr": e.get("sl_atr"),                               # distance du SL en ATR (mesure)
+            "sl_buffer_atr": e.get("sl_buffer_atr"),                 # marge anti-mèche appliquée
             "stars": stars,
             # contrat K5 : clé canonique ("swing"|"day"|"intraday"|"longterm"), libellé humain à part
             "horizon": horizon_key(tf),
@@ -459,15 +468,60 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             confirm_mode=z.confirm_mode, confirm_score=z.confirm_score, fingerprint=zid, meta=meta,
         ))
 
-    # dedup : 1 SEUL setup par SENS (long/short) = le plus proche/actionnable. Évite les doublons (OB + FVG
-    # du même sens qui produisaient 2 signaux quasi identiques, ex. USTECm/JP225m). Max 1 long + 1 short.
-    seen_dir: set[str] = set()
+        # ── SCÉNARIO B (contrat L1/L2) : la MÊME idée jouée en CASSURE CONFIRMÉE ──────────────
+        # Les cours enseignent DEUX entrées sur une zone : le repli (limite, ci-dessus) ET la
+        # cassure (stop). On produit donc un second plan, distinct (zone_id suffixé « :B »), avec
+        # sa propre géométrie (SL sous/au-dessus du NIVEAU CASSÉ + marge). Il n'est produit que si
+        # cette géométrie est saine — sinon rien : mieux vaut un plan de moins qu'un plan bancal.
+        if not scenario_b:
+            continue
+        b = build_breakout(z, atr_val, cur_price, sl_buffer_atr=sl_buffer_atr)
+        if b is None:
+            continue
+        b_dist_atr = abs(cur_price - b["entry"]) / atr_val if atr_val > 0 else 0.0
+        meta_b = dict(meta)
+        meta_b.update({
+            "scenario": "B",
+            "order_kind": "stop",
+            "trigger": b["trigger"],
+            "break_level": b["level"],
+            "break_confirm_rule": "clôture de corps au-delà du niveau (UT du setup)",
+            # Une cassure DÉJÀ actée par une clôture de corps est notée : c'est la confirmation des
+            # cours. On ne la fabrique pas — on l'observe sur les bougies closes de l'UT du setup.
+            "break_confirmed": body_closed_beyond(h4, b["level"], dirn,
+                                                  since_ts=int(z.formed_ts or z.created_ts or 0)),
+            "dist_atr": round(b_dist_atr, 2),
+            "status": _status(b_dist_atr),
+            "sl_atr": b.get("sl_atr"),
+            "sl_buffer_atr": b.get("sl_buffer_atr"),
+            "tp_scenarios": _tp_scenarios(b["entry"], b["tp"], b["sl"], dirn, pivots,
+                                          cur_price=cur_price, digits=ins.digits),
+            "liquidity": _liquidity_ctx(dirn, b["entry"], b["tp"], eq_highs, eq_lows),
+            "shadow": shadow_mod.build_variants(b["entry"], b["sl"], atr_val, dirn, hour_utc,
+                                                news_flag, current_price=cur_price),
+        })
+        zid_b = f"{zid}:B"
+        setups.append(Setup(
+            symbol=symbol, instrument_class=ins.klass, tf=tf, kind=z.kind, side=z.side,
+            direction=b["direction"], zone_id=zid_b, entry=b["entry"], sl=b["sl"], tp=b["tp"],
+            rr=b["rr"], atr=round(atr_val, 8), risk_pct=1.0, bias_d1=bias.d1, bias_h4=bias.h4,
+            pd_side=z.pd_side, fib_pos=round(z.fib_pos, 4), swept=z.swept,
+            confirm_mode=z.confirm_mode, confirm_score=z.confirm_score, fingerprint=zid_b,
+            meta=meta_b,
+        ))
+
+    # dedup : 1 SEUL setup par (SENS, SCÉNARIO) = le plus proche/actionnable. Évite les doublons
+    # (OB + FVG du même sens qui produisaient 2 signaux quasi identiques, ex. USTECm/JP225m).
+    # La dimension SCÉNARIO est indispensable depuis le LOT 4 : A (repli) et B (cassure) sont deux
+    # plans distincts de la même idée — sans elle, le plan B serait silencieusement écrasé.
+    seen_key: set[tuple[str, str]] = set()
     seen_id: set[str] = set()
     uniq: list[Setup] = []
     for s in sorted(setups, key=lambda s: abs(last_close - s.entry)):
-        if s.zone_id in seen_id or s.direction in seen_dir:
+        key = (s.direction, str((s.meta or {}).get("scenario", "A")))
+        if s.zone_id in seen_id or key in seen_key:
             continue
         seen_id.add(s.zone_id)
-        seen_dir.add(s.direction)
+        seen_key.add(key)
         uniq.append(s)
     return bias, kept, uniq

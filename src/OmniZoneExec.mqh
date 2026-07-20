@@ -18,7 +18,8 @@
 #define OMNI_ZONE_EXEC_MQH
 
 // Détecteurs de nouvelle bougie par TF (pour l'export)
-datetime g_zx_lastD1=0, g_zx_lastH4=0, g_zx_lastH1=0, g_zx_lastM15=0;
+datetime g_zx_lastD1=0, g_zx_lastH4=0, g_zx_lastH1=0, g_zx_lastM15=0, g_zx_lastM1=0;
+datetime g_zx_lastCatchUp=0; // LOT 6 : throttle du rattrapage d'export (balayage des fichiers périmés)
 datetime g_zx_lastHeavy=0;   // throttle des scans HistorySelect lourds (ACCT + clôtures) : au plus 1×/15s
 datetime g_zx_lastLatchPrune=0;
 
@@ -118,18 +119,59 @@ int ZX_ZoneLossStreak()   // pertes ZONE consécutives (deals de SORTIE récents
    return streak;
 }
 
+// ===== LOT 6 (2026-07-20) — SUIVI DES EXPORTS (rattrapage) =========================================
+// Mémoire (en RAM, par instance d'EA) de la DERNIÈRE bougie close réellement écrite dans
+// BARS_<SYM>_<TF>.csv. Sert au RATTRAPAGE : jusqu'ici l'export n'avait lieu qu'à la NAISSANCE d'une
+// bougie du CHART MAÎTRE ; si un symbole n'avait pas encore son historique à cet instant précis
+// (iTime<=0) il était sauté SANS reprise → fichier périmé pendant des heures (mesure du 20/07 :
+// 8 symboles /16 en « H1 périmé », ETHUSDm mort > 3 h). Perdre cette mémoire au redémarrage est
+// SANS DANGER : un état vide déclenche un ré-export immédiat (c'est même le comportement voulu).
+string   g_zx_expKey[];    // "H1|EURUSDm"
+datetime g_zx_expVal[];    // bougie close exportée pour cette clé
+
+int ZX_ExpIdx(string key)
+{
+   for(int i=ArraySize(g_zx_expKey)-1;i>=0;i--) if(g_zx_expKey[i]==key) return i;
+   return -1;
+}
+
+void ZX_ExpMark(string sym,string tfName,datetime bt)
+{
+   string key=tfName+"|"+sym;
+   int i=ZX_ExpIdx(key);
+   if(i<0)
+   {
+      i=ArraySize(g_zx_expKey);
+      ArrayResize(g_zx_expKey,i+1); ArrayResize(g_zx_expVal,i+1);
+      g_zx_expKey[i]=key;
+   }
+   g_zx_expVal[i]=bt;
+}
+
+datetime ZX_ExpLast(string sym,string tfName)
+{
+   int i=ZX_ExpIdx(tfName+"|"+sym);
+   return (i<0)?(datetime)0:g_zx_expVal[i];
+}
+
 //--- écrit les N dernières bougies CLÔTURÉES d'un TF (d'un SYMBOLE quelconque) dans BARS_<SYM>_<TF>.csv (Common) ---
+//    ÉCRITURE ATOMIQUE (LOT 6) : on écrit un .tmp puis FileMove le substitue d'un coup. Sans ça le
+//    cerveau Python peut lire le fichier PENDANT le truncate-then-write et voir une série tronquée
+//    (même correctif que TG_ExportPositions).
 void ZX_ExportTF(string sym,ENUM_TIMEFRAMES tf,string tfName,int nbars)
 {
    int dg=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);   // digits DU SYMBOLE (pas du chart)
    string fn=StringFormat("BARS_%s_%s.csv",sym,tfName);
-   int h=FileOpen(fn,FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
+   string tmp=StringFormat("BARS_%s_%s.tmp",sym,tfName);
+   int h=FileOpen(tmp,FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE) return;
    FileWriteString(h,"ts;open;high;low;close;volume\n");
+   datetime newest=0;
    for(int s=nbars; s>=1; s--)   // shift nbars..1 = bougies closes, de la plus ancienne à la plus récente
    {
       datetime bt=iTime(sym,tf,s);
       if(bt<=0) continue;
+      if(bt>newest) newest=bt;
       long ms=(long)bt*1000;
       string line=StringFormat("%I64d;%s;%s;%s;%s;%.0f\n",ms,
          DoubleToString(iOpen(sym,tf,s),dg), DoubleToString(iHigh(sym,tf,s),dg),
@@ -138,6 +180,9 @@ void ZX_ExportTF(string sym,ENUM_TIMEFRAMES tf,string tfName,int nbars)
       FileWriteString(h,line);
    }
    FileClose(h);
+   if(newest<=0){ FileDelete(tmp,FILE_COMMON); return; }   // rien d'exploitable : on NE remplace PAS le fichier en place
+   if(FileMove(tmp,FILE_COMMON,fn,FILE_COMMON|FILE_REWRITE))
+      ZX_ExpMark(sym,tfName,newest);
 }
 
 // Liste des instruments à exporter EN PLUS du chart (les 11 + indices + DXY macro). Constante (pas un input :
@@ -161,8 +206,50 @@ void ZX_ExportExtras(ENUM_TIMEFRAMES tf,string tfName,int nbars)
       StringTrimLeft(sym); StringTrimRight(sym);
       if(sym=="" || sym==g_symbol) continue;     // le chart est déjà exporté par ZX_ExportBars
       SymbolSelect(sym,true);                      // s'assurer que le symbole est dans le Market Watch
-      if(iTime(sym,tf,1)<=0) continue;             // historique pas (encore) dispo → skip sans erreur
+      if(iTime(sym,tf,1)<=0) continue;             // historique pas (encore) dispo → le RATTRAPAGE (ZX_CatchUpExports) reprendra ce symbole
       ZX_ExportTF(sym,tf,tfName,nbars);
+   }
+}
+
+// ===== LOT 6 — RATTRAPAGE D'EXPORT ================================================================
+// Un fichier est PÉRIMÉ quand (a) une bougie close plus récente que la dernière exportée existe ET
+// (b) la dernière exportée date de plus d'une bougie de l'UT + marge. La condition (a) évite de
+// réécrire en boucle le week-end / hors session (le marché n'avance pas → rien à rattraper) ;
+// la condition (b) évite de doubler le chemin normal (naissance de bougie), qui reste la voie
+// principale. Aucun état absent = ré-export immédiat (démarrage / nouveau symbole).
+void ZX_CatchUpTF(string sym,ENUM_TIMEFRAMES tf,string tfName,int nbars,int &budget)
+{
+   if(budget<=0) return;
+   long secs=(long)PeriodSeconds(tf);
+   if(secs<=0) return;
+   datetime cur=iTime(sym,tf,1);                   // dernière bougie CLOSE réellement disponible
+   if(cur<=0) return;                              // pas d'historique → rien à rattraper (retenté au prochain passage)
+   datetime last=ZX_ExpLast(sym,tfName);
+   if(cur<=last) return;                           // le fichier porte déjà cette bougie
+   long margin=(long)MathMax(60.0,(double)secs/4.0);
+   if(last>0 && (long)TimeCurrent()-(long)last<=secs+margin) return;   // pas encore périmé
+   ZX_ExportTF(sym,tf,tfName,nbars);
+   budget--;
+}
+
+void ZX_CatchUpExports()
+{
+   if(TimeCurrent()-g_zx_lastCatchUp<20) return;   // throttle : au plus 1 balayage /20 s
+   g_zx_lastCatchUp=TimeCurrent();
+   int budget=8;                                   // au plus 8 ré-exports par balayage : la boucle OnTick reste légère
+   string arr[]; int n=0;
+   if(ZX_IsMasterChart()) n=StringSplit(ZX_ExtraSymbols(),',',arr);
+   else { ArrayResize(arr,1); arr[0]=g_symbol; n=1; }
+   for(int i=0;i<n && budget>0;i++)
+   {
+      string sym=arr[i]; StringTrimLeft(sym); StringTrimRight(sym);
+      if(sym=="") continue;
+      if(sym!=g_symbol) SymbolSelect(sym,true);
+      ZX_CatchUpTF(sym,PERIOD_D1 ,"D1" ,400,budget);
+      ZX_CatchUpTF(sym,PERIOD_H4 ,"H4" ,400,budget);
+      ZX_CatchUpTF(sym,PERIOD_H1 ,"H1" ,400,budget);
+      ZX_CatchUpTF(sym,PERIOD_M15,"M15",300,budget);
+      ZX_CatchUpTF(sym,PERIOD_M1 ,"M1" ,300,budget);
    }
 }
 
@@ -198,6 +285,18 @@ void ZX_ExportBars()
       ZX_ExportTF(g_symbol,PERIOD_M15,"M15",300);
       if(ZX_IsMasterChart()) ZX_ExportExtras(PERIOD_M15,"M15",300);
    }
+   // LOT 6 (2026-07-20) : export M1 — le cerveau en a besoin comme DÉCLENCHEUR du flux intraday
+   // (sans lui il retombe sur M15, donc réagit avec 15 min de retard). Profondeur 300 (5 h), même
+   // format et même mécanique (naissance de bougie + rattrapage) que les autres UT. Cadence
+   // naturellement bornée à 1×/minute : c'est le throttle par UT.
+   datetime m1=iTime(g_symbol,PERIOD_M1,0);
+   if(m1>g_zx_lastM1)
+   {
+      g_zx_lastM1=m1;
+      ZX_ExportTF(g_symbol,PERIOD_M1,"M1",300);
+      if(ZX_IsMasterChart()) ZX_ExportExtras(PERIOD_M1,"M1",300);
+   }
+   ZX_CatchUpExports();   // LOT 6 : reprise des fichiers périmés (throttlée, budgetée)
 }
 
 //--- exporte l'état de compte pour le cerveau (informational ; les garde-fous sont aussi côté EA) ---
@@ -254,7 +353,17 @@ struct ZXPoi
    string block;
    long generated_ms;
    long expiry_ms;
+   // LOT 4 (2026-07-20) — SCÉNARIO du plan, porté par le feed :
+   //   order_kind = "limit" (scénario A, repli — comportement historique) | "stop" (scénario B, cassure)
+   //   trigger    = prix de déclenchement du scénario B (0 si limit)
+   // Champs ABSENTS (ancien feed) = "limit"/0 → comportement STRICTEMENT identique à avant.
+   string order_kind;
+   double trigger;
 };
+
+// LOT 4 — le plan est-il un STOP (scénario B, cassure) ? Tout ce qui n'est pas exactement "stop"
+// (champ absent, vide, valeur inconnue) reste un LIMIT : compatibilité ascendante fail-safe.
+bool ZX_IsStopKind(ZXPoi &z){ return (z.order_kind=="stop"); }
 
 string ZX_field(string line,string key)
 {
@@ -419,6 +528,17 @@ int ZX_ReadPoiFor(string sym,ZXPoi &out[])
       z.block=ZX_field(line,"block");
       z.generated_ms=(long)StringToInteger(ZX_field(line,"generated"));
       z.expiry_ms=(long)StringToInteger(ZX_field(line,"expiry"));
+      // LOT 4 — scénario du plan. Normalisation minuscule ; champ absent (ancien feed) => "limit".
+      string ok_=ZX_field(line,"order_kind");
+      StringTrimLeft(ok_); StringTrimRight(ok_); StringToLower(ok_);
+      z.order_kind=(ok_=="stop")?"stop":"limit";
+      z.trigger=StringToDouble(ZX_field(line,"trigger"));
+      if(z.trigger<0.0) z.trigger=0.0;
+      // Le prix RÉELLEMENT posé pour un scénario B est le DÉCLENCHEMENT. On aligne donc `entry`
+      // dessus AVANT toute validation : la géométrie (SL/TP), le sizing (R = |entry-SL|), la
+      // tolérance de dérive et le journal restent tous cohérents avec UN seul prix — celui de
+      // l'ordre. Un trigger incohérent est rejeté par ZX_PoiDataValid (fail-closed, pas de trade).
+      if(z.order_kind=="stop" && z.trigger>0.0) z.entry=z.trigger;
       if(!ZX_PoiDataValid(z)) continue;
       ArrayResize(out,n+1); out[n]=z; n++;
    }
@@ -728,6 +848,30 @@ bool ZX_IsLimitSide(string sym,ZXPoi &z)
    return (z.dir==1)?(z.entry<ask):(z.entry>bid);
 }
 
+// LOT 4 — côté valide pour un ordre STOP (scénario B) : MIROIR EXACT de ZX_IsLimitSide.
+//   achat  : le déclenchement est AU-DESSUS du marché (cassure haussière) ;
+//   vente  : le déclenchement est EN-DESSOUS du marché.
+// Si le prix a déjà franchi le déclenchement, la cassure a eu lieu sans nous : l'entrée est PASSÉE
+// (on ne convertit jamais en ordre au marché). Pas de prix (marché fermé) => false, comme le limit ;
+// ZX_PoiMarketAlive court-circuite déjà ce cas en amont.
+bool ZX_IsStopSide(string sym,ZXPoi &z)
+{
+   double bid=SymbolInfoDouble(sym,SYMBOL_BID), ask=SymbolInfoDouble(sym,SYMBOL_ASK);
+   if(bid<=0.0 || ask<=0.0) return false;
+   return (z.dir==1)?(z.entry>ask):(z.entry<bid);
+}
+
+// Côté correct du plan, quel que soit son scénario.
+//  - scénario B (stop) : contrôle TOUJOURS appliqué (indépendant de ZoneLimitOrdersOnly, car ce n'est
+//    pas une conversion silencieuse mais un plan de cassure explicite du cerveau) ;
+//  - scénario A (limit) : contrôle appliqué UNIQUEMENT si ZoneLimitOrdersOnly — comportement inchangé.
+bool ZX_IsRightSide(string sym,ZXPoi &z)
+{
+   if(ZX_IsStopKind(z)) return ZX_IsStopSide(sym,z);
+   if(!ZoneLimitOrdersOnly) return true;
+   return ZX_IsLimitSide(sym,z);
+}
+
 //--- synchronise les ordres limites zone d'UN symbole (pose/annule d'après POI_<sym>.txt) ---
 void ZX_SyncOrdersForSym(string sym)
 {
@@ -764,7 +908,7 @@ void ZX_SyncOrdersForSym(string sym)
          if(!pois[k].armed)                        { why="DISARMED"; break; }
          if(pois[k].block!="")                     { why=pois[k].block; break; }
          if(!ZX_PoiMarketAlive(sym,pois[k]))       { why="SL_CROSSED"; break; }
-         if(ZoneLimitOrdersOnly && !ZX_IsLimitSide(sym,pois[k])) { why="WRONG_SIDE"; break; }
+         if(!ZX_IsRightSide(sym,pois[k]))          { why="WRONG_SIDE"; break; }   // LOT 4 : limit OU stop selon order_kind
          keep=true; break;
       }
       if(keep)
@@ -815,7 +959,8 @@ void ZX_SyncOrdersForSym(string sym)
       ZXPoi z=pois[k];
       if(!z.armed || z.block!="") continue;
       if(!ZX_PoiMarketAlive(sym,z)) continue;
-      if(ZoneLimitOrdersOnly && !ZX_IsLimitSide(sym,z))
+      // LOT 4 : le contrôle de côté dépend du SCÉNARIO (A limite / B stop) — cf. ZX_IsRightSide.
+      if(!ZX_IsRightSide(sym,z))
       {
          string ep="ZX.ENTRY_PASSED."+z.key;
          if(!GlobalVariableCheck(ep)){ GlobalVariableSet(ep,(double)TimeGMT()); ZX_EventSym(sym,"ZONE_ENTRY_PASSED",z.setup_id,z.dir,z.entry,z.sl,z.tp,0); }
@@ -823,14 +968,16 @@ void ZX_SyncOrdersForSym(string sym)
       }
       if(ZX_HasPendingSym(sym,z.key)) continue;
       if(ZX_HasZonePosKey(sym,z.key)) continue;          // #2 : DÉJÀ une position sur cette zone → ne PAS re-poser (anti N× risque)
-      // K5 — deux plafonds, dans cet ordre :
-      //  1) GLOBAL par symbole, tous horizons confondus (ZoneMaxPosPerSymbolAll, défaut 3) ;
-      //  2) par HORIZON (ZoneMaxPosPerFlux, défaut 1) : un seul ordre par symbole ET par UT,
-      //     pour que les 3 flux (H4 swing / H1 day / M15 intraday) puissent coexister sans qu'un
-      //     horizon confisque la place des deux autres. Aucun autre garde-fou n'est touché
-      //     (exposition agrégée, cluster, verrou démo, anti-churn restent identiques).
-      if(ZoneMaxPosPerSymbolAll<=0 || ZX_CountZoneExposureSym(sym) >= ZoneMaxPosPerSymbolAll) continue;
-      if(ZoneMaxPosPerFlux<=0 || ZX_CountZoneExposureSymTF(sym,z.tf) >= ZoneMaxPosPerFlux) continue;
+      // K5 + LOT 4 — deux plafonds, dans cet ordre :
+      //  1) GLOBAL par symbole, tous horizons confondus (ZoneMaxPosPerSymbolAllAB, défaut 6
+      //     = 3 horizons × 2 scénarios) ;
+      //  2) par HORIZON (ZoneMaxPosPerFluxAB, défaut 2 = scénario A repli + scénario B cassure du
+      //     MÊME flux), pour que les 3 flux (H4 swing / H1 day / M15 intraday) puissent coexister
+      //     sans qu'un horizon confisque la place des deux autres. Aucun autre garde-fou n'est
+      //     touché (exposition agrégée, cluster, verrou démo, anti-churn restent identiques) :
+      //     c'est l'exposition en % qui borne le risque, pas ce compteur.
+      if(ZoneMaxPosPerSymbolAllAB<=0 || ZX_CountZoneExposureSym(sym) >= ZoneMaxPosPerSymbolAllAB) continue;
+      if(ZoneMaxPosPerFluxAB<=0 || ZX_CountZoneExposureSymTF(sym,z.tf) >= ZoneMaxPosPerFluxAB) continue;
 
       double R=MathAbs(z.entry-z.sl); if(R<=0) continue;
       string flk="ZFL."+z.key;                           // latch d'échec : émission d'event 1× ET backoff de retry
@@ -873,8 +1020,18 @@ void ZX_SyncOrdersForSym(string sym)
          if(!GlobalVariableCheck(flk)){ GlobalVariableSet(flk,(double)TimeGMT()); ZX_EventSym(sym,"BLOCK_EXPIRY_UNSUPPORTED",z.setup_id,z.dir,entry,sl,tp,lot,finalRisk,z.key); }
          continue;
       }
-      bool ok; string otype;
-      if(z.dir==1)
+      bool ok=false; string otype="";
+      if(ZX_IsStopKind(z))
+      {
+         // LOT 4 — SCÉNARIO B (cassure) : ordre STOP posé au déclenchement, MÊME si
+         // ZoneLimitOrdersOnly=true. Ce n'est pas la conversion silencieuse d'une zone dépassée
+         // (ce que cette option interdit toujours pour le scénario A) : c'est un plan de cassure
+         // EXPLICITEMENT demandé par le cerveau via order_kind=stop. Le côté a déjà été vérifié
+         // (ZX_IsRightSide → ZX_IsStopSide), donc entry est bien au-delà du marché.
+         if(z.dir==1){ ok=trade.BuyStop(lot,entry,sym,sl,tp,ORDER_TIME_SPECIFIED,brokerExpiry,z.key);  otype="BUY_STOP"; }
+         else        { ok=trade.SellStop(lot,entry,sym,sl,tp,ORDER_TIME_SPECIFIED,brokerExpiry,z.key); otype="SELL_STOP"; }
+      }
+      else if(z.dir==1)
       {
          if(entry<=mkt){ ok=trade.BuyLimit(lot,entry,sym,sl,tp,ORDER_TIME_SPECIFIED,brokerExpiry,z.key); otype="BUY_LIMIT"; }
          else if(!ZoneLimitOrdersOnly){ ok=trade.BuyStop(lot,entry,sym,sl,tp,ORDER_TIME_SPECIFIED,brokerExpiry,z.key); otype="BUY_STOP"; }

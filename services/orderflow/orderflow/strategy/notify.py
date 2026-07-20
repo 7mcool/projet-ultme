@@ -318,7 +318,13 @@ def _horizon_line(m: dict, tf: str) -> str:
 
 
 def _order_kind_txt(m: dict) -> str:
-    return "ordre limite (repli)" if m.get("order_kind", "limit") == "limit" else "ordre stop (cassure)"
+    """Type d'ordre du plan. Contrat L2 : deux scénarios coexistent sur la même zone — le repli
+    (A, limite) et la cassure confirmée (B, stop). L'utilisateur doit voir LEQUEL il lit."""
+    if str(m.get("order_kind", "limit")) != "stop":
+        return "ordre limite (repli sur la zone)"
+    if str(m.get("scenario") or "").upper() == "B":
+        return "ordre stop (cassure confirmée de la zone)"
+    return "ordre stop (cassure)"
 
 
 def _pp_line(m: dict, digits: int | None) -> str:
@@ -333,10 +339,59 @@ def _pp_line(m: dict, digits: int | None) -> str:
     return f"🧭 Prix {where} du PP {_fmt(pp['pp'], digits)} — {lecture}. {accord}"
 
 
-def format_signal_court(s: Setup) -> str:
+def _ai_line(m: dict) -> str:
+    """Dire, en UNE ligne, si l'IA a été sollicitée sur ce signal — et sinon pourquoi (contrat L4).
+    Silencieux si le runner n'a rien renseigné (ancien état persisté)."""
+    if "ai_asked" not in m:
+        return ""
+    if m.get("ai_asked"):
+        return "🤖 Avis IA demandé — il arrive dans un message séparé."
+    why = str(m.get("ai_skip_reason") or "").strip()
+    return "🤖 IA non sollicitée" + (f" : {why}." if why else " sur ce signal.")
+
+
+def format_others_line(others: dict | None, current_symbol: str = "",
+                       max_age_s: float = 3600.0) -> str:
+    """UNE ligne factuelle : pourquoi les AUTRES symboles ne produisent rien en ce moment.
+
+    `others` = {symbole: {"d1","h4","veto","ts"}} — la photo de biais du dernier tour, telle que
+    mesurée. On ne compte que les deux causes réellement lisibles : biais D1 en range, ou H4
+    contraire au D1 (VETO de la charte). Aucun autre motif n'est extrapolé ; s'il n'y a rien à dire,
+    on ne dit rien. Une photo trop vieille (marché fermé, export figé) est IGNORÉE : mieux vaut se
+    taire que d'affirmer un état qu'on n'observe plus.
+    """
+    now = time.time()
+    ranges = vetos = 0
+    for sym, st in (others or {}).items():
+        if not isinstance(st, dict) or sym == current_symbol:
+            continue
+        ts = st.get("ts")
+        if ts is not None:
+            try:
+                if now - float(ts) > max_age_s:
+                    continue
+            except (TypeError, ValueError):
+                continue
+        if st.get("veto"):
+            vetos += 1
+        elif st.get("d1") == "range":
+            ranges += 1
+    if not ranges and not vetos:
+        return ""
+    bits = []
+    if ranges:
+        bits.append(f"{ranges} en range sur le Jour")
+    if vetos:
+        bits.append(f"{vetos} avec 4h contraire au Jour (veto)")
+    return "🔇 Ailleurs : " + " · ".join(bits) + " — aucune zone valide à proposer."
+
+
+def format_signal_court(s: Setup, when_ts: float | None = None) -> str:
     """MESSAGE COURT (celui qui porte le clavier) : une info par ligne, aéré, lisible sur un
     téléphone en trois secondes. Le détail part dans un SECOND message (contrat K2) — mélanger les
-    deux produisait un pavé que personne ne lit et qui repoussait les boutons hors de l'écran."""
+    deux produisait un pavé que personne ne lit et qui repoussait les boutons hors de l'écran.
+    `when_ts` : horodatage PARTAGÉ avec le message détaillé (les deux messages doivent porter la
+    MÊME heure, sinon rien ne dit à l'utilisateur qu'ils parlent du même signal)."""
     m = s.meta or {}
     dg = _digits_of(s)
     score = int(m.get("score100", 0) or 0)
@@ -353,12 +408,13 @@ def format_signal_court(s: Setup) -> str:
     d1_ok = " ✅" if s.bias_d1 == s.direction else ""
     return (
         f"{_banner(n_stars)}"
-        f"📡 <b>SIGNAL D'ÉTUDE</b> · {_fr_when()}\n"
+        # Les DEUX messages d'un signal sont explicitement liés : « 1/2 » ici, « 2/2 » sur le détail.
+        f"📡 <b>1/2 — l'essentiel</b> · SIGNAL D'ÉTUDE · {_fr_when(when_ts)}\n"
         f"\n"
         f"📈 <b>{s.symbol}</b>\n"
         f"{_fr_dir(s.direction)}\n"
         f"\n"
-        f"💰 Entrée : <b>{_fmt(s.entry, dg)}</b>\n"
+        f"💰 Entrée : <b>{_fmt(s.entry, dg)}</b> — {_order_kind_txt(m)}\n"
         f"🛑 Stop : <b>{_fmt(s.sl, dg)}</b>\n"
         f"🎯 TP1 : {tp1}\n"
         f"🎯 TP2 : {tp2}\n"
@@ -377,11 +433,14 @@ def _section(title: str, lines: list[str]) -> str:
     return (f"<b>{title}</b>\n" + "\n".join(body)) if body else ""
 
 
-def format_signal_detail(s: Setup, auto_taken: bool = False) -> str:
+def format_signal_detail(s: Setup, auto_taken: bool = False, when_ts: float | None = None,
+                         others: dict | None = None) -> str:
     """MESSAGE DÉTAILLÉ (sans clavier) : le dossier complet du plan, en sections courtes séparées
     par une ligne vide. Français professionnel : aucune définition pour débutant, aucun remplissage.
     Il décrit un PLAN — jamais une exécution. Une seule ligne discrète dit que le robot travaille
-    aussi cette zone (`auto_taken`, fourni par le runner)."""
+    aussi cette zone (`auto_taken`, fourni par le runner).
+    `when_ts` = MÊME horodatage que le message court (les deux se répondent : 1/2 puis 2/2).
+    `others` = photo de biais des autres symboles → une ligne factuelle expliquant leur silence."""
     m = s.meta or {}
     dg = _digits_of(s)
     score = int(m.get("score100", 0) or 0)
@@ -430,26 +489,32 @@ def format_signal_detail(s: Setup, auto_taken: bool = False) -> str:
         _sources_line(m.get("source_status")),
         _news_line(m.get("news")) if m.get("news") else "",
         f"🕐 Séance : {sess.get('label')}" if sess.get("label") else "",
+        # Pourquoi les autres instruments sont muets : factuel, une ligne, jamais une excuse.
+        format_others_line(others, s.symbol),
         *warn,
     ])
 
     mesure = _section("EN MESURE", [
         _measure_line(s),
+        _ai_line(m),
         "🤖 OMNI a aussi un ordre sur cette zone." if auto_taken else "",
     ])
 
+    when = _fr_when(when_ts)
     entete = (f"{_banner(n_stars)}"
-              f"📡 <b>SIGNAL D'ÉTUDE · {s.symbol}</b> · {_fr_when()}\n"
+              f"📡 <b>2/2 — le détail du même signal</b> ({s.symbol} · {when})\n"
+              f"SIGNAL D'ÉTUDE — suite du message 1/2\n"
               f"{_quality_line(n_stars)}\n"
               f"{_score_line(score)}")
     blocs = [entete, plan, paliers, confluences, contexte, mesure, TAG]
     return "\n\n".join(b for b in blocs if b)
 
 
-def format_signal(s: Setup, auto_taken: bool = False) -> str:
+def format_signal(s: Setup, auto_taken: bool = False, when_ts: float | None = None,
+                  others: dict | None = None) -> str:
     """Compatibilité : le message unique historique = le message DÉTAILLÉ. Le runner envoie
     désormais court PUIS détail (contrat K2) ; ce point d'entrée reste pour les appelants existants."""
-    return format_signal_detail(s, auto_taken=auto_taken)
+    return format_signal_detail(s, auto_taken=auto_taken, when_ts=when_ts, others=others)
 
 
 def format_trade(row: dict, pivots: dict | None = None, scenarios: list | None = None,

@@ -176,11 +176,15 @@ input double          ZoneMaxDailyLossPct    = 2.0;       // perte zone réalis�
 input double          ZoneMaxDrawdownPct     = 12.0;      // drawdown compte depuis le pic réel : ferme les positions zone et bloque les entrées
 input double          ZoneMaxAggregateRiskPct = 10.0;     // risque SL total (decision utilisateur 19/07 : 10%, a REDUIRE progressivement) ; 0 = aucune nouvelle exposition
 input bool            ZoneIncludeAllAccountExposure = true; // compte aussi positions/ordres legacy ; sans SL = blocage
-input int             ZoneMaxPosPerSymbolAll = 3;      // K5 : plafond GLOBAL positions/pending zone par symbole, TOUS horizons confondus (3 = H4 swing + H1 day + M15 intraday)
-input int             ZoneMaxPosPerFlux = 1;    // K5 : plafond par symbole ET par HORIZON (unité de temps de la zone, lue dans le commentaire "ZL:<UT>:<hash>") ; 1 = un seul ordre par flux
+// LOT 4 (2026-07-20) — les deux plafonds sont RENOMMÉS (suffixe AB) volontairement : MT5 persiste les
+// inputs PAR CHART dans le profil, donc changer un DÉFAUT ne s'applique JAMAIS à un chart déjà ouvert.
+// Un nom neuf n'a pas de valeur persistée → le nouveau défaut s'applique partout (technique déjà
+// utilisée dans ce projet). Les .set ont été mis à jour avec les nouveaux noms.
+input int             ZoneMaxPosPerSymbolAllAB = 6;    // LOT 4 : plafond GLOBAL positions/pending zone par symbole = 3 horizons (H4 swing + H1 day + M15 intraday) × 2 scénarios (A repli / B cassure)
+input int             ZoneMaxPosPerFluxAB = 2;         // LOT 4 : plafond par symbole ET par HORIZON = 2 (scénario A limite + scénario B stop du MÊME flux ; le zone_id du B porte le suffixe ":B", donc hash — et ordre — distincts)
 input int             ZoneMaxEntriesPerHour  = 2;         // après N fills zone dans l'heure, annule les autres pending (anti-cluster)
 input int             ZoneFeedMaxAgeMinutes  = 15;        // feed POI trop ancien/invalide : annulation fail-closed
-input bool            ZoneLimitOrdersOnly    = true;      // méthode des cours : pas de conversion silencieuse d'une zone dépassée en breakout STOP
+input bool            ZoneLimitOrdersOnly    = true;      // méthode des cours : pas de conversion silencieuse d'une zone dépassée (scénario A) en breakout STOP. N'affecte PAS le scénario B (order_kind=stop du feed), qui est un plan de cassure EXPLICITE du cerveau, pas une conversion.
 input double          MeasureMaxDailyLossPct = 40.0;      // MODE MESURE (si ExecuteEverything) : gardes de risque ELARGIES pour ne pas couper la mesure (perte/jour large).
 input double          MeasureMaxDrawdownPct  = 45.0;      // MODE MESURE : drawdown large.
 input int             MeasureMaxTradesPerDay = 999;       // MODE MESURE : max trades/jour quasi illimite.

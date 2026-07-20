@@ -55,6 +55,33 @@ def model_for(deep: bool) -> str:
     return settings.deepseek_model_pro if deep else settings.deepseek_model
 
 
+def should_ask(score100: int | None, stars: int | None,
+               min_score: int = 75, min_stars: int = 4) -> bool:
+    """Contrat L4 : l'avis DeepSeek n'est demandé QUE si score100 >= min_score OU stars >= min_stars.
+
+    Avant, chaque setup unique déclenchait un appel (≈25/jour) pour commenter des signaux standards
+    que personne n'étudie. L'IA reste SHADOW : ce seuil ne change AUCUNE décision d'entrée, il évite
+    seulement de payer un avis sur un scénario dont la confluence ne mérite pas d'être discutée."""
+    try:
+        s = int(score100 or 0)
+    except (TypeError, ValueError):
+        s = 0
+    try:
+        n = int(stars or 0)
+    except (TypeError, ValueError):
+        n = 0
+    return s >= int(min_score) or n >= int(min_stars)
+
+
+def skip_reason(score100: int | None, stars: int | None,
+                min_score: int = 75, min_stars: int = 4) -> str:
+    """Raison COURTE et factuelle du non-appel (affichée dans le message d'étude). '' si appelée."""
+    if should_ask(score100, stars, min_score, min_stars):
+        return ""
+    return (f"score {int(score100 or 0)}/100 et {int(stars or 0)}⭐ "
+            f"— seuils d'appel : {int(min_score)}/100 ou {int(min_stars)}⭐")
+
+
 def _clip_number(value: Any, lo: float, hi: float, default: float) -> float:
     try:
         number = float(value)
@@ -265,8 +292,16 @@ async def analyze(setup, deep: bool = False, timeout: float = 60.0) -> dict:
         }
 
 
+def _bullets(items: list[str]) -> str:
+    """Une puce par ligne : une énumération se LIT, elle ne se subit pas en pavé."""
+    return "\n".join(f"   • {html.escape(x)}" for x in items)
+
+
 def format_analysis(setup, result: dict) -> str:
-    """Message Telegram sûr : tout texte produit par l'IA est échappé."""
+    """Message Telegram sûr : tout texte produit par l'IA est échappé.
+
+    STRUCTURE (20/07) : sections courtes, une ligne vide entre chaque, français professionnel.
+    L'ancien format empilait 8 lignes collées et devenait illisible dès que l'IA était bavarde."""
     labels = {
         "ALIGNED": "aligné",
         "NEUTRAL": "neutre",
@@ -274,25 +309,37 @@ def format_analysis(setup, result: dict) -> str:
         "INSUFFICIENT_DATA": "données insuffisantes",
     }
     verdict = labels.get(result.get("verdict"), "données insuffisantes")
-    lines = [
-        f"🤖 <b>AVIS IA SHADOW — {html.escape(setup.symbol)}</b>",
-        f"Lecture : <b>{verdict}</b> · note {result.get('score_10', 0):.1f}/10"
-        f" · confiance {result.get('confidence', 0) * 100:.0f}%",
-        "Poids proposé pour l'étude : "
-        f"<b>×{result.get('proposed_risk_multiplier', 1.0):.2f}</b> "
+    quality = {"COMPLETE": "complètes", "PARTIAL": "partielles",
+               "INSUFFICIENT": "insuffisantes"}.get(result.get("data_quality"), "")
+
+    blocs: list[str] = [
+        f"🤖 <b>AVIS IA — {html.escape(setup.symbol)}</b>\n"
+        "Analyse SHADOW : elle commente le plan, elle ne le décide pas.",
+        "<b>LECTURE</b>\n"
+        f"   • Verdict : <b>{verdict}</b>\n"
+        f"   • Note : {result.get('score_10', 0):.1f}/10 · confiance "
+        f"{result.get('confidence', 0) * 100:.0f}%\n"
+        f"   • Poids proposé : <b>×{result.get('proposed_risk_multiplier', 1.0):.2f}</b> "
         "(enregistré seulement, aucun effet sur un ordre)",
     ]
     if result.get("thesis"):
-        lines.append(f"Idée : {html.escape(result['thesis'])}")
+        blocs.append("<b>LA THÈSE</b>\n" + f"   {html.escape(result['thesis'])}")
     if result.get("confirms"):
-        lines.append("Points favorables : " + html.escape(" ; ".join(result["confirms"])))
+        blocs.append("<b>CE QUI SOUTIENT LE PLAN</b>\n" + _bullets(result["confirms"]))
     if result.get("invalidates"):
-        lines.append("Ce qui invalide : " + html.escape(" ; ".join(result["invalidates"])))
+        blocs.append("<b>CE QUI L'INVALIDERAIT</b>\n" + _bullets(result["invalidates"]))
     if result.get("risks"):
-        lines.append("Risques : " + html.escape(" ; ".join(result["risks"])))
+        blocs.append("<b>LES RISQUES</b>\n" + _bullets(result["risks"]))
+    if result.get("rationale"):
+        blocs.append("<b>POURQUOI CE VERDICT</b>\n" + f"   {html.escape(result['rationale'])}")
+    donnees = []
+    if quality:
+        donnees.append(f"   • Données fournies : {quality}")
     if result.get("source_issues"):
-        lines.append("Données à surveiller : " + html.escape(", ".join(result["source_issues"])))
-    return "\n".join(lines)
+        donnees.append("   • À surveiller : " + html.escape(", ".join(result["source_issues"])))
+    if donnees:
+        blocs.append("<b>QUALITÉ DES DONNÉES</b>\n" + "\n".join(donnees))
+    return "\n\n".join(blocs)
 
 
 async def comment(setup, deep: bool = False, timeout: float = 60.0) -> str:

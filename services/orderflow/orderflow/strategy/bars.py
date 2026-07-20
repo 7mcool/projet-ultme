@@ -17,6 +17,26 @@ _WEEKEND_CLOSED_SECONDS = 49 * 3600
 _WEEK_SECONDS = 7 * 24 * 3600
 
 
+# Durée d'une unité de temps, en secondes. UNE seule table pour tout le service : l'âge d'une bougie
+# se juge sur sa CLÔTURE (ts d'ouverture + durée), jamais sur son ouverture — sinon une H4 est
+# déclarée « périmée » alors qu'elle vient à peine de fermer (bug DXY : perçu périmé ~50 % du temps).
+_TF_SECONDS = {"M1": 60, "M5": 300, "M15": 900, "M30": 1800,
+               "H1": 3600, "H4": 14400, "D1": 86400, "W1": 604800}
+
+
+def tf_seconds(tf: str) -> int | None:
+    """Durée d'une bougie de cette UT en secondes. None si l'UT est inconnue (aucune supposition)."""
+    return _TF_SECONDS.get(str(tf or "").upper())
+
+
+def close_ts_ms(bar, tf: str) -> int | None:
+    """Timestamp de CLÔTURE (ms) d'une bougie : ouverture + durée de l'UT. None si UT inconnue."""
+    dur = tf_seconds(tf)
+    if dur is None or bar is None:
+        return None
+    return int(bar.ts) + dur * 1000
+
+
 def _weekend_overlap_seconds(start_ts: float, end_ts: float) -> float:
     """Secondes de fermeture hebdo (ven 21:00 UTC → dim 22:00 UTC) dans [start_ts, end_ts].
 
@@ -90,18 +110,17 @@ def file_status(bridge_dir: str, symbol: str, tf: str, max_age_seconds: float,
         return {"status": "MISSING", "age_s": None}
     if not parsed:
         return {"status": "INVALID", "age_s": None}
-    tf_seconds = {"M1": 60, "M5": 300, "M15": 900, "M30": 1800,
-                  "H1": 3600, "H4": 14400, "D1": 86400}.get(tf.upper())
-    if tf_seconds is None:
+    tf_s = tf_seconds(tf)
+    if tf_s is None:
         return {"status": "INVALID", "age_s": None}
-    close_ts = parsed[-1].ts / 1000.0 + tf_seconds
+    close_ts = parsed[-1].ts / 1000.0 + tf_s
     now = time.time()
     age_s = max(0.0, now - close_ts)
     if not weekend_open:
         age_s = max(0.0, age_s - _weekend_overlap_seconds(close_ts, now))
     # Une barre close reste la dernière observation disponible jusqu'à la
     # clôture de la barre suivante. `max_age_seconds` est la grâce réseau/EA.
-    allowed_age = tf_seconds + max_age_seconds
+    allowed_age = tf_s + max_age_seconds
     status = "OK" if max_age_seconds > 0 and age_s <= allowed_age else "STALE"
     return {"status": status, "age_s": round(age_s, 1),
             "last_bar_ts": parsed[-1].ts}

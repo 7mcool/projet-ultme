@@ -36,11 +36,13 @@ def find_fvg(bars: list[Bar], direction: int, symbol: str = "", tf: str = "") ->
 
 
 def _one_ob(bars: list[Bar], swings: list[Swing], direction: int,
-            symbol: str, tf: str, base_body_max: float) -> tuple[Zone | None, int]:
+            symbol: str, tf: str, base_body_max: float,
+            bos_lookback_pivots: int = 1) -> tuple[Zone | None, int]:
     """OB le plus récent dans le sens du biais sur `bars` : base candle (corps < base_body_max) avant
     l'impulsion qui a produit le dernier BOS. Retourne (zone|None, base_idx) — base_idx sert à borner la
-    recherche de l'OB PRÉCÉDENT (multi-OB). broke_opposite=True ; has_fvg si imbalance dans l'impulsion."""
-    bos_idx = detect_bos(bars, swings, direction)
+    recherche de l'OB PRÉCÉDENT (multi-OB). broke_opposite=True ; has_fvg si imbalance dans l'impulsion.
+    `bos_lookback_pivots` : nb de derniers pivots examinés pour retrouver la cassure (cf. structure)."""
+    bos_idx = detect_bos(bars, swings, direction, lookback_pivots=bos_lookback_pivots)
     if bos_idx is None:
         return None, -1
     base_idx = None
@@ -81,7 +83,7 @@ def _one_ob(bars: list[Bar], swings: list[Swing], direction: int,
 
 def find_order_blocks(bars: list[Bar], swings: list[Swing], direction: int,
                       symbol: str = "", tf: str = "", base_body_max: float = 0.50,
-                      max_ob: int = 1) -> list[Zone]:
+                      max_ob: int = 1, bos_lookback_pivots: int = 1) -> list[Zone]:
     """Cartographie les `max_ob` Order Blocks les plus récents dans le sens du biais (cours :
     "cartographier À L'AVANCE les POI"). max_ob=1 = comportement historique (dernier OB seulement).
     Chaque OB additionnel est cherché STRICTEMENT avant la base candle du précédent (pas de doublon).
@@ -93,7 +95,8 @@ def find_order_blocks(bars: list[Bar], swings: list[Swing], direction: int,
             break
         seg = bars[:end]
         seg_swings = [s for s in swings if s.idx < end]   # indices alignés (seg = préfixe)
-        z, base_idx = _one_ob(seg, seg_swings, direction, symbol, tf, base_body_max)
+        z, base_idx = _one_ob(seg, seg_swings, direction, symbol, tf, base_body_max,
+                              bos_lookback_pivots=bos_lookback_pivots)
         if z is None:
             break
         zones.append(z)

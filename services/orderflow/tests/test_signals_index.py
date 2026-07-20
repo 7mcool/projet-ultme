@@ -25,9 +25,12 @@ def test_token_stable_et_conforme_a_la_formule_partagee():
 def test_entree_respecte_le_contrat():
     tok, e = si.entry_from_setup(_setup(), auto=True, created_ts=1784491212)
     assert tok == si.build_token(_setup().zone_id)
+    # LOT 4 : le contrat porte AUSSI le scénario et le type d'ordre (A limite / B stop) — sans quoi
+    # un « prendre ce plan » sur un plan de cassure partirait en ordre limite du mauvais côté.
     assert e == {"zone_id": "ETHUSDm:H4:FVG:demand:1791.86:1790.98", "symbol": "ETHUSDm",
                  "dir": "long", "side": "BUY", "entry": 1790.98, "sl": 1775.67, "tp": 1806.29,
                  "tf": "H4", "kind": "FVG", "stars": 2, "score100": 44,
+                 "scenario": "A", "order_kind": "limit", "trigger": 0.0,
                  "created_ts": 1784491212, "auto": True}
     s = _setup()
     s.direction = "short"

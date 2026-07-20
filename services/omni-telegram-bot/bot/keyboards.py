@@ -21,11 +21,13 @@ def main_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     b.button(text="🖥️ État du système", callback_data="view:system")
     b.button(text="⚙️ Paramètres", callback_data="menu:settings")
     b.button(text="🛠️ Réglages système", callback_data="menu:system")
+    # 📝 Remarques : ouvert à TOUS les rôles autorisés (toi et ton oncle).
+    b.button(text="📝 Mes remarques", callback_data="menu:remarks")
     b.button(text="👤 Mon profil", callback_data="view:profile")
     b.button(text="ℹ️ Aide", callback_data="view:help")
     if is_admin:
         b.button(text="🔐 Administration", callback_data="menu:admin")
-    b.adjust(1, 2, 1, 2, 2, 2, 2, 2, 1, 1)
+    b.adjust(1, 2, 1, 2, 2, 2, 2, 2, 1, 1, 1)
     return b.as_markup()
 
 

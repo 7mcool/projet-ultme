@@ -11,6 +11,12 @@
 # Elle tente d'abord une REPARATION DOUCE quand elle est sure et idempotente (recuperation du
 # calendrier), puis n'alerte qu'UNE fois par probleme (alert_lib), avec retour a la normale.
 #
+# LECTURE DES SEUILS (corrige le 20/07) : ces fichiers sont ecrits a la CLOTURE des bougies, pas
+# en continu. Un age inferieur a une periode est donc le fonctionnement NORMAL (« la bougie n'est
+# pas encore close »), et seul un age superieur a periode + marge signifie qu'une cloture a ete
+# MANQUEE (« le flux est mort »). Les messages disent explicitement de quel cas il s'agit.
+# Surcharge possible dans monitor.env : FEED_MAX_AGE_M15 / _H1 / _H4 / _D1 (secondes).
+#
 # Marche ferme : seules les cryptos sont controlees (les bougies FX/indices n'ont aucune raison
 # de bouger le week-end ; alerter dessus serait du bruit garanti).
 set -euo pipefail
@@ -27,9 +33,22 @@ COMMON="${MT5_COMMON_DIR:-/var/lib/docker/volumes/metatrader-5-umed_mt5-config/_
 NEWS_REFRESH_CMD="${NEWS_REFRESH_CMD:-/opt/orderflow/refresh_news_cal.sh}"
 
 # Seuils de peremption, en secondes (surchargeables dans monitor.env).
+#
+# POURQUOI CES CHIFFRES (correction du 20/07) : l'EA n'ecrit un fichier BARS_* qu'a la CLOTURE
+# d'une bougie. L'age d'un fichier oscille donc naturellement entre 0 et une periode complete :
+# un H4 ecrit il y a 3 h 50 est parfaitement sain, la bougie en cours n'est simplement pas
+# encore close. Le seuil doit donc valoir UNE periode (le cycle normal) PLUS une marge de
+# tolerance (retard d'ecriture, redemarrage du terminal, decalage du serveur du broker).
+# L'ancien seuil H4 de 5 h ne laissait que 1 h de marge : trop juste, une simple lenteur au
+# demarrage suffisait a le declencher. On alerte quand AU MOINS UNE CLOTURE a ete manquee,
+# franchement — pas au premier retard.
+#   M15 : 15 min de cycle + 45 min de marge  = 1 h
+#   H1  :  1 h  de cycle +  1 h  de marge    = 2 h
+#   H4  :  4 h  de cycle +  2 h  de marge    = 6 h
+#   D1  : 24 h  de cycle +  6 h  de marge    = 30 h
 AGE_M15="${FEED_MAX_AGE_M15:-3600}"        # 1 h
-AGE_H1="${FEED_MAX_AGE_H1:-10800}"         # 3 h
-AGE_H4="${FEED_MAX_AGE_H4:-18000}"         # 5 h (une cloture H4 manquee)
+AGE_H1="${FEED_MAX_AGE_H1:-7200}"          # 2 h
+AGE_H4="${FEED_MAX_AGE_H4:-21600}"         # 6 h
 AGE_D1="${FEED_MAX_AGE_D1:-108000}"        # 30 h
 AGE_SIGNALS="${FEED_MAX_AGE_SIGNALS:-5400}"    # 1 h 30
 AGE_NEWS="${FEED_MAX_AGE_NEWS:-43200}"         # 12 h (cron toutes les 6 h)
@@ -62,6 +81,27 @@ max_age_for_tf() {
   esac
 }
 
+# Duree d'une bougie, en secondes : sert a expliquer le constat en clair dans l'alerte
+# (« bougie en cours, normal » contre « cloture(s) manquee(s), le flux est mort »).
+period_for_tf() {
+  case "$1" in
+    M15) printf '%s' 900 ;;
+    H1)  printf '%s' 3600 ;;
+    H4)  printf '%s' 14400 ;;
+    D1)  printf '%s' 86400 ;;
+    *)   printf '%s' 14400 ;;
+  esac
+}
+
+# fmt_dur SECONDES -> "3 h 20 min" / "2 h" / "45 min"
+fmt_dur() {
+  local s="$1" h m
+  h=$((s / 3600)); m=$(((s % 3600) / 60))
+  if [ "$h" -gt 0 ] && [ "$m" -gt 0 ]; then printf '%s h %s min' "$h" "$m"
+  elif [ "$h" -gt 0 ]; then printf '%s h' "$h"
+  else printf '%s min' "$m"; fi
+}
+
 stale_list=""
 for f in "$COMMON"/BARS_*.csv; do
   [ -e "$f" ] || continue
@@ -81,13 +121,21 @@ for f in "$COMMON"/BARS_*.csv; do
   checked=$((checked + 1))
   age="$(file_age_s "$f")"
   limit="$(max_age_for_tf "$tf")"
+  period="$(period_for_tf "$tf")"
   key="feed_bars_${sym}_${tf}"
   if [ "$age" -lt 0 ] || [ "$age" -gt "$limit" ]; then
     problems=$((problems + 1))
     stale_list="${stale_list}${stale_list:+, }${sym} ${tf} ($((age / 60)) min)"
+    if [ "$age" -lt 0 ]; then
+      constat="Le fichier de bougies n'existe pas du tout."
+    else
+      constat="Dernière écriture : il y a $(fmt_dur "$age") (limite $(fmt_dur "$limit"))
+Une bougie ${tf} n'est écrite qu'à sa CLÔTURE : jusqu'à $(fmt_dur "$period") sans écriture est normal (bougie en cours).
+Ici c'est au-delà : au moins $((age / period)) clôture(s) ${tf} sont passées sans une seule écriture — ce n'est plus une bougie en attente, c'est un flux mort."
+    fi
     alert_once "$key" "🕰️ <b>OMNI — bougies périmées</b>
 Instrument : <b>${sym}</b> en <b>${tf}</b>
-Dernière écriture : il y a $((age / 60)) min (limite $((limit / 60)) min)
+${constat}
 Le cerveau travaille sur des prix morts pour cet instrument. Vérifie que le graphique ${sym} est bien ouvert dans MT5." || true
   else
     alert_clear "$key" "✅ <b>OMNI</b> — bougies ${sym} ${tf} de nouveau à jour."

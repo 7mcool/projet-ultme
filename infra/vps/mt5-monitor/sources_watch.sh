@@ -6,10 +6,20 @@
 # dans la decision. Cette garde horaire lit d'abord SOURCES_STATUS.json (ecrit par le cerveau,
 # contrat partage K1) et, s'il manque encore, retombe sur l'age des fichiers eux-memes.
 #
-# Reparation douce TC (contrat partage K3) : au lieu d'alerter tout de suite, on POSE le drapeau
-# <COMMON>/tg_bridge/TC_REFRESH.flag ; le veilleur du PC de l'utilisateur (tools/tc_watchdog.ps1)
-# le voit dans les 10 min, lance une recuperation et efface le drapeau. On n'alerte que si la
-# source est TOUJOURS morte au tour suivant.
+# REPARER D'ABORD, ALERTER ENSUITE (20/07, demande utilisateur : « si un truc est perime faut
+# corriger en meme temps »). Le deroule est donc : constat -> tentative de reparation ciblee
+# selon la source -> nouveau constat -> alerte UNIQUEMENT sur ce qui est toujours perime, en
+# disant ce qui a ete tente. Une garde qui se contente de raler laisse le probleme entier.
+#   tc    -> drapeau <COMMON>/tg_bridge/TC_REFRESH.flag (contrat partage K3) ; le veilleur du PC
+#            de l'utilisateur (tools/tc_watchdog.ps1) le voit dans les 10 min, recupere, efface.
+#            Reparation ASYNCHRONE : elle ne peut pas se voir dans le re-constat immediat.
+#   tv    -> tv_ratings.sh relance une fois (il ecrit AI_TV_*.txt).
+#   news  -> ai_news_window.sh (AI_NEWS.txt) ; macro -> macro_live.sh (AI_MACRO.txt) ;
+#   ia    -> ai_regime.sh (AI_RISK.txt).
+#   dxy   -> AUCUNE reparation possible ici : les bougies DXY sont ecrites par MT5 lui-meme
+#            (c'est feed_freshness.sh / omni_containers.sh qui traitent ce cas).
+# Chaque reparation a son propre delai de repetition : on ne relance pas un script toutes les
+# heures s'il vient d'echouer, et surtout pas ai_regime.sh (appel DeepSeek payant, 1x/jour).
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -30,17 +40,27 @@ DXY_MAX_H="${SOURCES_DXY_MAX_H:-6}"
 IA_MAX_H="${SOURCES_IA_MAX_H:-26}"
 TC_FLAG_COOLDOWN_S="${TC_FLAG_COOLDOWN_S:-3600}"
 
+# Delais entre deux tentatives de reparation d'une meme source (secondes).
+REPAIR_COOLDOWN_TV_S="${REPAIR_COOLDOWN_TV_S:-3600}"
+REPAIR_COOLDOWN_NEWS_S="${REPAIR_COOLDOWN_NEWS_S:-3600}"
+REPAIR_COOLDOWN_MACRO_S="${REPAIR_COOLDOWN_MACRO_S:-3600}"
+REPAIR_COOLDOWN_IA_S="${REPAIR_COOLDOWN_IA_S:-21600}"   # DeepSeek : 1x/jour en temps normal
+REPAIR_TIMEOUT_S="${REPAIR_TIMEOUT_S:-300}"
+
 FOREX_OPEN=1
 if type forex_market_open >/dev/null 2>&1; then
   forex_market_open || FOREX_OPEN=0
 fi
 
 FINDINGS="$(mktemp /tmp/sources_watch.XXXXXX)"
-trap 'rm -f "$FINDINGS"' EXIT
+FINDINGS2="$(mktemp /tmp/sources_watch.XXXXXX)"
+trap 'rm -f "$FINDINGS" "$FINDINGS2"' EXIT
 
+# detect FICHIER : ecrit les constats du moment (relu tel quel apres reparation).
+detect() {
 COMMON="$COMMON" FOREX_OPEN="$FOREX_OPEN" TC_MAX_H="$TC_MAX_H" TV_MAX_H="$TV_MAX_H" \
 NEWS_MAX_H="$NEWS_MAX_H" MACRO_MAX_H="$MACRO_MAX_H" DXY_MAX_H="$DXY_MAX_H" IA_MAX_H="$IA_MAX_H" \
-python3 - > "$FINDINGS" <<'PY'
+python3 - > "$1" <<'PY'
 # Sortie : "CLE<TAB>MESSAGE" par source en defaut ; "OK<TAB>resume" si tout est frais.
 # Ligne speciale "TCFLAG<TAB>1" quand la source TC merite une demande de rafraichissement.
 import glob, json, os, sys, time
@@ -146,38 +166,115 @@ for name in ("tc", "tv", "news", "macro", "dxy", "ia"):
 if not problems:
     print(f"OK\t{origin} — " + ", ".join(fresh))
 PY
+}
+
+# --- 1er constat -------------------------------------------------------------------------
+detect "$FINDINGS"
+
+stale_now() {  # liste des sources en defaut dans un fichier de constats
+  awk -F'\t' '$1 ~ /^sources_/ { sub(/^sources_/, "", $1); print $1 }' "$1" | sort -u | tr '\n' ' '
+}
+STALE1="$(stale_now "$FINDINGS")"
+
+# --- Reparations ciblees -----------------------------------------------------------------
+declare -A TRACE=()      # source -> ce qui a ete tente, en clair, pour le message d'alerte
+
+repair_script() {  # repair_script SOURCE CHEMIN COOLDOWN_S ETIQUETTE
+  local src="$1" cmd="$2" cd_s="$3" label="$4" rc=0
+  if [ ! -x "$cmd" ]; then
+    TRACE[$src]="réparation impossible : $label est introuvable ou non exécutable ($cmd)"
+    return 1
+  fi
+  if ! cooldown_ok "repair_$src" "$cd_s"; then
+    TRACE[$src]="réparation non relancée (déjà tentée il y a moins de $((cd_s / 60)) min)"
+    return 1
+  fi
+  cooldown_stamp "repair_$src"
+  echo "[sources_watch] $src périmé -> relance de $label"
+  timeout "$REPAIR_TIMEOUT_S" "$cmd" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    TRACE[$src]="$label relancé (terminé sans erreur)"
+    return 0
+  fi
+  TRACE[$src]="$label relancé mais en échec (code $rc)"
+  return 1
+}
+
+repair_tc() {
+  # Contrat partage K3 : on ne recupere pas TC depuis le VPS (403 Cloudflare) ; on demande au
+  # veilleur du PC de le faire. Reparation ASYNCHRONE : invisible dans le re-constat immediat.
+  if [ "$FOREX_OPEN" != "1" ]; then
+    TRACE[tc]="marché fermé : aucune récupération demandée"
+    return 1
+  fi
+  if ! mkdir -p "$CMD_DIR" 2>/dev/null; then
+    TRACE[tc]="impossible d'écrire dans $CMD_DIR"
+    return 1
+  fi
+  if ! cooldown_ok "tc_refresh_flag" "$TC_FLAG_COOLDOWN_S"; then
+    TRACE[tc]="rafraîchissement déjà demandé il y a moins de $((TC_FLAG_COOLDOWN_S / 60)) min"
+    return 1
+  fi
+  cooldown_stamp "tc_refresh_flag"
+  if date +%s > "$CMD_DIR/TC_REFRESH.flag" 2>/dev/null; then
+    echo "[sources_watch] drapeau TC_REFRESH.flag posé pour le veilleur du PC"
+    TRACE[tc]="drapeau TC_REFRESH.flag posé ; le veilleur du PC a jusqu'à 10 min pour répondre"
+    return 0
+  fi
+  echo "[sources_watch] impossible d'écrire TC_REFRESH.flag dans $CMD_DIR"
+  TRACE[tc]="échec d'écriture du drapeau TC_REFRESH.flag"
+  return 1
+}
+
+for src in $STALE1; do
+  case "$src" in
+    tc)    repair_tc || true ;;
+    tv)    repair_script tv    "$DIR/tv_ratings.sh"     "$REPAIR_COOLDOWN_TV_S"    "tv_ratings.sh"    || true ;;
+    news)  repair_script news  "$DIR/ai_news_window.sh" "$REPAIR_COOLDOWN_NEWS_S"  "ai_news_window.sh" || true ;;
+    macro) repair_script macro "$DIR/macro_live.sh"     "$REPAIR_COOLDOWN_MACRO_S" "macro_live.sh"    || true ;;
+    ia)    repair_script ia    "$DIR/ai_regime.sh"      "$REPAIR_COOLDOWN_IA_S"    "ai_regime.sh"     || true ;;
+    dxy)   TRACE[dxy]="aucune réparation automatique n'existe pour ce flux — les bougies DXY sont écrites par MT5 lui-même (voir feed_freshness.sh / omni_containers.sh)" ;;
+  esac
+done
+
+# --- 2e constat : on n'alerte que sur ce qui resiste a la reparation ----------------------
+if [ -n "$STALE1" ]; then
+  detect "$FINDINGS2"
+else
+  cp "$FINDINGS" "$FINDINGS2"
+fi
 
 problems=0
 summary=""
-tc_flag=0
 while IFS=$'\t' read -r key msg; do
   [ -z "${key:-}" ] && continue
   case "$key" in
     OK)     summary="$msg" ;;
-    TCFLAG) tc_flag=1 ;;
+    TCFLAG) : ;;   # le drapeau TC est pose plus haut, dans la phase de reparation
     CLEAR)  alert_clear "$msg" "✅ <b>OMNI</b> — source de contexte de nouveau à jour (<code>${msg#sources_}</code>)." ;;
     *)
       problems=$((problems + 1))
       summary="${summary}${summary:+ | }${key}"
-      alert_once "$key" "$(printf '%b' "$msg")" || true
+      src="${key#sources_}"
+      body="$(printf '%b' "$msg")"
+      if [ -n "${TRACE[$src]:-}" ]; then
+        body="${body}
+Réparation tentée : ${TRACE[$src]}."
+      fi
+      alert_once "$key" "$body" || true
       ;;
   esac
-done < "$FINDINGS"
+done < "$FINDINGS2"
 
-# Reparation douce TC (K3) : demander un fetch au PC de l'utilisateur plutot que de rale
-# une heure de plus. Le drapeau est efface par le veilleur une fois la recuperation faite.
-if [ "$tc_flag" = "1" ] && [ "$FOREX_OPEN" = "1" ]; then
-  if mkdir -p "$CMD_DIR" 2>/dev/null && cooldown_ok "tc_refresh_flag" "$TC_FLAG_COOLDOWN_S"; then
-    cooldown_stamp "tc_refresh_flag"
-    date +%s > "$CMD_DIR/TC_REFRESH.flag" 2>/dev/null \
-      && echo "[sources_watch] drapeau TC_REFRESH.flag posé pour le veilleur du PC" \
-      || echo "[sources_watch] impossible d'écrire TC_REFRESH.flag dans $CMD_DIR"
-  fi
-fi
+STALE2="$(stale_now "$FINDINGS2")"
+fixed=""
+for src in $STALE1; do
+  case " $STALE2 " in *" $src "*) ;; *) fixed="${fixed:+$fixed }$src" ;; esac
+done
 
 if [ "$problems" -eq 0 ]; then
-  echo "[sources_watch] OK ${summary}"
+  echo "[sources_watch] OK ${summary}${fixed:+ (réparé sur ce tour : $fixed)}"
 else
-  echo "[sources_watch] ${problems} source(s) périmée(s) : ${summary}"
+  echo "[sources_watch] ${problems} source(s) périmée(s) après réparation : ${summary}${fixed:+ | réparé : $fixed}"
 fi
 exit 0

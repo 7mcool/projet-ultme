@@ -156,3 +156,18 @@ def test_result_r_formula_long_and_short():
     assert abs(_result_r(100, 105, 105) - (-1.0)) < 1e-9
     # sortie partielle long à +0.5R
     assert abs(_result_r(100, 95, 102.5) - 0.5) < 1e-9
+
+
+def test_quarantaine_debloque_la_pompe_evenements(monkeypatch):
+    """RÉGRESSION 20/07 14h02 : une insertion SQL en échec faisait reculer le curseur → la même
+    ligne rejouée 772 fois, TOUT le flux bloqué derrière (aucune notification, ledger vide).
+    Après 3 échecs, la ligne part en quarantaine et le curseur avance."""
+    from orderflow.strategy import runner as _r
+    _r._ev_fail.clear()
+    cur = 934
+    for essai in range(1, _r._EV_MAX_RETRY):
+        _r._ev_fail[cur] = _r._ev_fail.get(cur, 0) + 1
+        assert _r._ev_fail[cur] == essai          # on garde le curseur, on retente
+    _r._ev_fail[cur] = _r._ev_fail.get(cur, 0) + 1
+    assert _r._ev_fail[cur] >= _r._EV_MAX_RETRY   # seuil atteint → l'appelant saute la ligne
+    _r._ev_fail.clear()

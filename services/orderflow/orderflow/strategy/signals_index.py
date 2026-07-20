@@ -49,6 +49,12 @@ def entry_from_setup(s, auto: bool = False, created_ts: int | None = None) -> tu
         "kind": s.kind,
         "stars": int(meta.get("stars", 0) or 0),
         "score100": int(meta.get("score100", 0) or 0),
+        # LOT 4 (contrat L1/L2) : le plan porte son SCÉNARIO et son type d'ordre. Sans cela, un
+        # « prendre ce plan » sur un plan B (cassure) partirait en ordre LIMITE, du mauvais côté
+        # du marché. Champs additifs : un lecteur qui les ignore retrouve l'ancien comportement.
+        "scenario": str(meta.get("scenario") or ("B" if str(s.zone_id).endswith(":B") else "A")),
+        "order_kind": str(meta.get("order_kind") or "limit"),
+        "trigger": float(meta.get("trigger") or 0.0),
         "created_ts": now,
         "auto": bool(auto),
     }

@@ -92,20 +92,8 @@ def displacement_ratio(bar: Bar, level: float, direction: int) -> float:
     return over / bar.amplitude
 
 
-def detect_bos(bars: list[Bar], swings: list[Swing], direction: int, min_disp: float = 0.50) -> int | None:
-    """Indice de la bougie qui casse (par le CORPS, displacement ≥ min_disp) le dernier pivot dans le sens.
-    direction 1 : casse le dernier swing haut ; -1 : casse le dernier swing bas. None si pas de BOS."""
-    seq = _alt(swings)
-    ref = None
-    for s in reversed(seq):
-        if direction > 0 and s.kind == "high":
-            ref = s
-            break
-        if direction < 0 and s.kind == "low":
-            ref = s
-            break
-    if ref is None:
-        return None
+def _break_index(bars: list[Bar], ref: Swing, direction: int, min_disp: float) -> int | None:
+    """Indice de la PREMIÈRE bougie qui casse `ref` par le CORPS avec displacement ≥ min_disp."""
     for i in range(ref.idx + 1, len(bars)):
         b = bars[i]
         broke = (b.close > ref.price) if direction > 0 else (b.close < ref.price)
@@ -114,7 +102,56 @@ def detect_bos(bars: list[Bar], swings: list[Swing], direction: int, min_disp: f
     return None
 
 
-def detect_choch(bars: list[Bar], swings: list[Swing], direction: int, min_disp: float = 0.50) -> int | None:
+def detect_bos(bars: list[Bar], swings: list[Swing], direction: int, min_disp: float = 0.50,
+               lookback_pivots: int = 1) -> int | None:
+    """Indice de la bougie qui casse (par le CORPS, displacement ≥ min_disp) un pivot dans le sens.
+
+    direction 1 : casse un swing haut ; -1 : casse un swing bas. None si aucune cassure.
+
+    `lookback_pivots` = nombre de DERNIERS pivots du sens examinés ; on retient la cassure la PLUS
+    RÉCENTE trouvée parmi eux. Pourquoi (mesure du 20/07) : un pivot n'est validé qu'après `lb`
+    bougies, donc l'impulsion qui vient de casser la structure crée elle-même un nouveau pivot
+    encore intact — en ne regardant QUE le dernier pivot, le BOS réel était oublié dès qu'il
+    datait de quelques bougies (OB disponible sur 5,1 % des tours seulement ; 72 % avec k=3).
+    La DÉFINITION du BOS est inchangée (clôture du corps au-delà d'un swing, displacement ≥ 0.50) :
+    on élargit seulement la fenêtre de RECHERCHE. lookback_pivots=1 = comportement historique.
+    """
+    seq = _alt(swings)
+    want = "high" if direction > 0 else "low"
+    refs = [s for s in seq if s.kind == want]
+    if not refs:
+        return None
+    refs = refs[-max(1, int(lookback_pivots)):]
+    best: int | None = None
+    for ref in refs:
+        idx = _break_index(bars, ref, direction, min_disp)
+        if idx is not None and (best is None or idx > best):
+            best = idx                      # la cassure la plus RÉCENTE gouverne (BOS courant)
+    return best
+
+
+def detect_choch(bars: list[Bar], swings: list[Swing], direction: int, min_disp: float = 0.50,
+                 lookback_pivots: int = 1) -> int | None:
     """CHoCH = cassure du dernier pivot VALIDE opposé au biais courant, par le corps.
-    direction = biais courant (1 haussier). Un CHoCH baissier casse le dernier creux valide."""
-    return detect_bos(bars, swings, -direction, min_disp)
+    direction = biais courant (1 haussier). Un CHoCH baissier casse le dernier creux valide.
+    `lookback_pivots` reste à 1 par défaut : le CHoCH ne fait que RETIRER des zones (péremption),
+    l'élargir sans mesure supprimerait des setups — on ne durcit rien sans chiffre."""
+    return detect_bos(bars, swings, -direction, min_disp, lookback_pivots=lookback_pivots)
+
+
+def body_closed_beyond(bars: list[Bar], level: float, direction: int, since_ts: int = 0) -> bool:
+    """True si une bougie CLÔTURÉE a fermé son CORPS au-delà de `level` (jamais une mèche).
+
+    Cours : « la cassure exige une CLÔTURE de corps au-delà du niveau ». Sert au scénario B
+    (entrée en cassure) : tant que c'est faux, la cassure n'est pas confirmée. `since_ts` borne la
+    recherche aux bougies postérieures à un événement (formation de la zone)."""
+    for b in bars:
+        if b.ts <= since_ts:
+            continue
+        # « corps au-delà » = la CLÔTURE dépasse le niveau (même critère que detect_bos, qui juge la
+        # cassure sur close) : une bougie dont seule la mèche dépasse ne confirme rien.
+        if direction > 0 and b.close > level:
+            return True
+        if direction < 0 and b.close < level:
+            return True
+    return False

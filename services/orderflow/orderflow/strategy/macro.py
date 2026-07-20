@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 
-from .bars import read_bars
+from .bars import close_ts_ms, read_bars
 from .fusion import ema
 
 # Rôle du dollar dans chaque instrument :
@@ -24,14 +24,22 @@ _USD_ROLE = {
 }
 
 
-def dxy_state(bridge_dir: str, max_age_hours: float = 8.0) -> dict:
+def dxy_state(bridge_dir: str, max_age_hours: float = 8.0, tf: str = "H4") -> dict:
     """Biais dollar depuis BARS_DXY_H4.csv : dir (+1 fort / -1 faible / 0 neutre), strength [0,1].
-    Neutre (dir 0) si le chart DXY n'est pas encore exporté (fichier absent)."""
-    bars = read_bars(bridge_dir, "DXY", "H4")
+    Neutre (dir 0) si le chart DXY n'est pas encore exporté (fichier absent).
+
+    CORRECTION 20/07 : l'âge se mesure sur la CLÔTURE de la dernière bougie (ouverture + durée de
+    l'UT), pas sur son OUVERTURE. Une H4 qui vient de fermer avait sinon 4 h d'âge d'emblée — avec
+    une limite de 8 h, le DXY basculait « périmé » mécaniquement la moitié du temps alors que la
+    donnée était la plus fraîche possible."""
+    bars = read_bars(bridge_dir, "DXY", tf)
     if not bars:
         return {"dir": 0, "strength": 0.0, "price": None, "ema": None,
                 "status": "MISSING", "age_h": None}
-    age_h = max(0.0, (time.time() * 1000 - bars[-1].ts) / 3_600_000)
+    close_ms = close_ts_ms(bars[-1], tf)
+    if close_ms is None:                       # UT inconnue : on ne devine pas une durée
+        close_ms = bars[-1].ts
+    age_h = max(0.0, (time.time() * 1000 - close_ms) / 3_600_000)
     if max_age_hours <= 0 or age_h > max_age_hours:
         return {"dir": 0, "strength": 0.0, "price": bars[-1].close, "ema": None,
                 "status": "STALE", "age_h": round(age_h, 2)}

@@ -30,21 +30,27 @@ def resolve_on_bars(direction: str, entry: float, sl: float, tp: float, bars: li
                     horizon: int = DEFAULT_HORIZON) -> dict:
     """Résout UN setup à ordre limite sur les bougies POSTÉRIEURES au signal.
 
-    Retourne {status, result_r, fill_ts, mfe_r, mae_r} :
+    Retourne {status, result_r, fill_ts, mfe_r, mae_r, post_sl_mfe_r} :
       - EXPIRED            : jamais rempli dans l'horizon → result_r 0.0 (aucun trade pris, pas une perte)
       - TP_HIT / SL_HIT    : ±R réel (result_r = (sortie−entrée)/risque, signe-correct long ET short)
       - BOTH_HIT_SAME_BAR  : SL et TP dans la même bougie → tranché en perte (conservateur)
       - PENDING_MORE_BARS  : rempli mais pas encore sorti (on re-résoudra avec plus de bougies)
     mfe_r/mae_r = excursions max favorable/adverse APRÈS remplissage, en R (mesure de la gestion).
+    post_sl_mfe_r = meilleur gain atteint APRÈS que le stop ait été touché, en R (audit des stops :
+    « bruit » si le prix repartait chercher l'objectif, « vraie invalidation » sinon). None si le
+    stop n'a pas été touché, ou si aucune bougie ne suit le stop dans l'horizon (rien à mesurer).
     """
     risk = abs(entry - sl)
-    out = {"status": "PENDING_MORE_BARS", "result_r": None, "fill_ts": None, "mfe_r": None, "mae_r": None}
+    out = {"status": "PENDING_MORE_BARS", "result_r": None, "fill_ts": None, "mfe_r": None,
+           "mae_r": None, "post_sl_mfe_r": None}
     if risk <= 0 or not bars:
         return out
     long = str(direction).lower() in ("long", "1", "buy")
     filled = False
     mfe = mae = 0.0
-    for b in bars[:horizon]:
+    window = bars[:horizon]
+    stop_idx: int | None = None
+    for bar_i, b in enumerate(window):
         if not filled:
             touched = (b.low <= entry) if long else (b.high >= entry)
             if not touched:
@@ -60,9 +66,11 @@ def resolve_on_bars(direction: str, entry: float, sl: float, tp: float, bars: li
         hit_tp = (b.high >= tp) if long else (b.low <= tp)
         if hit_sl and hit_tp:
             out.update(status="BOTH_HIT_SAME_BAR", result_r=round(-abs(entry - sl) / risk, 4))
+            stop_idx = bar_i
             break
         if hit_sl:
             out.update(status="SL_HIT", result_r=round((sl - entry) / risk if long else (entry - sl) / risk, 4))
+            stop_idx = bar_i
             break
         if hit_tp:
             out.update(status="TP_HIT", result_r=round((tp - entry) / risk if long else (entry - tp) / risk, 4))
@@ -74,6 +82,14 @@ def resolve_on_bars(direction: str, entry: float, sl: float, tp: float, bars: li
         return out
     out["mfe_r"] = round(mfe, 4)
     out["mae_r"] = round(mae, 4)
+    if stop_idx is not None:
+        # AUDIT DES STOPS (cours) : ce que le prix a fait APRÈS le stop. On mesure sur les bougies
+        # qui SUIVENT celle du stop, dans le même horizon. Aucune bougie après → None (rien mesuré,
+        # surtout pas 0 : un 0 se lirait « le prix n'est jamais reparti », ce qu'on ignore).
+        after = window[stop_idx + 1:]
+        if after:
+            best = max((b.high - entry) if long else (entry - b.low) for b in after)
+            out["post_sl_mfe_r"] = round(best / risk, 4)
     return out
 
 
@@ -116,7 +132,8 @@ async def run(storage: Storage | None = None, limit: int = 500, horizon: int = D
             import datetime as _dt
             fill_dt = _dt.datetime.fromtimestamp(r["fill_ts"] / 1000, _dt.timezone.utc)
         await storage.resolve_setup_row(int(row["id"]), r["status"], r["result_r"],
-                                        fill_dt, r["mfe_r"], r["mae_r"])
+                                        fill_dt, r["mfe_r"], r["mae_r"],
+                                        post_sl_mfe_r=r.get("post_sl_mfe_r"))
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     if counts:
         log.info("setups résolus : %s", counts)

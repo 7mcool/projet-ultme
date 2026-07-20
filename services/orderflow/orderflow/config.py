@@ -80,7 +80,11 @@ class Settings(BaseSettings):
     deepseek_model: str = "deepseek-chat"          # FLASH : rapide/éco, commentaire courant des signaux
     deepseek_model_pro: str = "deepseek-reasoner"  # PRO : raisonnement profond, hi-qualité ⭐⭐⭐⭐⭐ + sizing 1×/j
     deepseek_base_url: str = "https://api.deepseek.com"
-    strategy_ai_min_stars: int = 0             # Shadow : analyse chaque setup unique ; marché fermé hors crypto = aucun appel
+    # SEUIL IA (contrat L4, 20/07) : l'avis DeepSeek n'est demandé QUE si score100 >= min_score OU
+    # stars >= min_stars. Avant : min_stars=0 → ~25 appels/jour sans valeur (l'IA commentait des
+    # signaux standards que personne n'étudie). L'IA reste SHADOW : elle ne décide toujours rien.
+    strategy_ai_min_stars: int = 4             # 4⭐ = rareté réelle (0 = tout appeler, ancien défaut)
+    strategy_ai_min_score: int = 75            # OU score de confluence >= 75/100
     strategy_ai_pro_stars: int = 4             # dès 4⭐ → DeepSeek PRO (reasoner) = analyse PROFONDE À FOND (pas un commentaire creux)
     strategy_dedup_daily: bool = False         # OBSOLÈTE (remplacé par le cycle de vie ci-dessous) ; laissé pour compat
     # --- CYCLE DE VIE des signaux d'étude : 1 setup = 1 opportunité (NOUVEAU→MAJ→CLÔTURÉ), jamais répétée ---
@@ -117,6 +121,15 @@ class Settings(BaseSettings):
                                                # Enrichit la CARTE des POI ("cartographier à l'avance") ; le dedup
                                                # garde toujours 1 setup/sens à l'armement.
     strategy_equal_tol_atr: float = 0.10       # tolérance (×ATR) des equal highs/lows (liquidité annotée). 0 = off.
+    # LOT 3 — un pivot n'est validé qu'après quelques bougies : en ne regardant QUE le dernier pivot,
+    # un BOS vieux de quelques bougies était OUBLIÉ (OB disponible 5,1 % des tours ; 72 % avec k=3).
+    # La DÉFINITION du BOS ne change pas (clôture du corps au-delà d'un swing + displacement ≥ 0.50).
+    strategy_bos_lookback_pivots: int = 3      # nb de derniers pivots du sens examinés pour retrouver le BOS
+    # LOT 5 — marge ANTI-MÈCHE du SL structurel, en ATR (cours : « juste au-delà du distal, jamais
+    # collé ; la marge dépend de l'UT et de la volatilité »). Bornée dans entry.sl_buffer().
+    strategy_sl_buffer_atr: float = 0.15
+    # LOT 4 — second plan sur la MÊME zone : cassure confirmée (ordre STOP), zone_id suffixé « :B ».
+    strategy_scenario_b: bool = True
 
     # --- TROIS HORIZONS EXÉCUTÉS (décision utilisateur 20/07, cadrée par les cours) ---
     # Un même symbole est cartographié sur TROIS unités de temps : H4 = swing (existant),

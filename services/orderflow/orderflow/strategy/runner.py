@@ -34,6 +34,7 @@ from . import pivots as pivots_mod
 from . import range_engine as range_engine_mod
 from . import risk_guards as risk_guards_mod
 from . import signals_index as signals_index_mod
+from . import sl_audit as sl_audit_mod
 from . import sources_index as sources_index_mod
 from . import v1_engine as v1_engine_mod
 from . import synergy as synergy_mod
@@ -54,6 +55,9 @@ _placed_notified: set[str] = set()    # zone_ids déjà notifiés « ORDRE PLAC�
 _lot_warned: set[str] = set()         # zone_ids déjà notifiés « ordre non dimensionné » (LOT_OR_MARGIN, 1×/setup)
 _signals_index: dict[str, dict] = {}  # token → plan exact (SIGNALS_INDEX.json) : ce que le bot relit sur clic bouton
 _sources_obs: dict[str, dict] = {}    # symbole → {synergy, bars} : matière de SOURCES_STATUS.json (contrat K1)
+_bias_obs: dict[str, dict] = {}       # symbole → {d1,h4,veto} : dit POURQUOI les autres symboles sont muets
+_news_hold: dict[str, tuple[float, str]] = {}   # symbole → (fin de fenêtre news, raison) : HYSTÉRÉSIS (LOT 2)
+_news_hold_logged: set[str] = set()   # symboles dont le maintien news est déjà journalisé (1 ligne/fenêtre)
 
 
 def _index_setups(setups: list, feed_ids: set[str], now_ts: float) -> None:
@@ -138,6 +142,15 @@ def _save_int(path: str, n: int) -> None:
         pass
 
 
+def _scenario_of(setup) -> str:
+    """« A » (repli, ordre limite) ou « B » (cassure confirmée, ordre stop) — contrat L2.
+    Repli sur le suffixe du zone_id si la meta n'a pas été renseignée (état persisté ancien)."""
+    scenario = str(((getattr(setup, "meta", None) or {}).get("scenario") or "")).upper()
+    if scenario in ("A", "B"):
+        return scenario
+    return "B" if str(getattr(setup, "zone_id", "")).endswith(":B") else "A"
+
+
 def _select_feed_setups(candidates: list[Setup], state: dict, now_ts: float) -> list[Setup]:
     """Expose au plus une zone active par sens sans supprimer les mesures Shadow.
 
@@ -153,18 +166,21 @@ def _select_feed_setups(candidates: list[Setup], state: dict, now_ts: float) -> 
             unique.append(setup)
             seen.add(setup.zone_id)
 
-    # Un couple (sens, HORIZON) — et non le sens seul : les trois flux exécutés (swing H4 / day H1 /
-    # intraday M15) sont des opportunités distinctes sur la même paire. Sans la dimension horizon,
-    # le premier flux servi aurait écrasé les deux autres et le contrat K5 serait vide de sens.
+    # Un triplet (sens, HORIZON, SCÉNARIO) — et non le sens seul : les trois flux exécutés (swing H4 /
+    # day H1 / intraday M15) sont des opportunités distinctes sur la même paire, et depuis le LOT 4
+    # chaque flux porte DEUX plans de la même idée (A = repli/limite, B = cassure/stop, contrat L2).
+    # Sans ces dimensions, le premier servi écraserait les autres : plafond de fait 2 par flux, 6 par
+    # symbole (3 horizons × 2 scénarios), exactement les plafonds que l'EA applique de son côté.
     selected: list[tuple[int, Setup]] = []
     pairs = []
     for setup in unique:
-        key = (setup.direction, str(setup.tf).upper())
+        key = (setup.direction, str(setup.tf).upper(), _scenario_of(setup))
         if key not in pairs:
             pairs.append(key)
-    for direction, tf in pairs:
+    for direction, tf, scenario in pairs:
         group = [(index, setup) for index, setup in enumerate(unique)
-                 if setup.direction == direction and str(setup.tf).upper() == tf]
+                 if setup.direction == direction and str(setup.tf).upper() == tf
+                 and _scenario_of(setup) == scenario]
         if not group:
             continue
 
@@ -350,6 +366,8 @@ def _block_reason(bridge_dir: str) -> str:
 
 
 _POS_TF_CACHE: tuple[float, dict[str, int]] = (0.0, {})
+_ev_fail: dict[int, int] = {}     # curseur → nb d'échecs consécutifs (anti-blocage de la pompe)
+_EV_MAX_RETRY = 3                 # au-delà : la ligne est mise en quarantaine et le flux repart
 
 
 def _horizon_open_count(state: dict, tf: str) -> int:
@@ -505,7 +523,13 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                               equal_tol_atr=settings.strategy_equal_tol_atr,
                               synergy_veto=settings.strategy_synergy_veto_enabled,
                               of_veto_enabled=settings.strategy_of_veto_enabled,
-                              of_arm_min=settings.strategy_of_arm_min)
+                              of_arm_min=settings.strategy_of_arm_min,
+                              # LOT 3 : le BOS ne s'oublie plus dès qu'un nouveau pivot se forme.
+                              bos_lookback_pivots=settings.strategy_bos_lookback_pivots,
+                              # LOT 5 : marge anti-mèche du SL structurel (en ATR).
+                              sl_buffer_atr=settings.strategy_sl_buffer_atr,
+                              # LOT 4 : second plan « cassure confirmée » (ordre STOP) sur la zone.
+                              scenario_b=settings.strategy_scenario_b)
         if bias is None or tf == "H4":
             bias = b                       # le BIAIS publié reste celui du top-down D1→H4
         zones += z
@@ -528,6 +552,10 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             if st_.get("symbol") == symbol:
                 st_["last_seen_ts"] = now_ts
         return
+    # Photo du biais de CE symbole : elle sert à expliquer, dans le message détaillé d'un AUTRE
+    # symbole, pourquoi les instruments muets le sont (D1 en range / H4 contraire = veto).
+    _bias_obs[symbol] = {"d1": bias.d1, "h4": bias.h4, "veto": bool(bias.veto),
+                         "direction": bias.direction, "ts": now_ts}
     expiry_ts = int(time.time() * 1000) + settings.strategy_zone_expiry_hours * 3600 * 1000
 
     # NEWS avancée PAR DEVISE (calendrier NEWS_CAL.csv) : annotation + kill-switch fenêtré défensif pour CE symbole.
@@ -554,15 +582,43 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         block_reason = f"BLOCK_LTF_{bar_health['M15']['status']}"
     if not block_reason and news_ctx.get("block"):            # kill-switch news PAR DEVISE prioritaire si event HIGH proche
         block_reason = f"BLOCK_NEWS_{news_ctx.get('ccy') or 'HIGH'}"
+    # HYSTÉRÉSIS NEWS (LOT 2) : une fois le symbole écarté pour news, on NE REPOSE RIEN avant la fin
+    # de la fenêtre. Sans cela, le blocage clignotait au fil des cycles et l'EA annulait puis
+    # reposait l'ordre en boucle (10 annulations news en 6 h le 20/07). On ne prolonge jamais
+    # au-delà de la fenêtre : passé l'événement, la porte se rouvre d'elle-même.
+    if block_reason.startswith("BLOCK_NEWS"):
+        until = news_mod.hold_until(now_ts, news_ctx, settings.strategy_news_window_min)
+        prev = _news_hold.get(symbol)
+        if prev is None or until > prev[0]:
+            _news_hold[symbol] = (until, block_reason)
+            _news_hold_logged.discard(symbol)
+    else:
+        held = _news_hold.get(symbol)
+        if held and now_ts < held[0]:
+            block_reason = block_reason or held[1]            # fenêtre pas finie → on tient la position
+            if symbol not in _news_hold_logged:               # une ligne par fenêtre, pas par cycle
+                _news_hold_logged.add(symbol)
+                log.info("news %s : refus MAINTENU encore %.0f s (hystérésis, plus d'aller-retour)",
+                         symbol, held[0] - now_ts)
+        elif held:
+            _news_hold.pop(symbol, None)                       # fenêtre passée → reprise normale
+            _news_hold_logged.discard(symbol)
     zone_live = _zone_live_enabled(settings.crypto_bridge_dir)
     for s in setups:
         # Les portes COMPTE priment ; à défaut, le plafond propre à l'horizon peut retenir la pose.
         s.guard_reason = block_reason or (s.meta or {}).get("horizon_guard", "")
+        # LOT 2 : on distingue « ce plan est mort » (dur → l'EA annule) de « le compte n'a pas la
+        # place d'en ouvrir un de plus » (souple → l'ordre déjà posé SURVIT). La raison reste
+        # visible dans les deux cas : rien n'est caché, seule la conséquence change.
+        hard, soft = risk_guards_mod.split_block(block_reason, (s.meta or {}).get("horizon_guard", ""))
         s.meta["guard_reason"] = s.guard_reason
+        s.meta["block_hard"] = hard
+        s.meta["block_soft"] = soft
         s.meta["bar_health"] = bar_health
         s.meta["zone_live"] = zone_live
         s.meta["execution_mode"] = (
-            "blocked" if block_reason else ("demo_requested" if zone_live else "shadow_only")
+            "blocked" if hard else
+            ("capacity_hold" if soft else ("demo_requested" if zone_live else "shadow_only"))
         )
     # STABILITÉ DES ORDRES (anti-churn) : on met en cache chaque setup armé, et on écrit le POI depuis l'UNION
     # = setups du tour + setups cachés encore ACTIFS dans le cycle de vie (dans `state`) mais absents ce tour
@@ -584,6 +640,13 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     poi_setups = list(setups) + [cache[zid] for zid in list(cache)
                                  if zid in state and zid not in momentary_ids]
     feed_setups = _select_feed_setups(poi_setups, state, now_ts)
+    # LOT 2 : dire au feed si un ordre EXISTE déjà sur cette zone (événement ZONE_PENDING_* reçu).
+    # C'est ce qui permet de distinguer « ne pas poser un NOUVEL ordre » (rien à annuler → blocage
+    # dur) de « ne pas annuler l'ordre déjà posé » (blocage souple). Source : les poses réellement
+    # journalisées par l'EA, persistées dans placed_notified.json + le cycle de vie.
+    for s in poi_setups:
+        s.meta["order_placed"] = bool(s.zone_id in _placed_notified
+                                      or (state.get(s.zone_id) or {}).get("placed_notified"))
     feeds_mod.write_feeds(settings.crypto_bridge_dir, symbol, bias, feed_setups, expiry_ts,
                           block_reason=block_reason)
     # REGISTRE DES SIGNAUX : le clavier Telegram ne porte qu'un token ; le plan exact vit ici.
@@ -650,12 +713,22 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             if now_ts - _signal_retry.get(s.zone_id, 0.0) < _SIGNAL_RETRY_S:
                 continue                                             # envoi raté il y a <60 s → on retentera
             _signal_retry[s.zone_id] = now_ts
+            # SEUIL IA (contrat L4) : décidé AVANT l'envoi, pour que le message d'étude puisse le
+            # dire en une ligne (« IA non sollicitée : … ») au lieu de laisser un silence.
+            ai_asked = ai_mod.should_ask(
+                (s.meta or {}).get("score100"), (s.meta or {}).get("stars"),
+                min_score=settings.strategy_ai_min_score, min_stars=settings.strategy_ai_min_stars)
+            s.meta["ai_asked"] = bool(ai_asked)
+            s.meta["ai_skip_reason"] = ai_mod.skip_reason(
+                (s.meta or {}).get("score100"), (s.meta or {}).get("stars"),
+                min_score=settings.strategy_ai_min_score, min_stars=settings.strategy_ai_min_stars)
             # CONTRAT K2 — DEUX messages : d'abord le COURT (c'est lui qui porte le clavier, il doit
             # arriver en premier et rester lisible d'un coup d'œil), puis le DÉTAILLÉ sans clavier.
+            # Les deux portent le MÊME horodatage : « 1/2 » et « 2/2 » d'un seul et même signal.
             # L'annonce n'est consommée QUE si le COURT est livré : sans lui, pas de boutons, donc
             # pas d'opportunité — on retentera plutôt que de la perdre.
             delivered = await notify_mod.send(
-                notify_mod.format_signal_court(s),
+                notify_mod.format_signal_court(s, when_ts=now_ts),
                 reply_markup=notify_mod.signal_keyboard(s))                      # 📡 SIGNAL D'ÉTUDE + boutons
             if not delivered:
                 log.warning("signal %s %s zone=%s NON livre — annonce PAS consommee (retry >=%.0fs)",
@@ -665,10 +738,11 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             # Le détail suit immédiatement. S'il échoue, le signal reste valide (le plan est déjà
             # dans SIGNALS_INDEX.json et le court est parti) : on le journalise sans tout rejouer.
             if not await notify_mod.send(
-                    notify_mod.format_signal_detail(s, auto_taken=s.zone_id in feed_ids)):
+                    notify_mod.format_signal_detail(s, auto_taken=s.zone_id in feed_ids,
+                                                    when_ts=now_ts, others=_bias_obs)):
                 log.warning("detail du signal %s zone=%s non livre (le message court est parti)",
                             s.symbol, s.zone_id)
-            if inserted is not None and int((s.meta or {}).get("stars", 0)) >= settings.strategy_ai_min_stars:
+            if inserted is not None and ai_asked:
                 _t = asyncio.create_task(
                     _ai_followup(storage, s, inserted))              # analyse IA persistée en fond
                 _ai_tasks.add(_t); _t.add_done_callback(_ai_tasks.discard)  # réf. forte → pas de GC prématuré
@@ -895,8 +969,29 @@ async def main() -> None:
                     raise
             ev_cursor = new_cursor
         except Exception as e:  # noqa: BLE001
-            ev_cursor = old_cursor
-            log.warning("poll zone events: %s: %s (curseur conserve pour rejeu)", type(e).__name__, e)
+            # QUARANTAINE (leçon du 20/07 14h02) : une ligne qui échoue faisait reculer le curseur,
+            # donc la MÊME ligne était rejouée sans fin (772 fois) et TOUT le flux restait bloqué
+            # derrière — plus aucune notification, plus aucun trade en base. Après _EV_MAX_RETRY
+            # échecs sur la même position, on met la ligne de côté, on le DIT, et on avance.
+            _ev_fail[old_cursor] = _ev_fail.get(old_cursor, 0) + 1
+            tries = _ev_fail[old_cursor]
+            if tries >= _EV_MAX_RETRY:
+                _ev_fail.pop(old_cursor, None)
+                ev_cursor = old_cursor + 1                       # on saute LA ligne fautive, une seule
+                log.error("event ligne %d mise en QUARANTAINE apres %d echecs (%s: %s) — le flux repart",
+                          old_cursor + 1, tries, type(e).__name__, e)
+                try:
+                    await notify_mod.send(
+                        "⚠️ <b>Un événement d'exécution n'a pas pu être enregistré</b>\n\n"
+                        f"Ligne {old_cursor + 1} du journal ({type(e).__name__}). Elle est mise de côté "
+                        "pour que le reste continue d'être traité — les notifications et la mesure "
+                        "repartent normalement. Le détail est dans le journal du cerveau.")
+                except Exception:                                # noqa: BLE001 — l'alerte ne doit rien casser
+                    pass
+            else:
+                ev_cursor = old_cursor
+                log.warning("poll zone events: %s: %s (essai %d/%d, curseur conserve)",
+                            type(e).__name__, e, tries, _EV_MAX_RETRY)
         # CLÔTURE adaptée à la durée réelle : TP atteint (terminé) / stop cassé ou disparu (invalidé) /
         # validité écoulée (expiré). On notifie 1× avec la BONNE raison puis on oublie le setup.
         for c in lifecycle_mod.evaluate_closures(state, now, _price_cache.get, close_grace_s):
@@ -987,6 +1082,19 @@ async def main() -> None:
                                               + ", ".join(_disabled))
                 except Exception as e:  # noqa: BLE001 - la gate ne doit jamais tuer la boucle
                     log.warning("gate mesure->verdict: %s", type(e).__name__)
+                try:
+                    # AUDIT DES STOPS (LOT 5, outil recommandé par les cours) : combien de stops
+                    # touchés étaient du BRUIT (le prix repartait chercher l'objectif) vs de
+                    # VRAIES INVALIDATIONS. Publié pour la vue « Modules en mesure » du bot. Aucun
+                    # chiffre fabriqué : sans mesure post-stop, la ligne compte en « inconnu ».
+                    _rows = await storage.stop_audit_rows(90)
+                    _audit = sl_audit_mod.build_payload(_rows, days=90, now_ts=time.time())
+                    sl_audit_mod.write_audit(bd, _audit)
+                    log.info("AUDIT STOPS 90j : %d stops - bruit=%d invalidation=%d inconnu=%d",
+                             _audit["n_stops"], _audit["bruit"], _audit["invalidation"],
+                             _audit["inconnu"])
+                except Exception as e:  # noqa: BLE001 - l'audit ne doit jamais tuer la boucle
+                    log.warning("audit des stops: %s", type(e).__name__)
         if now - last_health >= 30:
             feeds_mod._atomic_write(
                 os.path.join(bd, "STRATEGY_HEALTH.txt"),

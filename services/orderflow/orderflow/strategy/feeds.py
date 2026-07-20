@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import time
 
+from . import risk_guards as risk_guards_mod
 from .types import Bias, Setup
 
 
@@ -20,11 +21,26 @@ def _atomic_write(path: str, text: str) -> None:
     os.replace(tmp, path)
 
 
-def poi_line(s: Setup, generated_ts: int, expiry_ts: int, block: str = "") -> str:
-    stable_expiry = int((s.meta or {}).get("expiry_ms") or expiry_ts)
+def poi_line(s: Setup, generated_ts: int, expiry_ts: int, block: str = "",
+             block_soft: str = "") -> str:
+    """Ligne de feed lue par l'EA. Contrat L1/L2 (20/07) : deux champs de plus, le reste inchangé.
+      order_kind = "limit" (scénario A, repli) | "stop" (scénario B, cassure confirmée)
+      trigger    = prix de déclenchement du scénario B (0 si limite)
+      block      = blocage DUR (l'EA n'ouvre pas ET annule l'ordre existant)
+      block_soft = blocage SOUPLE (capacité du compte) : l'EA ignore ce champ, donc l'ordre déjà posé
+                   SURVIT ; la raison reste écrite pour la lecture humaine et la mesure."""
+    m = s.meta or {}
+    stable_expiry = int(m.get("expiry_ms") or expiry_ts)
+    order_kind = "stop" if str(m.get("order_kind", "limit")) == "stop" else "limit"
+    try:
+        trigger = float(m.get("trigger") or 0.0)
+    except (TypeError, ValueError):
+        trigger = 0.0
     return (f"setup_id={s.zone_id}|side={s.side}|dir={s.direction}|entry={s.entry}|sl={s.sl}|tp={s.tp}"
             f"|risk_pct={s.risk_pct}|armed=1|tf={s.tf}|confirm={s.confirm_mode}|score={s.confirm_score}"
-            f"|pd={s.pd_side}|swept={1 if s.swept else 0}|block={block}"
+            f"|pd={s.pd_side}|swept={1 if s.swept else 0}"
+            f"|order_kind={order_kind}|trigger={trigger}"
+            f"|block={block}|block_soft={block_soft}"
             f"|generated={generated_ts}|expiry={stable_expiry}")
 
 
@@ -42,10 +58,13 @@ _last_poi_write: dict[str, float] = {}
 
 
 def _poi_signature(lines: list[str]) -> str:
+    # `block_soft` est INFORMATIF (l'EA ne l'exécute pas) : un compteur de capacité qui oscille ne
+    # doit pas provoquer une réécriture à chaque cycle. Il est de toute façon rafraîchi au prochain
+    # vrai changement ou au battement de fraîcheur (≤ 4 min).
     stable = []
     for line in lines:
         stable.append("|".join(p for p in line.split("|")
-                               if not p.startswith(("generated=", "score="))))
+                               if not p.startswith(("generated=", "score=", "block_soft="))))
     return "\n".join(stable)
 
 
@@ -59,10 +78,21 @@ def write_feeds(bridge_dir: str, symbol: str, bias: Bias, setups: list[Setup],
     seen: set[str] = set()
     uniq = [s for s in setups if not (s.zone_id in seen or seen.add(s.zone_id))]   # dedup défensif par setup_id
     generated_ts = int(time.time() * 1000)
-    # Le blocage COMPTE prime ; sinon on transmet celui du setup (ex. plafond par horizon). L'EA ne
-    # pose donc pas un ordre qu'un garde-fou d'horizon retient, sans qu'on perde la mesure du setup.
-    lines = [poi_line(s, generated_ts, expiry_ts, block=(block_reason or s.guard_reason or ""))
-             for s in uniq]
+    # Le blocage COMPTE prime ; sinon on transmet celui du setup (ex. plafond par horizon).
+    # LOT 2 : on TRIE désormais dur/souple (risk_guards.split_block). Un plafond de capacité
+    # (cluster / horizon / exposition) ne part plus dans `block=` : il ne doit PAS faire annuler un
+    # ordre déjà posé — il retient seulement la pose d'un NOUVEL ordre.
+    lines = []
+    for s in uniq:
+        hard, soft = risk_guards_mod.split_block(block_reason, s.guard_reason or "")
+        # « Ne pas poser un NOUVEL ordre » ≠ « annuler l'ordre existant ». Quand le cerveau SAIT
+        # qu'aucun ordre n'est encore posé sur cette zone (meta["order_placed"] is False), une
+        # raison de capacité peut redevenir un blocage dur : il n'y a RIEN à annuler, et l'EA
+        # s'abstient simplement de poser. Dans le doute (flag absent), on reste SOUPLE — le défaut
+        # doit protéger l'ordre déjà en place, c'est tout le sens du LOT 2.
+        if soft and not hard and (s.meta or {}).get("order_placed") is False:
+            hard, soft = soft, ""
+        lines.append(poi_line(s, generated_ts, expiry_ts, block=hard, block_soft=soft))
     sig = _poi_signature(lines)
     now = time.time()
     if (_last_poi_sig.get(symbol) == sig

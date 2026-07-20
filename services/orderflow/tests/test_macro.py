@@ -37,6 +37,44 @@ def test_dxy_falling_is_weak_dollar(tmp_path):
     assert macro.dxy_state(d)["dir"] == -1
 
 
+def _write_dxy_ending_at(tmp_path, last_open_ms, n=60):
+    """Écrit un DXY dont la DERNIÈRE bougie H4 s'OUVRE à `last_open_ms` (elle clôture 4 h plus tard)."""
+    lines = ["ts;open;high;low;close;volume"]
+    for i in range(n):
+        ts = last_open_ms - (n - 1 - i) * 14_400_000
+        c = 100 + i
+        lines.append(f"{ts};{c};{c + 0.1};{c - 0.1};{c};1")
+    (tmp_path / "BARS_DXY_H4.csv").write_text("\n".join(lines), encoding="utf-8")
+    return str(tmp_path)
+
+
+def test_age_dxy_se_mesure_sur_la_cloture_pas_sur_louverture(tmp_path):
+    """LOT 6 : une H4 s'ouvre 4 h avant de clôturer. En datant la bougie sur son OUVERTURE, une
+    donnée qui vient de clôturer affichait déjà 4 h d'âge → « périmée » mécaniquement la moitié du
+    temps avec une limite de 8 h. On mesure désormais l'âge depuis la CLÔTURE (ouverture + UT)."""
+    now_ms = int(time.time() * 1000)
+    # bougie ouverte il y a ~3h55 : elle n'est même pas encore close → âge nul, jamais périmée
+    d = _write_dxy_ending_at(tmp_path, now_ms - int(3.9 * 3_600_000))
+    st = macro.dxy_state(d, max_age_hours=4.0)
+    assert st["status"] == "OK" and st["age_h"] == 0.0
+    # bougie ouverte il y a 9 h → close depuis 5 h : au-delà d'une limite de 4 h, elle EST périmée
+    d2 = _write_dxy_ending_at(tmp_path, now_ms - 9 * 3_600_000)
+    st2 = macro.dxy_state(d2, max_age_hours=4.0)
+    assert st2["status"] == "STALE" and 4.9 <= st2["age_h"] <= 5.1
+    assert st2["dir"] == 0                        # périmé = neutre (jamais un biais sur du vieux)
+
+
+def test_duree_dune_unite_de_temps_est_partagee():
+    """Une seule table d'UT pour tout le service : bars.file_status et macro lisent la même."""
+    from orderflow.strategy import bars as bars_mod
+    assert bars_mod.tf_seconds("H4") == 14400 and bars_mod.tf_seconds("d1") == 86400
+    assert bars_mod.tf_seconds("W7") is None                       # UT inconnue : aucune supposition
+    b = type("B", (), {"ts": 1_000_000})()
+    assert bars_mod.close_ts_ms(b, "H4") == 1_000_000 + 14_400_000
+    assert bars_mod.close_ts_ms(b, "inconnue") is None
+    assert bars_mod.close_ts_ms(None, "H4") is None
+
+
 def test_symbol_macro_mapping():
     dxy = {"dir": 1, "strength": 0.5}            # dollar fort
     assert macro.symbol_macro("USDJPYm", dxy) == 0.5     # USD base → poussé à la hausse

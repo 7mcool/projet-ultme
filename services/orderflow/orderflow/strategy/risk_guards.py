@@ -11,6 +11,44 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+# ─── BLOCAGES SOUPLES vs DURS (LOT 2, 20/07) ────────────────────────────────────────────────────
+# L'EA ANNULE tout ordre en attente dont la ligne de feed porte `block=<raison>`. Or certaines
+# raisons ne disent PAS « ce plan est mort » : elles disent « le compte n'a pas la place d'en
+# ouvrir un NOUVEAU maintenant » (plafond de positions par flux/horizon, cluster, exposition
+# agrégée). Les mettre dans `block=` faisait annuler des ordres déjà posés — parfaitement valides —
+# à chaque oscillation du compteur (chaises musicales, 20/07 09h34).
+# Règle : ces raisons partent désormais dans `block_soft=` (informatif : l'EA ne pose pas de
+# NOUVEL ordre mais NE TOUCHE PAS à l'existant). Tout le reste — perte du jour, objectif du jour,
+# série de pertes, news, marché fermé, données périmées — reste un blocage DUR : là, l'idée elle-même
+# ne doit plus vivre.
+SOFT_BLOCKS = frozenset({
+    "BLOCK_CLUSTER",             # trop de positions simultanées : capacité, pas invalidation
+    "BLOCK_EXPOSURE",            # risque agrégé au plafond : capacité
+    "BLOCK_HORIZON_CAP",         # plafond de positions de CET horizon : capacité
+    "BLOCK_ACCOUNT_EXPOSURE",    # position legacy sans SL : annuler un pending zone n'y change rien
+})
+
+
+def is_soft_block(reason: str | None) -> bool:
+    """True si la raison retient une NOUVELLE pose sans invalider un ordre déjà en place."""
+    return str(reason or "") in SOFT_BLOCKS
+
+
+def split_block(account_reason: str | None, setup_reason: str | None = "") -> tuple[str, str]:
+    """(block DUR, block SOUPLE) à écrire dans le feed. Le premier motif dur rencontré gagne ;
+    à défaut, on transmet le premier motif souple pour que la raison reste VISIBLE (transparence)."""
+    hard = ""
+    soft = ""
+    for r in (account_reason or "", setup_reason or ""):
+        if not r:
+            continue
+        if is_soft_block(r):
+            soft = soft or r
+        elif not hard:
+            hard = r
+    return hard, soft
+
+
 @dataclass(slots=True)
 class AcctState:
     equity: float

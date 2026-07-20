@@ -46,7 +46,8 @@ def test_court_contient_toutes_les_lignes_demandees():
     lignes = m.splitlines()
     assert "📈 <b>BTCUSDm</b>" in lignes                             # actif seul sur sa ligne
     assert "🟢 ACHAT (long)" in lignes
-    assert "💰 Entrée : <b>118234.56</b>" in lignes
+    # LOT 4 : le message court dit désormais QUEL scénario il décrit (repli limite / cassure stop).
+    assert "💰 Entrée : <b>118234.56</b> — ordre limite (repli sur la zone)" in lignes
     assert "🛑 Stop : <b>117000.12</b>" in lignes
     assert "🎯 TP1 : 119800.00 (R1)" in lignes
     assert "🎯 TP2 : 121000.00 (R2)" in lignes

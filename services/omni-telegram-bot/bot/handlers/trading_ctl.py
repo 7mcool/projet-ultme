@@ -78,12 +78,14 @@ def _menu() -> object:
 
 
 def _fmt_positions(data: dict) -> str:
-    lines = ["🎮 <b>Trading manuel (démo)</b>\n"]
+    # AÉRATION 20/07 (« c'est trop collé ») : une ligne vide entre chaque bloc ET entre
+    # chaque position/ordre. Aucune donnée n'est modifiée, seulement l'espacement.
+    lines = ["🎮 <b>Trading manuel (démo)</b>", ""]
     if not mt5_bridge.positions_fresh(data):
-        lines.append("⚠️ Photo des positions PAS FRAÎCHE (EA muet depuis plus de deux minutes) — "
-                     "les boutons restent utilisables mais vérifie l'état réel.")
+        lines += ["⚠️ Photo des positions PAS FRAÎCHE (EA muet depuis plus de deux minutes) — "
+                  "les boutons restent utilisables mais vérifie l'état réel.", ""]
     if data["positions"]:
-        lines.append("<b>Positions ouvertes :</b>")
+        lines += ["<b>Positions ouvertes :</b>", ""]
         tags = {"AUTO": "🤖 auto", "MANUEL": "✋ manuel", "LEGACY": "🕰 ancien"}
         for p in data["positions"]:
             snd = "🟢 ACHAT" if p["dir"] == "BUY" else "🔴 VENTE"
@@ -93,21 +95,23 @@ def _fmt_positions(data: dict) -> str:
                 f"entrée {p['entry']} · SL {p['sl']} · TP {p['tp']} · P&L {p['profit']}$"
                 + (f" · {org}" if org else "")
             )
+            lines.append("")
         if any(p.get("origin") == "AUTO" for p in data["positions"]):
-            lines.append("<i>🤖 auto = position du moteur automatique : la fermer à la main "
-                         "impacte sa mesure (l'EA te le confirmera).</i>")
+            lines += ["<i>🤖 auto = position du moteur automatique : la fermer à la main "
+                      "impacte sa mesure (l'EA te le confirmera).</i>", ""]
     else:
-        lines.append("Aucune position ouverte.")
+        lines += ["Aucune position ouverte.", ""]
     if data["pendings"]:
-        lines.append("\n<b>Ordres en attente :</b>")
+        lines += ["<b>Ordres en attente :</b>", ""]
         for o in data["pendings"]:
             lines.append(
                 f"• #{o['ticket']} {texts.esc(o['symbol'])} {texts.esc(o['type'])} {o['lot']} lot "
                 f"@ {o['price']} · SL {o['sl']} · TP {o['tp']}"
             )
+            lines.append("")
     else:
-        lines.append("\nAucun ordre en attente.")
-    lines.append("\nTouche une action ci-dessous. Chaque action demandera une CONFIRMATION.")
+        lines += ["Aucun ordre en attente.", ""]
+    lines.append("Touche une action ci-dessous. Chaque action demandera une CONFIRMATION.")
     return "\n".join(lines)
 
 
@@ -138,13 +142,21 @@ async def _show(cq_or_msg, uid: int) -> None:
             await cq_or_msg.answer(texts.esc(denial), reply_markup=keyboards.back_menu())
         return
     data = mt5_bridge.read_positions()
-    text = _fmt_positions(data)
     kb = _actions_kb(data)
+    # Le rendu AÉRÉ est plus long : avec beaucoup de positions il peut dépasser la limite
+    # Telegram (~4096). On découpe donc systématiquement, les boutons sous le dernier morceau.
+    chunks = texts.split_message(_fmt_positions(data))
     if isinstance(cq_or_msg, CallbackQuery):
-        await safe_edit(cq_or_msg, text, kb)
+        if len(chunks) == 1:
+            await safe_edit(cq_or_msg, chunks[0], kb)
+        else:
+            for i, chunk in enumerate(chunks):
+                await cq_or_msg.message.answer(
+                    chunk, reply_markup=kb if i == len(chunks) - 1 else None)
         await cq_or_msg.answer()
     else:
-        await cq_or_msg.answer(text, reply_markup=kb)
+        for i, chunk in enumerate(chunks):
+            await cq_or_msg.answer(chunk, reply_markup=kb if i == len(chunks) - 1 else None)
 
 
 @router.message(Command("trading"))

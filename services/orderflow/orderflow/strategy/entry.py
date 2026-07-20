@@ -29,18 +29,39 @@ def adr(d1_bars: list[Bar], period: int = 14) -> float:
     return sum(b.high - b.low for b in window) / len(window)
 
 
-def build_entry(zone: Zone, atr_val: float, deep_atr: float = 0.70, sl_buffer_atr: float = 0.10,
+# MARGE ANTI-MÈCHE (cours) : « le stop se place JUSTE AU-DELÀ du distal, jamais collé ; la marge
+# dépend de l'UT et de la VOLATILITÉ ». On l'exprime donc en ATR (seule mesure de volatilité dont on
+# dispose partout), bornée des deux côtés pour qu'un ATR aberrant ne produise ni un stop collé ni un
+# stop absurde. Les bornes sont des choix de PRUDENCE assumés (aucune mesure ne les a validées).
+SL_BUFFER_MIN_ATR = 0.05
+SL_BUFFER_MAX_ATR = 0.60
+
+
+def sl_buffer(atr_val: float, k_atr: float,
+              lo_atr: float = SL_BUFFER_MIN_ATR, hi_atr: float = SL_BUFFER_MAX_ATR) -> tuple[float, float]:
+    """(marge en prix, marge en ATR) = clamp(k_atr·ATR, lo_atr·ATR, hi_atr·ATR). PURE, testable."""
+    if atr_val <= 0:
+        return 0.0, 0.0
+    k = max(float(lo_atr), min(float(hi_atr), float(k_atr)))
+    return k * atr_val, k
+
+
+def build_entry(zone: Zone, atr_val: float, deep_atr: float = 0.70, sl_buffer_atr: float = 0.15,
                 min_stop_atr: float = 1.0, fvg_bounds: tuple[float, float] | None = None) -> dict | None:
-    """Construit entry/sl/tp d'une zone. SL au-delà du distal, PLANCHER min_stop_atr·ATR (cours : SL LARGE,
-    jamais serré) → évite l'effondrement du stop sur zone étroite (donc pas de lot surdimensionné).
-    Retourne None si SL tomberait DANS la FVG (interdit par les cours)."""
+    """Construit entry/sl/tp d'une zone (scénario A : repli, ordre LIMITE).
+
+    SL STRUCTUREL au-delà du distal + MARGE ANTI-MÈCHE (clamp(k·ATR)), PLANCHER min_stop_atr·ATR
+    (cours : SL LARGE, jamais serré) → évite l'effondrement du stop sur zone étroite (donc pas de lot
+    surdimensionné). Retourne None si SL tomberait DANS la FVG (interdit par les cours).
+    Journalise sl_atr (distance du SL en ATR) et sl_buffer_atr (marge effectivement appliquée)."""
     if atr_val <= 0:
         return None
     min_stop = min_stop_atr * atr_val
+    buf, buf_k = sl_buffer(atr_val, sl_buffer_atr)
     if zone.side == "demand":                      # long
         entry = zone.proximal - deep_atr * atr_val
         entry = max(entry, zone.zone_lo)           # rester dans la zone (achat profond)
-        sl = zone.distal - sl_buffer_atr * atr_val
+        sl = zone.distal - buf                     # STRUCTUREL (au-delà du distal) + marge anti-mèche
         if entry - sl < min_stop:                  # PLANCHER : SL jamais serré
             sl = entry - min_stop
         risk = entry - sl
@@ -51,7 +72,7 @@ def build_entry(zone: Zone, atr_val: float, deep_atr: float = 0.70, sl_buffer_at
     else:                                          # supply → short
         entry = zone.proximal + deep_atr * atr_val
         entry = min(entry, zone.zone_hi)
-        sl = zone.distal + sl_buffer_atr * atr_val
+        sl = zone.distal + buf
         if sl - entry < min_stop:
             sl = entry + min_stop
         risk = sl - entry
@@ -66,4 +87,59 @@ def build_entry(zone: Zone, atr_val: float, deep_atr: float = 0.70, sl_buffer_at
             return None
 
     return {"entry": round(entry, 8), "sl": round(sl, 8), "tp": round(tp, 8),
-            "rr": 1.0, "direction": direction, "risk_dist": round(abs(risk), 8)}
+            "rr": 1.0, "direction": direction, "risk_dist": round(abs(risk), 8),
+            "order_kind": "limit", "trigger": 0.0, "scenario": "A",
+            "sl_atr": round(abs(risk) / atr_val, 3), "sl_buffer_atr": round(buf_k, 3)}
+
+
+def build_breakout(zone: Zone, atr_val: float, cur_price: float, sl_buffer_atr: float = 0.15,
+                   min_stop_atr: float = 1.0, max_trigger_atr: float = 3.0) -> dict | None:
+    """Scénario B des cours : entrée en CASSURE CONFIRMÉE de la zone (ordre STOP).
+
+    « Deux entrées sont enseignées : le repli sur zone (limite) ET la cassure (stop), la cassure
+    exigeant une CLÔTURE de corps au-delà du niveau. On accepte deux scénarios sur la même zone. »
+
+    - déclencheur = le NIVEAU qui confirme le scénario (haut de la zone en achat, bas en vente),
+      dépassé d'une marge anti-mèche : un simple pic ne doit pas armer l'ordre ;
+    - SL = sous/au-dessus du NIVEAU CASSÉ (et non le distal de la zone) + la même marge, puis
+      PLANCHER min_stop_atr·ATR (les cours refusent un stop serré) ;
+    - TP = 1R (règle mesurée, identique au scénario A).
+
+    Retourne None si la géométrie n'est pas SAINE : R ≤ 0, SL du mauvais côté, déclencheur déjà
+    dépassé par le marché (on ne court pas après un prix parti) ou trop loin (> max_trigger_atr·ATR).
+    """
+    if atr_val <= 0 or cur_price is None or cur_price <= 0:
+        return None
+    buf, buf_k = sl_buffer(atr_val, sl_buffer_atr)
+    min_stop = min_stop_atr * atr_val
+    if zone.side == "demand":                      # cassure HAUSSIÈRE du haut de la zone
+        level = zone.zone_hi
+        trigger = level + buf
+        sl = level - buf
+        if trigger - sl < min_stop:
+            sl = trigger - min_stop
+        if sl >= trigger or trigger <= cur_price:  # stop d'achat : toujours AU-DESSUS du marché
+            return None
+        risk = trigger - sl
+        tp = trigger + risk
+        direction = "long"
+    else:                                          # cassure BAISSIÈRE du bas de la zone
+        level = zone.zone_lo
+        trigger = level - buf
+        sl = level + buf
+        if sl - trigger < min_stop:
+            sl = trigger + min_stop
+        if sl <= trigger or trigger >= cur_price:
+            return None
+        risk = sl - trigger
+        tp = trigger - risk
+        direction = "short"
+    if risk <= 0:
+        return None
+    if abs(trigger - cur_price) > max_trigger_atr * atr_val:
+        return None                                # cassure trop lointaine = plan théorique, pas un plan
+    return {"entry": round(trigger, 8), "sl": round(sl, 8), "tp": round(tp, 8),
+            "rr": 1.0, "direction": direction, "risk_dist": round(risk, 8),
+            "order_kind": "stop", "trigger": round(trigger, 8), "scenario": "B",
+            "level": round(level, 8),
+            "sl_atr": round(risk / atr_val, 3), "sl_buffer_atr": round(buf_k, 3)}

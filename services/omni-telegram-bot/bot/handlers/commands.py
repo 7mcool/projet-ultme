@@ -39,13 +39,15 @@ async def cmd_signals(message: Message) -> None:
     if not rows:
         await message.answer("Aucun signal récent.")
         return
+    # AÉRATION 20/07 (« c'est trop collé ») : une ligne vide entre chaque signal.
     lines = ["🔔 <b>Signaux récents</b>", ""]
     for row in rows:
         lines.append(
             f"• {texts.esc(row['symbol'])} {texts.esc(row.get('dir') or '')} : "
             f"{texts.esc(trading.reason_fr(row['reason']))}"
         )
-    await message.answer("\n".join(lines), reply_markup=keyboards.back_menu())
+        lines.append("")
+    await message.answer("\n".join(lines).rstrip(), reply_markup=keyboards.back_menu())
 
 
 @router.message(Command("positions"))
@@ -60,7 +62,8 @@ async def cmd_positions(message: Message) -> None:
             f"• {texts.esc(row['symbol'])} {texts.esc(row.get('dir') or '')} · "
             f"entrée {row['entry']} · stop {row['sl']} · objectif {row['tp']}"
         )
-    await message.answer("\n".join(lines), reply_markup=keyboards.back_menu())
+        lines.append("")
+    await message.answer("\n".join(lines).rstrip(), reply_markup=keyboards.back_menu())
 
 
 @router.message(Command("historique"))
@@ -75,7 +78,8 @@ async def cmd_history_trades(message: Message) -> None:
             f"• {texts.esc(row['symbol'])} · {row.get('profit') or 0} $ · "
             f"{texts.esc(row.get('dt') or '?')}"
         )
-    await message.answer("\n".join(lines), reply_markup=keyboards.back_menu())
+        lines.append("")
+    await message.answer("\n".join(lines).rstrip(), reply_markup=keyboards.back_menu())
 
 
 # NOTE : /trading est désormais géré par handlers/trading_ctl.py (pont signé + double
