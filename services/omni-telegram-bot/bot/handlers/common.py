@@ -35,9 +35,12 @@ async def safe_edit(cq: CallbackQuery, text: str, markup=None) -> None:
 
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext, is_admin: bool = False) -> None:
+    # Demande utilisateur 20/07 : /start présente d'abord les COMMANDES /… (comme /help),
+    # les boutons du menu restent accessibles dessous.
     await state.clear()
     await db.get_or_create_user(message.from_user)
-    await message.answer(texts.WELCOME, reply_markup=keyboards.main_menu(is_admin))
+    await message.answer(texts.WELCOME + "\n\n" + texts.HELP,
+                        reply_markup=keyboards.main_menu(is_admin))
 
 
 @router.message(Command("menu"))

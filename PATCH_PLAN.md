@@ -1,5 +1,27 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-20 (~06h15 UTC) : TON AUTONOMIE — 🧪 tous les procès de mesure visibles + ⚙️ Réglages système dans Telegram + zones D1 en mesure.** (commit `48622fb`, déployé, E2E validés)
+> Réponses à tes trois questions du matin, et le plan approuvé exécuté en entier :
+> - **🧪 « Modules en mesure »** (bouton sous /shadow) : tu vois enfin CHAQUE procès en cours —
+>   les moteurs (tendance / range / zones D1), les variantes de plan (TP 1R/2R/3R, entrée −0.35,
+>   entrée marché, sorties aux pivots R/S, sorties Trading Central), les confluences (OTE, W1,
+>   EMA50, niveau rond, ADR, bougie anormale) et les verdicts du gate avec les VRAIS seuils
+>   (n≥30, PF≥1.0). Et l'honnêteté affichée : break-even/trailing/partiel = jamais fabriqués ;
+>   l'A/B du veto order-flow = prévu, PAS encore câblé.
+> - **⚙️ Réglages système** (menu principal, admin) : les INTERRUPTEURS (exécution, v1, pont,
+>   arrêt d'urgence en tapant STOP) passent par le pont SIGNÉ ; les PLAFONDS (positions max,
+>   risque total, risque manuel) s'appliquent à chaud au cerveau (bornés, tracés) ; les BRIEFS
+>   (heures, voix, IA) se règlent en un bouton, sans redémarrage. Fini de payer l'assistant pour
+>   régler une heure de brief. E2E prouvés : bascule LEGACY_OFF via pont OK, plafond modifié
+>   depuis le bot appliqué par le cerveau au cycle suivant.
+> - **📚 Ta question méthode (réponse cours)** : la cartographie aux clôtures H4 EST le top-down
+>   enseigné (D1 = direction, H4 = zones, M15/order-flow = déclencheur) — le Multi-TF est là, en
+>   trois étages. « Tracer partout » vers le bas = scalp (condamné 3× par la mesure) ; vers le
+>   HAUT = légitime → les **zones D1 tournent désormais en MESURE SHADOW** (jamais exécutées,
+>   verdict au gate à n≥30, visibles dans 🧪 Modules).
+> - **Réparé au passage** : AUD + NZD étaient aveugles depuis dimanche 20h (trou d'historique H4
+>   du terminal) → réparés, 16/16 instruments sains. Et 5 ordres tiennent toujours en place.
+
 > **>>> 2026-07-19 (~23h50 UTC) : LES ORDRES TIENNENT ENFIN EN PLACE — 5 ordres posés, immobiles.** (commit `0f09eb1`)
 > Trois causes successives, toutes trouvées PARCE QUE chaque annulation est maintenant signée :
 > ① le garde-fou de simultanéité jouait aux **chaises musicales** (il annulait des ordres déjà posés
