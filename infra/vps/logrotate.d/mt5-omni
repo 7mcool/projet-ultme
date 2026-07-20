@@ -1,0 +1,33 @@
+# /etc/logrotate.d/mt5-omni — rotation des journaux OMNI.
+# Constat du 20/07 : AUCUN logrotate. mt5-cron-events.log depassait 1.5 Mo, mt5-shadow-audit.log
+# 1.2 Mo, et le disque / etait deja a 81 %. Un disque plein casse Postgres, les sauvegardes et
+# les journaux en meme temps : la rotation n'est pas du confort, c'est une protection.
+#
+# copytruncate : les jobs cron ecrivent en >> sans jamais rouvrir le fichier ; on copie puis on
+# vide sur place plutot que de renommer sous leurs pieds.
+
+/var/log/mt5-*.log {
+    daily
+    rotate 14
+    maxsize 20M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su root root
+}
+
+# Journaux du cerveau OMNI et du calendrier economique (ecrits par les crons /opt/orderflow).
+/var/log/omni_digest.log
+/var/log/news_cal.log {
+    weekly
+    rotate 8
+    maxsize 10M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su root root
+}

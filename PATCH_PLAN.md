@@ -1,5 +1,43 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-20 (~15h10 UTC) : /sources RÉPARÉ · SIGNAUX EN 2 MESSAGES · LES 3 HORIZONS TRADENT · MAILS REFAITS · 5 NOUVEAUX GARDIENS.** (plan approuvé, déployé, EA recompilé 0 erreur, 299 + 76 tests verts)
+> - **`/sources` était un BUG, pas un manque de données.** Toutes tes sources étaient vivantes (TC
+>   16/16, TradingView, macro, news, IA) — la vue interrogeait le mauvais endroit dans la base et ne
+>   trouvait jamais rien. Elle lit maintenant un relevé écrit par le cerveau à chaque cycle : état et
+>   âge de chaque source, **plus le détail par symbole** (bougies H4/H1/M15, TC, TV). Bonus : un
+>   bouton **🔄 Rafraîchir TC** qui demande à ton PC d'aller chercher Trading Central en moins de
+>   10 min. Et **le DXY est réparé** : une seule paire figée suffisait à périmer tout l'indice.
+> - **TC passe à CHAQUE HEURE** (ta demande) : tâche Windows en cadence horaire + veilleur relancé,
+>   avec en plus le bouton Telegram et une alerte du VPS si TC dépasse 3 h en marché ouvert.
+> - **Tes signaux arrivent maintenant en DEUX messages** : un **court** (actif, sens, entrée, stop,
+>   TP1/TP2, R:R, score de qualité avec ses bandes, étoiles, horizon, biais) qui porte les boutons —
+>   et un **détaillé, aéré, en sections** (le plan / les paliers / les confluences / le contexte / en
+>   mesure), écrit pour être compris par n'importe qui sans être infantilisant.
+> - **Pivots et TP corrigés** : les paliers sont désormais filtrés par rapport au **prix actuel** (un
+>   TP1 déjà dépassé s'affichait et déclenchait un faux « TP1 atteint »), les prix ne sont plus
+>   tronqués, les pivots sont **adaptés à l'horizon** (jour pour intraday/day, semaine pour le swing)
+>   et le repère du PP des cours est affiché en info.
+> - **LES TROIS HORIZONS TRADENT** (ta décision, cadrée par les cours qui enseignent M15/H1/H4) :
+>   swing (H4), day trading (H1), intraday (M15). Chacun a son risque (plein / réduit / le plus
+>   réduit), son plafond, et le verdict du gate le juge **séparément** — un flux qui mesure PF < 1
+>   repasse en observation et tu es prévenu. **Déjà vivant** : 3 ordres BTCUSD sur les 3 flux, et une
+>   position H1 remplie.
+> - **⚠️ Bug attrapé et corrigé dans l'heure** : le nouveau plafond par horizon comptait les
+>   *signaux suivis* au lieu des *positions remplies* → il a fait annuler tes 4 ordres à 09h34. Même
+>   piège que la « chaise musicale » de dimanche. Corrigé (seules les positions comptent), test de
+>   non-régression ajouté, ordres reposés.
+> - **MAILS REFAITS DE ZÉRO** : tu recevais 2 à 8 mails/jour (le lundi 4, dont deux à la même
+>   seconde), sans date ni identifiant → Gmail les affichait en désordre ; et des lignes HTML trop
+>   longues étaient coupées par le serveur = les « trucs vilains ». Désormais **UN SEUL mail par
+>   jour**, daté dans le sujet, en texte + HTML propres, avec le bilan semaine/mois en sections.
+>   Le **drawdown de 116,9 %** (impossible) est corrigé : plus jamais de chiffre inventé.
+> - **5 NOUVEAUX GARDIENS pour ton autonomie** (tu ne dépends plus de moi pour t'en apercevoir) :
+>   fraîcheur des bougies et des flux (toutes les 10 min), vie du cerveau/bot/base (rien ne les
+>   surveillait), **sauvegarde quotidienne de la base** (il n'y en avait AUCUNE), réconciliation
+>   ordres ↔ signaux, veille des sources périmées — plus la rotation des journaux et l'alerte disque.
+> - **MT5 profil « Default »** : il existait déjà et il est déjà actif (15 charts, 11 avec l'EA) —
+>   rien à créer. Réparé : le chart ETHUSD appartenait à root et n'était plus sauvegardé.
+
 > **>>> 2026-07-20 (~08h00 UTC) : DEUX FLUX ENFIN SÉPARÉS — TES signaux d'étude d'un côté, les trades d'OMNI de l'autre.** (plan approuvé, déployé, EA recompilé 0 erreur, 247+71 tests verts)
 > Tu avais vu juste : jusqu'ici « ton signal » et « l'ordre d'OMNI » étaient le MÊME événement habillé
 > autrement — d'où la phrase « l'ordre AUTO est déjà en place » qui t'a fait tiquer. C'est fini.

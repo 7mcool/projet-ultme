@@ -4,40 +4,26 @@ from __future__ import annotations
 from aiogram import F, Router
 from aiogram.types import CallbackQuery
 
-from .. import keyboards, texts, trading
+from .. import keyboards, sources_index, texts, trading
 from ..voice import build_shadow_report
 from .common import safe_edit
 
 router = Router()
 
-SOURCE_LABELS = {
-    "tc": "Trading Central",
-    "tv": "TradingView",
-    "macro_risk": "Macro",
-    "ai_risk": "IA par paire",
-    "news": "News",
-    "dxy": "Dollar",
-}
 
+async def build_sources_view(can_refresh: bool = False) -> str:
+    """Rendu partagé /sources + bouton menu.
 
-def render_sources(rows: list[dict]) -> str:
-    """Rendu partagé commande /sources + bouton menu (santé des flux par symbole)."""
-    if not rows:
-        return (
-            "Aucun état de source récent n'est encore capturé. "
-            "Les prochaines décisions Shadow rempliront cette vue."
-        )
-    lines = ["<b>🩺 Santé des sources par symbole</b>"]
-    for row in rows:
-        sources = row.get("sources") or {}
-        states = []
-        for key, label in SOURCE_LABELS.items():
-            value = sources.get(key) or {}
-            states.append(f"{label}: {value.get('status', 'absent')}")
-        lines.append(
-            f"\n<b>{texts.esc(row['symbol'])}</b> · {_fmt_dt(row.get('created_at'))}\n" + " · ".join(states)
-        )
-    return "\n".join(lines)
+    Le relevé FICHIER du cerveau (SOURCES_STATUS.json) fait foi : il est frais même
+    quand aucun signal n'a été produit. La base n'est interrogée QUE s'il manque —
+    c'est ce qui rendait la vue vide en permanence avant le 20/07.
+    """
+    index = sources_index.load()
+    rows: list[dict] = []
+    if not index and trading.available():
+        rows = await trading.source_health()
+    return sources_index.render(index, rows, can_refresh=can_refresh)
+
 
 NOT_CONNECTED = (
     "🔌 La base de trading n'est pas connectée.\n"
@@ -97,14 +83,22 @@ async def cb_modules(cq: CallbackQuery) -> None:
 
 
 @router.callback_query(F.data == "view:sources")
-async def cb_sources(cq: CallbackQuery) -> None:
-    if not trading.available():
-        await safe_edit(cq, NOT_CONNECTED, keyboards.back_menu())
-        await cq.answer()
-        return
-    rows = await trading.source_health()
-    await safe_edit(cq, render_sources(rows), keyboards.back_menu())
+async def cb_sources(cq: CallbackQuery, is_admin: bool = False) -> None:
+    # Plus de garde « base non connectée » : le relevé du cerveau est un FICHIER,
+    # la vue doit répondre même sans Postgres.
+    await safe_edit(cq, await build_sources_view(is_admin), keyboards.sources_menu(is_admin))
     await cq.answer()
+
+
+@router.callback_query(F.data == "src:tc_refresh")
+async def cb_tc_refresh(cq: CallbackQuery, is_admin: bool = False) -> None:
+    """Contrat K3 : on pose un drapeau, le veilleur du PC fait le reste. Jamais d'exception."""
+    if not is_admin:
+        await cq.answer("Réservé aux administrateurs.", show_alert=True)
+        return
+    ok, msg = sources_index.request_tc_refresh()
+    await safe_edit(cq, msg, keyboards.sources_back())
+    await cq.answer("Demande envoyée" if ok else "Échec de l'écriture", show_alert=not ok)
 
 
 @router.callback_query(F.data == "view:positions")
@@ -169,6 +163,36 @@ async def cb_signals(cq: CallbackQuery) -> None:
     await cq.answer()
 
 
+def render_system(data: dict) -> str:
+    """Rendu de l'état 24 h, AÉRÉ, partagé /status et le bouton 🖥️ État du système.
+
+    Les trois horizons (contrat K5) sont annoncés ici : l'utilisateur doit voir d'un coup
+    d'œil que le système ne tourne pas sur une seule unité de temps.
+    """
+    lines = [
+        "🖥️ <b>État du système — 24 heures</b>",
+        "",
+        f"Dernière donnée reçue : {_fmt_dt(data.get('last_ingest'))}",
+        "",
+        texts.HORIZONS,
+        "",
+        "<b>Ce que le moteur a fait ou refusé</b>",
+        "",
+    ]
+    counts = list(data.get("counts") or [])
+    if counts:
+        lines.extend(
+            f"• {texts.esc(trading.reason_fr(c['reason']))} : {c['n']}" for c in counts
+        )
+    else:
+        lines.append("• Rien de journalisé sur les dernières 24 h.")
+    lines += [
+        "",
+        "<i>Un refus n'est pas une panne : c'est un garde-fou qui a fait son travail.</i>",
+    ]
+    return "\n".join(lines)
+
+
 @router.callback_query(F.data == "view:system")
 async def cb_system(cq: CallbackQuery) -> None:
     s = await trading.system()
@@ -176,10 +200,7 @@ async def cb_system(cq: CallbackQuery) -> None:
         await safe_edit(cq, NOT_CONNECTED, keyboards.back_menu())
         await cq.answer()
         return
-    lines = ["<b>🖥️ État du système (24 h)</b>\n", f"Dernière donnée reçue : {_fmt_dt(s['last_ingest'])}\n"]
-    for c in s["counts"]:
-        lines.append(f"• {texts.esc(trading.reason_fr(c['reason']))} : {c['n']}")
-    await safe_edit(cq, "\n".join(lines), keyboards.back_menu())
+    await safe_edit(cq, render_system(s), keyboards.back_menu())
     await cq.answer()
 
 

@@ -5,16 +5,9 @@ from aiogram.types import Message
 
 from .. import keyboards, texts, trading
 from ..voice import build_shadow_report
-from .dashboard import render_sources
+from .dashboard import build_sources_view, render_system
 
 router = Router()
-
-
-def _dt(value) -> str:
-    try:
-        return value.strftime("%d/%m %H:%M")
-    except Exception:
-        return str(value) if value else "inconnue"
 
 
 @router.message(Command("status"))
@@ -23,15 +16,7 @@ async def cmd_status(message: Message) -> None:
     if data is None:
         await message.answer("La base de trading n'est pas joignable.")
         return
-    lines = [
-        "<b>État OMNI sur 24 heures</b>",
-        f"Dernière donnée reçue : {_dt(data['last_ingest'])}",
-    ]
-    lines.extend(
-        f"• {texts.esc(trading.reason_fr(row['reason']))} : {row['n']}"
-        for row in data["counts"]
-    )
-    await message.answer("\n".join(lines), reply_markup=keyboards.back_menu())
+    await message.answer(render_system(data), reply_markup=keyboards.back_menu())
 
 
 @router.message(Command("shadow"))
@@ -43,9 +28,9 @@ async def cmd_shadow(message: Message) -> None:
 
 
 @router.message(Command("sources"))
-async def cmd_sources(message: Message) -> None:
-    rows = await trading.source_health()
-    await message.answer(render_sources(rows), reply_markup=keyboards.back_menu())
+async def cmd_sources(message: Message, is_admin: bool = False) -> None:
+    await message.answer(await build_sources_view(is_admin),
+                         reply_markup=keyboards.sources_menu(is_admin))
 
 
 @router.message(Command("signaux"))
@@ -54,7 +39,7 @@ async def cmd_signals(message: Message) -> None:
     if not rows:
         await message.answer("Aucun signal récent.")
         return
-    lines = ["<b>Signaux récents</b>"]
+    lines = ["🔔 <b>Signaux récents</b>", ""]
     for row in rows:
         lines.append(
             f"• {texts.esc(row['symbol'])} {texts.esc(row.get('dir') or '')} : "
@@ -69,7 +54,7 @@ async def cmd_positions(message: Message) -> None:
     if not rows:
         await message.answer("Aucune entrée récente.")
         return
-    lines = ["<b>Dernières entrées journalisées</b>"]
+    lines = ["📈 <b>Dernières entrées journalisées</b>", ""]
     for row in rows:
         lines.append(
             f"• {texts.esc(row['symbol'])} {texts.esc(row.get('dir') or '')} · "
@@ -84,7 +69,7 @@ async def cmd_history_trades(message: Message) -> None:
     if not rows:
         await message.answer("Aucun trade fermé récent.")
         return
-    lines = ["<b>Derniers trades fermés</b>"]
+    lines = ["📋 <b>Derniers trades fermés</b>", ""]
     for row in rows:
         lines.append(
             f"• {texts.esc(row['symbol'])} · {row.get('profit') or 0} $ · "

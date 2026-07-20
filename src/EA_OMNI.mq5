@@ -176,7 +176,8 @@ input double          ZoneMaxDailyLossPct    = 2.0;       // perte zone réalis�
 input double          ZoneMaxDrawdownPct     = 12.0;      // drawdown compte depuis le pic réel : ferme les positions zone et bloque les entrées
 input double          ZoneMaxAggregateRiskPct = 10.0;     // risque SL total (decision utilisateur 19/07 : 10%, a REDUIRE progressivement) ; 0 = aucune nouvelle exposition
 input bool            ZoneIncludeAllAccountExposure = true; // compte aussi positions/ordres legacy ; sans SL = blocage
-input int             ZoneMaxPositionsPerSymbol = 1;      // positions/pending zone simultanés par symbole
+input int             ZoneMaxPosPerSymbolAll = 3;      // K5 : plafond GLOBAL positions/pending zone par symbole, TOUS horizons confondus (3 = H4 swing + H1 day + M15 intraday)
+input int             ZoneMaxPosPerFlux = 1;    // K5 : plafond par symbole ET par HORIZON (unité de temps de la zone, lue dans le commentaire "ZL:<UT>:<hash>") ; 1 = un seul ordre par flux
 input int             ZoneMaxEntriesPerHour  = 2;         // après N fills zone dans l'heure, annule les autres pending (anti-cluster)
 input int             ZoneFeedMaxAgeMinutes  = 15;        // feed POI trop ancien/invalide : annulation fail-closed
 input bool            ZoneLimitOrdersOnly    = true;      // méthode des cours : pas de conversion silencieuse d'une zone dépassée en breakout STOP

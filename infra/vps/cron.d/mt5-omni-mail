@@ -1,0 +1,12 @@
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# /etc/cron.d/mt5-omni-mail — LE mail OMNI. Une seule ligne, un seul envoi par jour.
+#
+# Remplace les 8 entrees digest_html/digest_shadow (daily/weekly/monthly/yearly x 2) qui
+# produisaient 2 a 8 mails par jour, dont deux a la MEME seconde parlant du meme matin avec
+# chacun la moitie des donnees. Le bilan HEBDO (lundi) et MENSUEL (le 1er) sont desormais des
+# SECTIONS de ce mail : digest_mail.py les ajoute tout seul selon la date.
+#
+# 07:10 UTC : apres monitor.sh (:05) et la resolution shadow (:07), donc les chiffres du matin
+# sont deja en base quand le rapport les lit.
+10 7 * * * root /opt/mt5-monitor/cron_notify.sh digest_mail /usr/bin/python3 /opt/mt5-monitor/digest_mail.py >> /var/log/mt5-reports.log 2>&1

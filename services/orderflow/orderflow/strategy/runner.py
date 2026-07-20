@@ -34,12 +34,13 @@ from . import pivots as pivots_mod
 from . import range_engine as range_engine_mod
 from . import risk_guards as risk_guards_mod
 from . import signals_index as signals_index_mod
+from . import sources_index as sources_index_mod
 from . import v1_engine as v1_engine_mod
 from . import synergy as synergy_mod
 from . import gate as gate_mod
 from .instruments import INSTRUMENTS, get, is_open, of_key_for
 from .types import Setup
-from .zone_registry import _tp_scenarios, map_symbol
+from .zone_registry import _tp_scenarios, horizon_key, horizon_label, map_symbol
 
 log = logging.getLogger("orderflow.strategy")
 
@@ -52,6 +53,7 @@ _setup_cache: dict[str, dict] = {}    # symbole → {zone_id: Setup} : STABILISE
 _placed_notified: set[str] = set()    # zone_ids déjà notifiés « ORDRE PLACÉ » (PERSISTÉ → pas de doublon au redémarrage)
 _lot_warned: set[str] = set()         # zone_ids déjà notifiés « ordre non dimensionné » (LOT_OR_MARGIN, 1×/setup)
 _signals_index: dict[str, dict] = {}  # token → plan exact (SIGNALS_INDEX.json) : ce que le bot relit sur clic bouton
+_sources_obs: dict[str, dict] = {}    # symbole → {synergy, bars} : matière de SOURCES_STATUS.json (contrat K1)
 
 
 def _index_setups(setups: list, feed_ids: set[str], now_ts: float) -> None:
@@ -151,10 +153,18 @@ def _select_feed_setups(candidates: list[Setup], state: dict, now_ts: float) -> 
             unique.append(setup)
             seen.add(setup.zone_id)
 
+    # Un couple (sens, HORIZON) — et non le sens seul : les trois flux exécutés (swing H4 / day H1 /
+    # intraday M15) sont des opportunités distinctes sur la même paire. Sans la dimension horizon,
+    # le premier flux servi aurait écrasé les deux autres et le contrat K5 serait vide de sens.
     selected: list[tuple[int, Setup]] = []
-    for direction in ("long", "short"):
+    pairs = []
+    for setup in unique:
+        key = (setup.direction, str(setup.tf).upper())
+        if key not in pairs:
+            pairs.append(key)
+    for direction, tf in pairs:
         group = [(index, setup) for index, setup in enumerate(unique)
-                 if setup.direction == direction]
+                 if setup.direction == direction and str(setup.tf).upper() == tf]
         if not group:
             continue
 
@@ -339,6 +349,41 @@ def _block_reason(bridge_dir: str) -> str:
     return reason if blocked else ""
 
 
+_POS_TF_CACHE: tuple[float, dict[str, int]] = (0.0, {})
+
+
+def _horizon_open_count(state: dict, tf: str) -> int:
+    """Nombre de POSITIONS REMPLIES sur cet horizon (tous symboles).
+
+    LEÇON DU 20/07 09h34 : compter les SIGNAUX SUIVIS saturait le plafond dès le premier cycle et
+    faisait annuler les ordres déjà posés (même « chaise musicale » que le cap cluster corrigé le
+    19/07). Décision utilisateur : un ordre en attente ne risque RIEN — seules les positions
+    remplies comptent. La source est TG_POS.txt, où l'EA écrit le commentaire « ZL:<UT>:<hash> ».
+    Fichier absent/illisible → 0 : on ne bloque jamais sur une information manquante."""
+    global _POS_TF_CACHE
+    want = str(tf).upper()
+    now = time.time()
+    if now - _POS_TF_CACHE[0] > 10.0:                       # photo EA rafraîchie ~15 s
+        counts: dict[str, int] = {}
+        try:
+            with open(os.path.join(settings.crypto_bridge_dir, "TG_POS.txt"),
+                      "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    p = line.strip().split(";")
+                    if not p or p[0] != "P" or len(p) < 12:
+                        continue
+                    cmt = p[11]                              # « ZL:<UT>:<hash> » (EA ≥ 20/07)
+                    if not cmt.startswith("ZL:"):
+                        continue
+                    bits = cmt.split(":")
+                    if len(bits) >= 3:
+                        counts[bits[1].upper()] = counts.get(bits[1].upper(), 0) + 1
+        except OSError:
+            counts = {}
+        _POS_TF_CACHE = (now, counts)
+    return int(_POS_TF_CACHE[1].get(want, 0))
+
+
 def _symbols() -> list[str]:
     if settings.strategy_symbols.strip():
         return [s.strip() for s in settings.strategy_symbols.replace(";", ",").split(",") if s.strip()]
@@ -398,7 +443,9 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         tf: bars_mod.file_status(
             settings.crypto_bridge_dir, symbol, tf, settings.strategy_bars_max_age_seconds,
             weekend_open=ins.weekend_open)
-        for tf in ("D1", "H4", "M15")
+        # H1 ajouté (contrat K4) : l'EA exporte BARS_<SYM>_H1.csv comme les H4/M15. Son absence ne
+        # doit RIEN casser — elle fait simplement sauter l'horizon « day » (fail-safe).
+        for tf in ("D1", "H4", "H1", "M15")
     }
     if bar_health["D1"]["status"] != "OK" or bar_health["H4"]["status"] != "OK":
         log.warning("barres coeur indisponibles %s D1=%s H4=%s", symbol,
@@ -417,18 +464,70 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     of_state = await _of_state_for(storage, symbol)
 
     synergy = synergy_mod.read_synergy(settings.crypto_bridge_dir, symbol)   # TC/TV/macro/news en synergie
+    _sources_obs[symbol] = {"synergy": synergy, "bars": bar_health}          # matière du contrat K1
     _pivots_cache[symbol] = pivots_mod.from_prev_day(d1)                      # pour enrichir le message trade
-    bias, zones, setups = map_symbol(ins, d1, h4, ltf_bars=ltf, of_state=of_state,
-                                     pilot_fvg_needs_sweep=settings.strategy_fvg_needs_sweep, synergy=synergy,
-                                     abnormal_atr_k=settings.strategy_abnormal_atr_k,
-                                     veto_abnormal=settings.strategy_veto_abnormal,
-                                     multi_ob=settings.strategy_multi_ob,
-                                     choch_perime=settings.strategy_choch_perime,
-                                     pd_dealing_range=settings.strategy_pd_dealing_range,
-                                     equal_tol_atr=settings.strategy_equal_tol_atr,
-                                     synergy_veto=settings.strategy_synergy_veto_enabled,
-                                     of_veto_enabled=settings.strategy_of_veto_enabled,
-                                     of_arm_min=settings.strategy_of_arm_min)
+
+    # TROIS HORIZONS EXÉCUTÉS (contrat K5, décision utilisateur 20/07) : la MÊME séquence des cours
+    # est jouée sur trois unités de temps de cartographie — H4 (swing), H1 (day), M15 (intraday).
+    # Le biais D1→H4 reste un VETO pour les trois (charte) : on passe donc toujours les vraies H4
+    # en `bias_bars`. Correspondance d'UT des cours pour le DÉCLENCHEUR : zones H4 → M15,
+    # zones H1 → M15, zones M15 → M1 si l'EA l'exporte, sinon M15 lui-même (repli documenté).
+    m1 = bars_mod.read_bars(settings.crypto_bridge_dir, symbol, "M1")
+    map_bars = {"H4": h4, "H1": bars_mod.read_bars(settings.crypto_bridge_dir, symbol, "H1"),
+                "M15": ltf}
+    trigger_bars = {"H4": ltf, "H1": ltf, "M15": (m1 or ltf)}
+    caps = settings.horizon_max_positions
+    mults = settings.horizon_risk_mult
+    bias = None
+    zones: list = []
+    setups: list[Setup] = []
+    for tf in (settings.horizon_list or ["H4"]):
+        bars_tf = map_bars.get(tf)
+        if bars_tf is None:
+            log.info("horizon %s inconnu pour %s — passe ignoree", tf, symbol)
+            continue
+        if tf != "H4" and bar_health.get(tf, {}).get("status") != "OK":
+            # FAIL-SAFE : bougies absentes ou perimees = aucune decision possible sur cet horizon.
+            log.info("horizon %s SAUTE pour %s : bougies %s", tf, symbol,
+                     bar_health.get(tf, {}).get("status"))
+            continue
+        if len(bars_tf) < 10:
+            log.info("horizon %s SAUTE pour %s : %d bougies (<10)", tf, symbol, len(bars_tf))
+            continue
+        b, z, st = map_symbol(ins, d1, bars_tf, ltf_bars=trigger_bars.get(tf, ltf), of_state=of_state,
+                              tf=tf, bias_bars=h4,
+                              pilot_fvg_needs_sweep=settings.strategy_fvg_needs_sweep, synergy=synergy,
+                              abnormal_atr_k=settings.strategy_abnormal_atr_k,
+                              veto_abnormal=settings.strategy_veto_abnormal,
+                              multi_ob=settings.strategy_multi_ob,
+                              choch_perime=settings.strategy_choch_perime,
+                              pd_dealing_range=settings.strategy_pd_dealing_range,
+                              equal_tol_atr=settings.strategy_equal_tol_atr,
+                              synergy_veto=settings.strategy_synergy_veto_enabled,
+                              of_veto_enabled=settings.strategy_of_veto_enabled,
+                              of_arm_min=settings.strategy_of_arm_min)
+        if bias is None or tf == "H4":
+            bias = b                       # le BIAIS publié reste celui du top-down D1→H4
+        zones += z
+        # GARDE-FOUS PROPORTIONNÉS : risque réduit sur les flux courts, plafond de signaux suivis
+        # par horizon. Le plafond ne supprime rien — il retient la pose, la mesure continue.
+        h_blocked, h_reason = risk_guards_mod.evaluate_horizon(
+            tf, _horizon_open_count(state, tf), caps)
+        h_mult = risk_guards_mod.horizon_risk_pct(1.0, tf, mults)     # multiplicateur effectif (borné)
+        for s in st:
+            s.risk_pct = risk_guards_mod.horizon_risk_pct(s.risk_pct, tf, mults)
+            s.meta["horizon_risk_mult"] = h_mult
+            s.meta["horizon_cap"] = int(caps.get(tf.upper(), 0) or 0)
+            s.meta["horizon_guard"] = h_reason if h_blocked else ""
+        setups += st
+    if bias is None:
+        # Aucun horizon n'a pu tourner (bougies indisponibles) : même doctrine que plus haut —
+        # on ne décide rien, et surtout on n'invalide pas les suivis en cours.
+        log.warning("aucun horizon exploitable pour %s — aucune décision ce tour", symbol)
+        for st_ in state.values():
+            if st_.get("symbol") == symbol:
+                st_["last_seen_ts"] = now_ts
+        return
     expiry_ts = int(time.time() * 1000) + settings.strategy_zone_expiry_hours * 3600 * 1000
 
     # NEWS avancée PAR DEVISE (calendrier NEWS_CAL.csv) : annotation + kill-switch fenêtré défensif pour CE symbole.
@@ -457,8 +556,9 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         block_reason = f"BLOCK_NEWS_{news_ctx.get('ccy') or 'HIGH'}"
     zone_live = _zone_live_enabled(settings.crypto_bridge_dir)
     for s in setups:
-        s.guard_reason = block_reason
-        s.meta["guard_reason"] = block_reason
+        # Les portes COMPTE priment ; à défaut, le plafond propre à l'horizon peut retenir la pose.
+        s.guard_reason = block_reason or (s.meta or {}).get("horizon_guard", "")
+        s.meta["guard_reason"] = s.guard_reason
         s.meta["bar_health"] = bar_health
         s.meta["zone_live"] = zone_live
         s.meta["execution_mode"] = (
@@ -474,6 +574,11 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         prior_expiry = (state.get(s.zone_id) or {}).get("expiry_ts")
         s.meta["expiry_ms"] = int(
             (float(prior_expiry) if prior_expiry else now_ts + validity_h * 3600.0) * 1000)
+        # HORIZON HONNÊTE : la durée annoncée est la validité RÉELLE après plafonnement par
+        # strategy_zone_expiry_hours — plus de « swing (quelques jours) » sur un signal qui meurt en 48 h.
+        s.meta["validity_h"] = validity_h
+        s.meta["horizon_label"] = horizon_label(s.tf, validity_h)
+        s.meta["horizon"] = horizon_key(s.tf)
         cache[s.zone_id] = s
     momentary_ids = {s.zone_id for s in setups}
     poi_setups = list(setups) + [cache[zid] for zid in list(cache)
@@ -516,7 +621,16 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
 
     # IMPORTANT : le prix pour la clôture/TP1 doit être à la MÊME ÉCHELLE que entry/sl/tp (barres MT5 démo).
     # Le prix order-flow (of_state, Binance) est une AUTRE échelle → l'utiliser fermait le signal instantanément.
-    cur_px = h4[-1].close if h4 else None
+    # Le prix de suivi vient de la bougie la PLUS FINE disponible et fraîche (même échelle broker) :
+    # un signal intraday M15 suivi au dernier close H4 réagirait avec jusqu'à 4 h de retard sur son
+    # propre stop. On reste sur les barres MT5 — jamais le prix Binance, qui est une autre échelle.
+    cur_px = None
+    for _tf, _bars in (("M15", ltf), ("H1", map_bars.get("H1")), ("H4", h4)):
+        if _bars and bar_health.get(_tf, {}).get("status") == "OK":
+            cur_px = _bars[-1].close
+            break
+    if cur_px is None and h4:
+        cur_px = h4[-1].close
     if cur_px is not None:
         _price_cache[symbol] = cur_px          # prix MT5 (échelle du setup) pour l'évaluation de clôture
     for s in setups:
@@ -536,14 +650,24 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             if now_ts - _signal_retry.get(s.zone_id, 0.0) < _SIGNAL_RETRY_S:
                 continue                                             # envoi raté il y a <60 s → on retentera
             _signal_retry[s.zone_id] = now_ts
+            # CONTRAT K2 — DEUX messages : d'abord le COURT (c'est lui qui porte le clavier, il doit
+            # arriver en premier et rester lisible d'un coup d'œil), puis le DÉTAILLÉ sans clavier.
+            # L'annonce n'est consommée QUE si le COURT est livré : sans lui, pas de boutons, donc
+            # pas d'opportunité — on retentera plutôt que de la perdre.
             delivered = await notify_mod.send(
-                notify_mod.format_signal(s, auto_taken=s.zone_id in feed_ids),
+                notify_mod.format_signal_court(s),
                 reply_markup=notify_mod.signal_keyboard(s))                      # 📡 SIGNAL D'ÉTUDE + boutons
             if not delivered:
                 log.warning("signal %s %s zone=%s NON livre — annonce PAS consommee (retry >=%.0fs)",
                             s.symbol, s.direction, s.zone_id, _SIGNAL_RETRY_S)
                 continue                                             # un signal = UNE opportunité : jamais consommée à vide
             _signal_retry.pop(s.zone_id, None)
+            # Le détail suit immédiatement. S'il échoue, le signal reste valide (le plan est déjà
+            # dans SIGNALS_INDEX.json et le court est parti) : on le journalise sans tout rejouer.
+            if not await notify_mod.send(
+                    notify_mod.format_signal_detail(s, auto_taken=s.zone_id in feed_ids)):
+                log.warning("detail du signal %s zone=%s non livre (le message court est parti)",
+                            s.symbol, s.zone_id)
             if inserted is not None and int((s.meta or {}).get("stars", 0)) >= settings.strategy_ai_min_stars:
                 _t = asyncio.create_task(
                     _ai_followup(storage, s, inserted))              # analyse IA persistée en fond
@@ -671,6 +795,14 @@ async def main() -> None:
         except Exception as e:  # noqa: BLE001 — le registre ne doit jamais tuer la boucle
             log.warning("purge registre signaux: %s", type(e).__name__)
         signals_index_mod.write_index(bd, _signals_index)
+        # ÉTAT DES SOURCES (contrat K1) : réécrit ENTIER à chaque cycle, écriture atomique. Le bot le
+        # lit en lecture seule pour dire à l'utilisateur ce qui manque AVANT qu'il ne se demande
+        # pourquoi un signal arrive sans contexte TC/macro.
+        try:
+            sources_index_mod.write_status(bd, sources_index_mod.build_payload(
+                _sources_obs, dxy_detail=dxy_synth_mod.last_build_detail(), now_ts=now))
+        except Exception as e:  # noqa: BLE001 — la transparence ne doit jamais tuer la boucle
+            log.warning("etat des sources: %s", type(e).__name__)
         # DÉCISIONS HUMAINES (Telegram) : ingérées en incrémental, jamais fatales (module fail-safe).
         try:
             await human_mod.ingest(storage, bd)
@@ -707,8 +839,14 @@ async def main() -> None:
                                    "entry": e["entry"], "sl": e["sl"], "tp": e["tp"], "lot": e["lot"],
                                    "risk_pct": e["risk_pct"] or "non mesure"}
                             pv = _pivots_cache.get(e["symbol"])
+                            _ins = get(e["symbol"])
                             try:
-                                scen = _tp_scenarios(float(e["entry"]), float(e["tp"]), float(e["sl"]), direction, pv)
+                                # Même correction que pour les signaux : les paliers se filtrent sur
+                                # le PRIX COURANT, et s'affichent aux décimales de l'instrument.
+                                scen = _tp_scenarios(
+                                    float(e["entry"]), float(e["tp"]), float(e["sl"]), direction, pv,
+                                    cur_price=_price_cache.get(e["symbol"]),
+                                    digits=(_ins.digits if _ins else 8))
                             except (ValueError, TypeError):
                                 scen = None
                             await notify_mod.send(notify_mod.format_trade(row, pivots=pv, scenarios=scen))
@@ -834,11 +972,16 @@ async def main() -> None:
             if _g.hour == settings.strategy_digest_hour_utc and last_gate_day != _g.date():
                 last_gate_day = _g.date()
                 try:
-                    _verdicts = gate_mod.gate_map(await storage.resolved_outcomes_by_tag(90))
-                    for _v in _verdicts.values():
+                    # Verdict PAR HORIZON quand la mesure le permet : une brique peut être porteuse
+                    # en swing et destructrice en intraday (le coût pèse bien plus lourd sur un flux
+                    # court). Tant que le stockage ne renvoie que le tag, la clé horizon reste vide
+                    # et le verdict est global — exactement l'ancien comportement.
+                    _by_tag = await storage.resolved_outcomes_by_tag(90)
+                    _verdicts = gate_mod.gate_map_by_horizon(_by_tag)
+                    for _k, _v in _verdicts.items():
                         log.info("GATE %s n=%d pf=%s exp=%s enabled=%s - %s",
-                                 _v.tag, _v.n, _v.pf, _v.expectancy_r, _v.enabled, _v.reason)
-                    _disabled = [_v.tag for _v in _verdicts.values() if not _v.enabled]
+                                 _k, _v.n, _v.pf, _v.expectancy_r, _v.enabled, _v.reason)
+                    _disabled = [_k for _k, _v in _verdicts.items() if not _v.enabled]
                     if _disabled:
                         await notify_mod.send("GATE mesure->verdict - briques retrogradees (shadow): "
                                               + ", ".join(_disabled))

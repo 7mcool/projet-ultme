@@ -6,6 +6,8 @@ honnêtement ce qui n'est pas (encore) mesurable.
 """
 from __future__ import annotations
 
+from . import texts
+
 _VARIANT_FR = {
     "baseline_1r": "Plan réel (TP 1R fixe — la règle mesurée)",
     "baseline_2r": "Même entrée, TP à 2R (l'objectif doublé)",
@@ -38,14 +40,21 @@ def render_modules(snap: dict | None) -> str:
     if not snap:
         return "La base de mesure n'est pas joignable pour le moment."
     days = snap.get("days", 90)
+    # AÉRATION (demande utilisateur 20/07) : une ligne vide AVANT et APRÈS chaque titre de
+    # section, et une ligne vide entre les entrées — le rendu doit se parcourir des yeux.
     lines: list[str] = [
         "🧪 LES PROCÈS DE MESURE EN COURS",
         "",
         "Chaque outil doit PROUVER sa valeur par la mesure avant d'avoir du poids.",
-        f"Fenêtre : {days} derniers jours. Verdict automatique : n≥30 requis ;",
-        "PF<1.0 ou espérance<0 → l'outil est rétrogradé en observation.",
+        "",
+        f"Fenêtre : {days} derniers jours.",
+        "Verdict automatique : n≥30 requis ; PF<1.0 ou espérance<0 →",
+        "l'outil est rétrogradé en observation.",
+        "",
+        texts.HORIZONS_PLAIN,
         "",
         "— 🚂 MOTEURS —",
+        "",
     ]
     # Les 3 moteurs connus sont TOUJOURS affichés : un procès jamais démarré doit se voir,
     # pas disparaître en silence (angle mort corrigé le 20/07).
@@ -58,12 +67,14 @@ def render_modules(snap: dict | None) -> str:
         else:
             lines.append(f"   {_line_stats(e.get('n'), e.get('wins'), e.get('sum_r'))}"
                          f" · {int(e.get('pending') or 0)} en cours")
+        lines.append("")
     for e in by_engine.values():
         lines.append(f"• {e.get('moteur')}")
         lines.append(f"   {_line_stats(e.get('n'), e.get('wins'), e.get('sum_r'))}"
                      f" · {int(e.get('pending') or 0)} en cours")
+        lines.append("")
 
-    lines += ["", "— 🎯 VARIANTES DE PLAN (résolues par le rejeu M1 du VPS) —"]
+    lines += ["— 🎯 VARIANTES DE PLAN (résolues par le rejeu M1 du VPS) —", ""]
     if snap.get("variants"):
         for v in snap["variants"]:
             name = v.get("variant_name") or "?"
@@ -79,14 +90,14 @@ def render_modules(snap: dict | None) -> str:
     else:
         lines.append("• (aucune variante résolue pour l'instant)")
 
-    lines += ["", "— ➕ CONFLUENCES EN OBSERVATION (espérance des setups qui les portaient) —"]
+    lines += ["", "— ➕ CONFLUENCES EN OBSERVATION (espérance des setups qui les portaient) —", ""]
     if snap.get("confluences"):
         for c in snap["confluences"]:
-            lines.append(f"• {c['label']} : {_line_stats(c.get('n'), c.get('wins'), c.get('sum_r'))}")
+            lines.append(f"• {c['label']}\n   {_line_stats(c.get('n'), c.get('wins'), c.get('sum_r'))}")
     else:
         lines.append("• (pas encore de setups résolus porteurs)")
 
-    lines += ["", "— ⚖️ VERDICTS DU GATE (par étiquette, 90 j) —"]
+    lines += ["", "— ⚖️ VERDICTS DU GATE (par étiquette, 90 j) —", ""]
     if snap.get("gate"):
         for g in snap["gate"]:
             n = int(g.get("n") or 0)
@@ -97,15 +108,18 @@ def render_modules(snap: dict | None) -> str:
                 verdict = "RÉTROGRADÉ en observation (PF<1)"
             else:
                 verdict = "VALIDE (continue)"
-            lines.append(f"• {g.get('tag')} : {_line_stats(n, g.get('wins'), g.get('sum_r'))} → {verdict}")
+            lines.append(f"• {g.get('tag')} : {_line_stats(n, g.get('wins'), g.get('sum_r'))}"
+                         f"\n   → {verdict}")
     else:
         lines.append("• (aucun verdict encore)")
 
     lines += [
         "",
         "— 🚫 NON MESURÉS, dit honnêtement —",
+        "",
         "• Break-even, trailing, prise partielle : règle jamais pré-enregistrée →",
         "   aucun résultat fabriqué (et pour mémoire : mesurés PERDANTS sur l'ancien flux).",
+        "",
         "• A/B du veto order-flow (armé vs bloqué) : PRÉVU, pas encore câblé — les",
         "   verdicts OF sont annotés mais aucune série séparée n'est résolue à ce jour.",
         "",

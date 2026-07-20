@@ -4,6 +4,21 @@ from __future__ import annotations
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _parse_kv(raw: str, cast):
+    """« H4:1.0,H1:0.6 » → {"H4": 1.0, "H1": 0.6}. Une paire illisible est ignorée sans lever :
+    un réglage mal tapé ne doit jamais empêcher le cerveau de démarrer."""
+    out: dict = {}
+    for part in (raw or "").replace(";", ",").split(","):
+        if ":" not in part:
+            continue
+        k, v = part.split(":", 1)
+        try:
+            out[k.strip().upper()] = cast(v.strip())
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", case_sensitive=False)
 
@@ -103,6 +118,17 @@ class Settings(BaseSettings):
                                                # garde toujours 1 setup/sens à l'armement.
     strategy_equal_tol_atr: float = 0.10       # tolérance (×ATR) des equal highs/lows (liquidité annotée). 0 = off.
 
+    # --- TROIS HORIZONS EXÉCUTÉS (décision utilisateur 20/07, cadrée par les cours) ---
+    # Un même symbole est cartographié sur TROIS unités de temps : H4 = swing (existant),
+    # H1 = day trading, M15 = intraday. Le biais D1→H4 reste un VETO pour les trois (charte).
+    # POURQUOI des garde-fous par horizon : un flux court produit MÉCANIQUEMENT plus de signaux
+    # que le swing ; sans plafond ni risque réduit il mangerait toute l'exposition du compte et
+    # rendrait la mesure du swing illisible. Les valeurs ci-dessous ne sont PAS mesurées — ce sont
+    # des bornes de prudence assumées, à réviser quand chaque horizon aura son propre n>=30.
+    strategy_horizons: str = "H4,H1,M15"                       # horizons exécutés (ordre = priorité)
+    strategy_horizon_risk_mult: str = "H4:1.0,H1:0.6,M15:0.4"  # multiplicateur du risque par horizon
+    strategy_horizon_max_positions: str = "H4:4,H1:3,M15:2"    # plafond de signaux suivis par horizon
+
     # --- Cluster / exposition agrégée (garde-fou compte ; défaut = observation seule, décision user 14/07) ---
     strategy_cluster_max_positions: int = 4    # positions + pending zone simultanés ; shadow continue à observer toutes les autres.
     strategy_max_aggregate_r: float = 4.0      # somme des risques en % (miroir ZoneMaxAggregateRiskPct).
@@ -128,6 +154,27 @@ class Settings(BaseSettings):
     @property
     def symbol_list(self) -> list[str]:
         return [s.strip().upper() for s in self.crypto_symbols.replace(";", ",").split(",") if s.strip()]
+
+    @property
+    def horizon_list(self) -> list[str]:
+        """Horizons exécutés, en MAJUSCULES et dédoublonnés (ordre conservé = ordre de passe)."""
+        out: list[str] = []
+        for part in self.strategy_horizons.replace(";", ",").split(","):
+            tf = part.strip().upper()
+            if tf and tf not in out:
+                out.append(tf)
+        return out
+
+    @property
+    def horizon_risk_mult(self) -> dict[str, float]:
+        """{TF: multiplicateur}. Une valeur illisible est IGNORÉE (l'appelant retombe sur 1.0) —
+        jamais d'interprétation silencieuse d'un réglage cassé en « risque plein »."""
+        return _parse_kv(self.strategy_horizon_risk_mult, float)
+
+    @property
+    def horizon_max_positions(self) -> dict[str, int]:
+        """{TF: nb max de signaux suivis}. 0 ou absent = pas de plafond (observation seule)."""
+        return _parse_kv(self.strategy_horizon_max_positions, int)
 
     @property
     def weights(self) -> dict[str, float]:

@@ -1,13 +1,18 @@
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # Horaires UTC (Africa/Lagos = UTC+1 en juillet).
-# Rapport Gmail Shadow complet chaque matin.
-20 6 * * * root /opt/mt5-monitor/cron_notify.sh digest_shadow_daily /opt/mt5-monitor/digest_shadow.sh daily >> /var/log/mt5-reports.log 2>&1
-
-# Bilans plus longs.
-40 6 * * 1 root /opt/mt5-monitor/cron_notify.sh digest_shadow_weekly /opt/mt5-monitor/digest_shadow.sh weekly >> /var/log/mt5-reports.log 2>&1
-50 6 1 * * root /opt/mt5-monitor/cron_notify.sh digest_shadow_monthly /opt/mt5-monitor/digest_shadow.sh monthly >> /var/log/mt5-reports.log 2>&1
+#
+# 2026-07-20 — LES RAPPORTS PAR MAIL NE SONT PLUS ICI.
+# Les entrees digest_shadow (daily / weekly / monthly) ont ete SUPPRIMEES : elles envoyaient
+# des mails separes, sans en-tete Date ni Message-ID, avec des lignes HTML de plusieurs milliers
+# d'octets que le relais coupait. Un seul mail quotidien les remplace, defini dans
+#   /etc/cron.d/mt5-omni-mail   ->  10 7 * * *  digest_mail.py
+# et les bilans hebdo/mensuel y sont devenus de simples sections.
+# digest.sh (mort, plus reference nulle part) et digest_shadow.sh / digest_html.sh sont retires
+# du service ; digest.sh est supprime du depot.
 
 # Telegram : un resume des scripts importants le matin et le soir, sans spam a chaque succes.
+# (Ces deux lignes sont la SEULE source de cron_summary : les doublons de /etc/cron.d/mt5-monitor
+#  ont ete retires, ils envoyaient le meme resume deux fois.)
 30 6 * * * root /opt/mt5-monitor/cron_summary.sh morning >> /var/log/mt5-cron-summary.log 2>&1
 30 18 * * * root /opt/mt5-monitor/cron_summary.sh evening >> /var/log/mt5-cron-summary.log 2>&1

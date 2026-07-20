@@ -1,0 +1,20 @@
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# /etc/cron.d/mt5-omni-orderflow — les deux jobs du cerveau qui vivaient dans la crontab de root
+# et tournaient NUS (2026-07-20).
+#
+# Avant :
+#   17 */6 * * * /opt/orderflow/refresh_news_cal.sh      (calendrier economique du kill-switch)
+#   0 21 * * *   /opt/orderflow/digest_omni.sh           (digest OMNI)
+# Les deux ecrivaient dans un fichier de log et se taisaient en cas d'echec. Un calendrier
+# economique perime fait bloquer toutes les entrees (BLOCK_NEWS_STALE) : c'est exactement le
+# genre de panne qu'il ne faut PAS decouvrir trois jours plus tard.
+#
+# A la mise en place : SUPPRIMER ces deux lignes de `crontab -e` (utilisateur root) pour ne pas
+# les executer deux fois.
+
+# Calendrier economique -> NEWS_CAL.csv (feed_freshness.sh sait aussi le relancer en secours).
+17 */6 * * * root /opt/mt5-monitor/cron_notify.sh refresh_news_cal.sh /opt/orderflow/refresh_news_cal.sh >> /var/log/mt5-orderflow-cron.log 2>&1
+
+# Digest OMNI du soir (Telegram).
+0 21 * * * root /opt/mt5-monitor/cron_notify.sh digest_omni.sh /opt/orderflow/digest_omni.sh >> /var/log/mt5-orderflow-cron.log 2>&1

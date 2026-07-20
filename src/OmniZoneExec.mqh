@@ -18,7 +18,7 @@
 #define OMNI_ZONE_EXEC_MQH
 
 // Détecteurs de nouvelle bougie par TF (pour l'export)
-datetime g_zx_lastD1=0, g_zx_lastH4=0, g_zx_lastM15=0;
+datetime g_zx_lastD1=0, g_zx_lastH4=0, g_zx_lastH1=0, g_zx_lastM15=0;
 datetime g_zx_lastHeavy=0;   // throttle des scans HistorySelect lourds (ACCT + clôtures) : au plus 1×/15s
 datetime g_zx_lastLatchPrune=0;
 
@@ -182,6 +182,15 @@ void ZX_ExportBars()
       ZX_ExportTF(g_symbol,PERIOD_H4,"H4",400);
       if(ZX_IsMasterChart()) ZX_ExportExtras(PERIOD_H4,"H4",400);
    }
+   // K4 (2026-07-20) : horizon "day" = cartographie H1. MÊME mécanisme (ZX_ExportTF/ZX_ExportExtras),
+   // même cadence (déclenché par la naissance d'une bougie), même format que D1/H4/M15.
+   datetime h1=iTime(g_symbol,PERIOD_H1,0);
+   if(h1>g_zx_lastH1)
+   {
+      g_zx_lastH1=h1;
+      ZX_ExportTF(g_symbol,PERIOD_H1,"H1",400);
+      if(ZX_IsMasterChart()) ZX_ExportExtras(PERIOD_H1,"H1",400);
+   }
    datetime m15=iTime(g_symbol,PERIOD_M15,0);
    if(m15>g_zx_lastM15)
    {
@@ -235,6 +244,7 @@ struct ZXPoi
 {
    string setup_id;
    string key;
+   string tf;              // K5 : unité de temps de CARTOGRAPHIE de la zone ("H4" swing | "H1" day | "M15" intraday)
    int dir;
    double entry;
    double sl;
@@ -257,11 +267,82 @@ string ZX_field(string line,string key)
 
 // Clé STABLE et COURTE dérivée du setup_id (hash djb2 -> 8 hex). MÊME clé stockée dans le comment et
 // recherchée -> dedup/annulation fiables (le setup_id complet dépasse la limite de comment MT5).
-string ZX_key(string sid)
+string ZX_HashOf(string sid)
 {
    ulong h=5381;
    for(int i=0;i<StringLen(sid);i++) h=((h<<5)+h)+(ulong)StringGetCharacter(sid,i);
-   return "ZL:"+StringFormat("%08X",(uint)(h & 0xFFFFFFFF));
+   return StringFormat("%08X",(uint)(h & 0xFFFFFFFF));
+}
+
+// K5 (2026-07-20) — UNITÉ DE TEMPS normalisée (A-Z0-9, 3 caractères max) : "H4" | "H1" | "M15".
+// "" si inexploitable → on retombe alors sur l'ancien format de commentaire.
+string ZX_TfTag(string tf)
+{
+   string t=tf;
+   StringTrimLeft(t); StringTrimRight(t);
+   StringToUpper(t);
+   string tag="";
+   for(int i=0;i<StringLen(t) && StringLen(tag)<3;i++)
+   {
+      ushort c=StringGetCharacter(t,i);
+      if((c>='A' && c<='Z') || (c>='0' && c<='9')) tag+=StringSubstr(t,i,1);
+      else break;
+   }
+   return tag;
+}
+
+// K5 — le COMMENTAIRE de l'ordre porte désormais l'horizon : "ZL:<UT>:<HASH8>" (ex "ZL:H1:1A2B3C4D",
+// 14-15 caractères, très en dessous de la limite MT5 ; l'ancien format faisait 11).
+// CHOIX (le plus simple et le plus sûr) : le commentaire est la seule donnée qui VOYAGE avec l'ordre
+// puis la position, survit à un redémarrage du terminal et est lisible à froid depuis
+// OrdersTotal()/PositionsTotal() — donc le plafond par horizon se recalcule sans état externe
+// (ni GlobalVariable à réconcilier, ni fichier). Le préfixe "ZL:" est INCHANGÉ : tous les tests
+// StringFind(cmt,"ZL:")==0 existants (annulation, comptage, TG, ACCT) restent vrais.
+string ZX_key(string sid,string tf="")
+{
+   string tag=ZX_TfTag(tf);
+   if(tag=="") return "ZL:"+ZX_HashOf(sid);
+   return "ZL:"+tag+":"+ZX_HashOf(sid);
+}
+
+// Hash porté par un commentaire zone, QUEL QUE SOIT le format ("ZL:<HASH8>" d'avant K5 ou
+// "ZL:<UT>:<HASH8>"). Sert à apparier un ordre déjà en place avec sa ligne de feed : l'appariement
+// ne dépend donc pas du format → les ordres posés AVANT cette version restent reconnus (et ne sont
+// pas annulés à tort au premier cycle après mise à jour).
+string ZX_HashFromComment(string cmt)
+{
+   if(StringFind(cmt,"ZL:")!=0) return "";
+   int p=StringLen(cmt);
+   while(p>0 && StringGetCharacter(cmt,p-1)!=':') p--;
+   return StringSubstr(cmt,p);
+}
+
+// UT portée par un commentaire zone ; "" pour un ordre d'avant K5 (aucun horizon attribué : il ne
+// compte alors que dans le plafond GLOBAL par symbole, jamais dans un seau d'horizon).
+string ZX_TfFromComment(string cmt)
+{
+   if(StringFind(cmt,"ZL:")!=0) return "";
+   string rest=StringSubstr(cmt,3);
+   int p=StringFind(rest,":");
+   if(p<0) return "";
+   return StringSubstr(rest,0,p);
+}
+
+// Deux commentaires/clés désignent-ils le MÊME setup ? (comparaison par hash, tolérante au format)
+bool ZX_SameZone(string cmtA,string cmtB)
+{
+   string a=ZX_HashFromComment(cmtA);
+   return (a!="" && a==ZX_HashFromComment(cmtB));
+}
+
+// UT déduite du zone_id ("EURUSDm:H1:FVG:demand:…") quand le champ tf= manque dans la ligne de feed.
+string ZX_TfFromSetupId(string sid)
+{
+   int p1=StringFind(sid,":");
+   if(p1<0) return "";
+   int p2=StringFind(sid,":",p1+1);
+   if(p2<0) return "";
+   return StringSubstr(sid,p1+1,p2-p1-1);
 }
 
 long ZX_NowUtcMs()
@@ -324,7 +405,10 @@ int ZX_ReadPoiFor(string sym,ZXPoi &out[])
       if(StringLen(line)<8 || StringFind(line,"setup_id=")<0) continue;
       ZXPoi z;
       z.setup_id=ZX_field(line,"setup_id");
-      z.key=ZX_key(z.setup_id);
+      // K5 : horizon = champ tf= du feed ; repli sur le 2e segment du zone_id ("SYM:H1:FVG:…").
+      z.tf=ZX_TfTag(ZX_field(line,"tf"));
+      if(z.tf=="") z.tf=ZX_TfTag(ZX_TfFromSetupId(z.setup_id));
+      z.key=ZX_key(z.setup_id,z.tf);
       string d=ZX_field(line,"dir");
       z.dir=(d=="long")?1:((d=="short")?-1:0);
       z.entry=StringToDouble(ZX_field(line,"entry"));
@@ -349,7 +433,9 @@ bool ZX_HasPendingSym(string sym,string key)
    {
       ulong tk=OrderGetTicket(i); if(tk==0) continue;
       if(OrderGetString(ORDER_SYMBOL)!=sym) continue;
-      if(OrderGetString(ORDER_COMMENT)==key) return true;
+      // K5 : appariement par HASH (tolérant au format de commentaire) → un ordre posé avant la
+      // mise à jour compte toujours comme « cette zone est déjà couverte » (pas de doublon).
+      if(ZX_SameZone(OrderGetString(ORDER_COMMENT),key)) return true;
    }
    return false;
 }
@@ -376,7 +462,7 @@ bool ZX_HasZonePosKey(string sym,string key)
    {
       ulong tk=PositionGetTicket(i); if(tk==0) continue;
       if(PositionGetString(POSITION_SYMBOL)!=sym) continue;
-      if(PositionGetString(POSITION_COMMENT)==key) return true;
+      if(ZX_SameZone(PositionGetString(POSITION_COMMENT),key)) return true;   // K5 : par HASH (cf. ZX_HasPendingSym)
    }
    return false;
 }
@@ -545,6 +631,31 @@ int ZX_CountZoneExposureSym(string sym)
    return c;
 }
 
+//--- K5 : exposition zone (positions + pending "ZL:") d'UN symbole sur UNE unité de temps.
+//    Trois flux exécutés en parallèle sur le même symbole (H4 swing / H1 day / M15 intraday) : le
+//    plafond de simultanéité se compte PAR HORIZON, l'UT étant lue dans le commentaire de l'ordre.
+//    Un ordre d'avant K5 (commentaire sans UT) ne tombe dans AUCUN seau : il reste compté par
+//    ZX_CountZoneExposureSym (plafond global), jamais deux fois.
+int ZX_CountZoneExposureSymTF(string sym,string tf)
+{
+   string tag=ZX_TfTag(tf);
+   if(tag=="") return 0;                    // horizon inconnu → seul le plafond global s'applique
+   int c=0;
+   for(int i=PositionsTotal()-1;i>=0;i--)
+   {
+      ulong tk=PositionGetTicket(i); if(tk==0) continue;
+      if(PositionGetString(POSITION_SYMBOL)!=sym) continue;
+      if(ZX_TfFromComment(PositionGetString(POSITION_COMMENT))==tag) c++;
+   }
+   for(int i=OrdersTotal()-1;i>=0;i--)
+   {
+      ulong tk=OrderGetTicket(i); if(tk==0) continue;
+      if(OrderGetString(ORDER_SYMBOL)!=sym) continue;
+      if(ZX_TfFromComment(OrderGetString(ORDER_COMMENT))==tag) c++;
+   }
+   return c;
+}
+
 int ZX_ZoneEntriesLastHour()
 {
    datetime now=TimeCurrent();
@@ -648,7 +759,7 @@ void ZX_SyncOrdersForSym(string sym)
       bool keep=false; int match=-1;
       for(int k=0;k<n;k++)
       {
-         if(pois[k].key!=cmt) continue;
+         if(!ZX_SameZone(pois[k].key,cmt)) continue;   // K5 : par HASH, insensible au format du commentaire
          match=k;
          if(!pois[k].armed)                        { why="DISARMED"; break; }
          if(pois[k].block!="")                     { why=pois[k].block; break; }
@@ -712,7 +823,14 @@ void ZX_SyncOrdersForSym(string sym)
       }
       if(ZX_HasPendingSym(sym,z.key)) continue;
       if(ZX_HasZonePosKey(sym,z.key)) continue;          // #2 : DÉJÀ une position sur cette zone → ne PAS re-poser (anti N× risque)
-      if(ZoneMaxPositionsPerSymbol<=0 || ZX_CountZoneExposureSym(sym) >= ZoneMaxPositionsPerSymbol) continue;
+      // K5 — deux plafonds, dans cet ordre :
+      //  1) GLOBAL par symbole, tous horizons confondus (ZoneMaxPosPerSymbolAll, défaut 3) ;
+      //  2) par HORIZON (ZoneMaxPosPerFlux, défaut 1) : un seul ordre par symbole ET par UT,
+      //     pour que les 3 flux (H4 swing / H1 day / M15 intraday) puissent coexister sans qu'un
+      //     horizon confisque la place des deux autres. Aucun autre garde-fou n'est touché
+      //     (exposition agrégée, cluster, verrou démo, anti-churn restent identiques).
+      if(ZoneMaxPosPerSymbolAll<=0 || ZX_CountZoneExposureSym(sym) >= ZoneMaxPosPerSymbolAll) continue;
+      if(ZoneMaxPosPerFlux<=0 || ZX_CountZoneExposureSymTF(sym,z.tf) >= ZoneMaxPosPerFlux) continue;
 
       double R=MathAbs(z.entry-z.sl); if(R<=0) continue;
       string flk="ZFL."+z.key;                           // latch d'échec : émission d'event 1× ET backoff de retry

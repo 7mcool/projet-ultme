@@ -1,0 +1,9 @@
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# /etc/cron.d/mt5-tv-ratings — version corrigee du 2026-07-20.
+# Avant : la ligne appelait tv_ratings.sh directement. Si la recuperation des notes techniques
+# echouait, personne n'en savait rien et le cerveau continuait avec des notes de la veille.
+# Desormais enveloppee dans cron_notify.sh : journalisee, et Telegram parle en cas d'echec.
+#
+# Snapshot a :58, juste avant la cloture H1.
+58 * * * * root /opt/mt5-monitor/cron_notify.sh tv_ratings.sh /bin/bash /opt/mt5-monitor/tv_ratings.sh >> /var/log/mt5-tv-ratings.log 2>&1

@@ -502,17 +502,36 @@ async def recent_headlines(limit: int = 6) -> list[dict]:
 
 
 async def source_health(limit: int = 8) -> list[dict]:
-    """Dernier état des sources capturé avec chaque setup Shadow."""
+    """REPLI de /sources : dernier `source_status` capturé avec un setup Shadow (24 h).
+
+    La source de vérité est désormais le fichier SOURCES_STATUS.json du cerveau
+    (`bot.sources_index`) : lui est frais MÊME sans signal. Cette requête ne sert que
+    lorsque le fichier manque.
+
+    Trois bugs corrigés le 20/07 (la vue était TOUJOURS vide) :
+      1. le chemin JSON était `{synergy,source_status}` alors que le cerveau écrit
+         `source_status` au PREMIER niveau de `shadow` → aucune ligne ne remontait ;
+      2. aucune fenêtre temporelle : un relevé d'il y a trois semaines passait pour l'état du jour ;
+      3. `DISTINCT ON (symbol) … LIMIT` gardait les symboles par ordre ALPHABÉTIQUE — on veut
+         les plus RÉCENTS, d'où le tri final sur created_at (le DISTINCT ON impose son propre
+         ORDER BY, il faut donc re-trier dans la requête englobante).
+    NB : `shadow->'source_status' IS NOT NULL` est l'équivalent portable de
+    `shadow ? 'source_status'` (fonctionne aussi si la colonne est en `json` et non `jsonb`).
+    """
     try:
         return await _rows(
             """
-            SELECT DISTINCT ON (symbol)
-              symbol,
-              created_at,
-              shadow #> '{synergy,source_status}' AS sources
-            FROM omni_setups
-            WHERE shadow #> '{synergy,source_status}' IS NOT NULL
-            ORDER BY symbol, created_at DESC
+            SELECT symbol, created_at, sources FROM (
+              SELECT DISTINCT ON (symbol)
+                symbol,
+                created_at,
+                shadow->'source_status' AS sources
+              FROM omni_setups
+              WHERE shadow->'source_status' IS NOT NULL
+                AND created_at >= now() - interval '24 hours'
+              ORDER BY symbol, created_at DESC
+            ) t
+            ORDER BY created_at DESC
             LIMIT :lim
             """,
             {"lim": limit},

@@ -32,7 +32,8 @@ def make_zone_id(z: Zone, digits: int) -> str:
     return f"{z.symbol}:{z.tf}:{z.kind}:{z.side}:{round(z.proximal, digits)}:{round(z.distal, digits)}"
 
 
-def _tp_scenarios(entry: float, tp1: float, sl: float, direction: int, pivots: dict | None) -> list[dict]:
+def _tp_scenarios(entry: float, tp1: float, sl: float, direction: int, pivots: dict | None,
+                  cur_price: float | None = None, digits: int = 8) -> list[dict]:
     """Objectifs TECHNIQUES (décision utilisateur 2026-07-19) : ACHAT → R1/R2/R3, VENTE → S1/S2/S3.
 
     Les TP affichés/mesurés sont les niveaux de structure (pivots support/résistance), PAS des
@@ -40,26 +41,48 @@ def _tp_scenarios(entry: float, tp1: float, sl: float, direction: int, pivots: d
     3e TP un simple R1 — plafond artificiel dans une tendance fluide. Le `r` (× le risque) est
     conservé sur chaque niveau à titre d'INFORMATION et de contrôle uniquement.
     Le TP de l'ORDRE exécuté reste le FIX 1R (charte, mesuré) — affiché à part par notify ;
-    il ne sert ici de repli que si aucun pivot n'est exploitable."""
+    il ne sert ici de repli que si aucun pivot n'est exploitable.
+
+    BUG CORRIGÉ 20/07 — le filtre se faisait par rapport à l'ENTRÉE. Sur un ordre LIMITE, l'entrée
+    est DERRIÈRE le prix courant (on attend un repli) : un palier déjà franchi par le marché passait
+    donc le filtre, s'affichait en TP1, et le cycle de vie annonçait un « TP1 atteint » dans la
+    seconde. On filtre désormais par rapport au PRIX COURANT (achat : v > max(entrée, prix) ;
+    vente : v < min(entrée, prix)) — un objectif doit être devant le marché ET devant le plan.
+    Le ratio R, lui, reste calculé depuis l'ENTRÉE : c'est le risque du PLAN, pas du prix du moment.
+    """
     risk = abs(entry - sl) or 1e-9
+    ref = entry if cur_price is None else (max(entry, cur_price) if direction > 0
+                                           else min(entry, cur_price))
     wanted = ("R1", "R2", "R3") if direction > 0 else ("S1", "S2", "S3")
     out: list[dict] = []
     for name in wanted:
         v = (pivots or {}).get(name)
         if v is None:
             continue
-        # Un niveau DERRIÈRE l'entrée ne peut pas être un objectif (le prix l'a déjà dépassé).
-        if (direction > 0 and v <= entry) or (direction < 0 and v >= entry):
+        # Un niveau DERRIÈRE le marché (ou derrière l'entrée) ne peut pas être un objectif.
+        if (direction > 0 and v <= ref) or (direction < 0 and v >= ref):
             continue
-        out.append({"price": round(v, 8), "kind": name,
+        out.append({"price": round(v, digits), "kind": name,
                     "r": round(abs(v - entry) / risk, 1)})
     if not out:
         # Pivots absents, ou prix déjà au-delà de R3/S3 : on retombe sur l'objectif de
         # l'ordre réel (1R) pour garder un TP1 de suivi (alerte lifecycle comprise).
-        out.append({"price": round(tp1, 8), "kind": "1R", "r": 1.0})
+        out.append({"price": round(tp1, digits), "kind": "1R", "r": 1.0})
     for i, l in enumerate(out, 1):                        # numérotation claire TP1/TP2/TP3
         l["name"] = f"TP{i}"
     return out
+
+
+def _pp_context(pivots: dict | None, cur_price: float | None, direction: int) -> dict:
+    """REPÈRE PP des cours : au-dessus du pivot central on privilégie les ACHATS (objectifs R1/R2),
+    en dessous les VENTES (S1/S2). AFFICHÉ en information, JAMAIS bloquant — la règle est enseignée
+    mais n'a chez nous aucun n mesuré : on l'annote pour pouvoir la juger plus tard."""
+    pp = (pivots or {}).get("PP")
+    if pp is None or cur_price is None:
+        return {"pp": None, "side": "unknown", "aligned": None}
+    side = "above" if cur_price > pp else ("below" if cur_price < pp else "at")
+    aligned = (direction > 0 and side == "above") or (direction < 0 and side == "below")
+    return {"pp": round(float(pp), 8), "side": side, "aligned": bool(aligned)}
 
 
 def _quality_raw(confirm_score: float, synergy_conf: float, swept: bool, pd_side: str,
@@ -130,14 +153,73 @@ def _confirm(ins: Instrument, zone: Zone, ltf_bars, of_state, h4,
 MAX_SETUPS_PER_SYMBOL = 2      # cap dur d'exposition par symbole/sens (anti sur-exposition, finding review)
 MAX_DIST_ATR = 8.0             # au-delà, la zone est trop loin pour être actionnable (malus near=N, souple)
 
-# Horizon/type d'un signal selon son timeframe → (libellé, durée de validité en heures).
+# Horizon/type d'un signal selon son unité de temps de cartographie → (clé de contrat, validité en h).
+# La CLÉ ("swing"|"day"|"intraday"|"longterm") est ce que porte meta["horizon"] (contrat K5, lisible par
+# l'EA et le bot) ; le libellé humain est calculé à part par horizon_label().
 # Le cycle de vie (lifecycle) adapte expiration/clôture à cette durée : intraday≠swing≠long terme.
 _HORIZON = {
-    "M15": ("⚡ intraday (quelques heures)", 8),
-    "H1":  ("🕐 day-trade (la journée)", 12),
-    "H4":  ("📅 swing (quelques jours)", 96),
-    "D1":  ("🗓️ long terme (semaines)", 336),
+    "M15": ("intraday", 8),
+    "H1":  ("day", 12),
+    "H4":  ("swing", 96),
+    "D1":  ("longterm", 336),
 }
+_HORIZON_ICON = {"intraday": "⚡ intraday", "day": "🕐 day-trade",
+                 "swing": "📅 swing", "longterm": "🗓️ long terme"}
+# Unité de temps de DÉCLENCHEMENT attendue par les cours pour chaque UT de cartographie.
+# M15 n'a pas toujours de M1 exporté par l'EA → repli documenté sur M15 lui-même.
+TRIGGER_TF = {"H4": "M15", "H1": "M15", "M15": "M1", "D1": "H4"}
+
+
+def horizon_key(tf: str) -> str:
+    return _HORIZON.get(str(tf).upper(), _HORIZON["H4"])[0]
+
+
+def default_validity_h(tf: str) -> float:
+    return float(_HORIZON.get(str(tf).upper(), _HORIZON["H4"])[1])
+
+
+def _fr_duration(hours: float) -> str:
+    h = float(hours or 0)
+    if h < 1:
+        return "moins d'une heure"
+    if h < 24:
+        return f"~{int(round(h))} h"
+    d = int(round(h / 24.0))
+    return f"~{d} jour" + ("s" if d > 1 else "")
+
+
+def horizon_label(tf: str, validity_h: float | None = None) -> str:
+    """Libellé HONNÊTE : la durée annoncée est la validité RÉELLE du signal.
+
+    Correction 20/07 : on affichait « swing (quelques jours) » alors que le runner plafonne la
+    validité à strategy_zone_expiry_hours (48 h aujourd'hui). L'utilisateur lisait donc une durée
+    que le système ne tenait pas. Le libellé est maintenant dérivé de la validité calculée."""
+    key = horizon_key(tf)
+    h = default_validity_h(tf) if validity_h is None else validity_h
+    return f"{_HORIZON_ICON.get(key, key)} ({_fr_duration(h)})"
+
+
+def session_note(hour_local: int) -> dict:
+    """FILTRE DE SESSION des cours pour les flux COURTS (M15/H1) — ANNOTATION, jamais un veto.
+
+    Les cours privilégient 08h-12h (ouverture Europe, volume), signalent le creux 12h-14h et la
+    fin de journée après 19h. Heure LOCALE de l'utilisateur (UTC+1, Bénin, pas de changement
+    d'heure) pour qu'elle corresponde à ce qu'il lit sur sa montre. On MESURE cette règle avant
+    d'y toucher : aucun setup n'est retiré ici."""
+    h = int(hour_local) % 24
+    if 8 <= h < 12:
+        return {"tag": "prime", "hour_local": h,
+                "label": "08h-12h — plage privilégiée par les cours"}
+    if 12 <= h < 14:
+        return {"tag": "midday", "hour_local": h,
+                "label": "12h-14h — creux de milieu de journée (signalé, pas bloquant)"}
+    if h >= 19:
+        return {"tag": "late", "hour_local": h,
+                "label": "après 19h — fin de séance, liquidité plus fine (signalé, pas bloquant)"}
+    return {"tag": "normal", "hour_local": h, "label": "hors plage privilégiée (signalé)"}
+
+
+LOCAL_UTC_OFFSET_H = 1     # heure locale utilisateur (Bénin, UTC+1, sans changement d'heure)
 
 
 def _dealing_range(swings, h4):
@@ -175,9 +257,14 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                multi_ob: int = 1, choch_perime: bool = False, pd_dealing_range: bool = False,
                equal_tol_atr: float = 0.0, synergy_veto: bool = False,
                of_veto_enabled: bool = False,
-               of_arm_min: int = 25) -> tuple[Bias, list[Zone], list[Setup]]:
+               of_arm_min: int = 25,
+               bias_bars: list | None = None) -> tuple[Bias, list[Zone], list[Setup]]:
+    """`h4` = bougies de CARTOGRAPHIE (H4 swing, H1 day, M15 intraday — cf. contrat K5).
+    `bias_bars` = bougies servant au BIAIS : le VETO reste D1→H4 pour les TROIS horizons (charte),
+    donc les passes H1/M15 passent les vraies H4 ici. Absent = biais calculé sur `h4` (ancien
+    comportement, conservé pour les passes H4 et le shadow D1)."""
     symbol = ins.symbol
-    bias = bias_mod.compute_bias(symbol, d1, h4, lb)
+    bias = bias_mod.compute_bias(symbol, d1, bias_bars if bias_bars is not None else h4, lb)
     if bias.veto or bias.direction == "none":
         return bias, [], []
 
@@ -197,7 +284,10 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
     adr_val = adr(d1, period=14)                   # amplitude quotidienne moyenne (réalisme TP / contexte)
     # bougie H4 anormale (spike = piège) : amplitude de la dernière close >> k·ATR (garde-fou FUSION)
     abnormal = bool(h4 and atr_val > 0 and h4[-1].amplitude > abnormal_atr_k * atr_val)
-    pivots = pivots_mod.from_prev_day(d1)          # contexte : niveaux pivots du jour
+    # PIVOTS PAR HORIZON (correction 20/07) : journaliers pour intraday/day, HEBDOMADAIRES pour le
+    # swing H4, MENSUELS pour le D1 shadow. Un pivot du jour comme objectif d'un plan valable 48 h
+    # était franchi avant même le remplissage de l'ordre limite.
+    pivots, pivots_period = pivots_mod.for_horizon(tf, d1)
     ichi = ichimoku_mod.state(h4)                  # contexte : état Ichimoku H4
     # PÉREMPTION PAR CHoCH (cours) : la structure OPPOSÉE au biais a-t-elle été cassée par le CORPS ? Si oui
     # APRÈS la formation d'une zone → le postulat de la zone est brisé → on l'invalide (ne fait que RETIRER).
@@ -297,17 +387,22 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                                e["direction"])
         score100 = _quality_score100(z.confirm_score, syn["confidence"], z.swept, z.pd_side,
                                      z.has_fvg, e["direction"])
+        pp_ctx = _pp_context(pivots, cur_price, dirn)                 # calculé une fois, exposé 2 formes
         meta = {
             "score100": score100,
             "ichimoku_bias": ichi.get("bias"),
             "block_type": z.block_type,
             "dist_atr": round(entry_dist_atr, 2),
-            "cur_price": round(cur_price, 8),
+            "cur_price": round(cur_price, ins.digits),
+            "digits": ins.digits,                                    # décimales de l'instrument (affichage exact)
             "status": _status(entry_dist_atr),
             "order_kind": order_kind,
             "stars": stars,
-            "horizon": _HORIZON.get(tf, _HORIZON["H4"])[0],          # type/durée du signal (intraday/swing/long)
-            "validity_h": _HORIZON.get(tf, _HORIZON["H4"])[1],       # durée de validité (h) → pilote l'expiration
+            # contrat K5 : clé canonique ("swing"|"day"|"intraday"|"longterm"), libellé humain à part
+            "horizon": horizon_key(tf),
+            "horizon_label": horizon_label(tf, default_validity_h(tf)),
+            "trigger_tf": TRIGGER_TF.get(str(tf).upper(), "M15"),    # UT de déclenchement (cours)
+            "validity_h": default_validity_h(tf),                    # durée de validité (h) → pilote l'expiration
             "synergy": syn["context"], "tc": syn["tc"], "tv": syn["tv"],
             # Instantané immuable des briques externes au moment du signal. Les
             # fichiers peuvent être écrasés ensuite ; sans cette copie, une
@@ -331,7 +426,19 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             "of_veto_enforced": bool(of_cf.get("of_verdict") == "vetoed" and of_veto_enabled),
             "source_status": syn.get("source_status", {}),
             "pivots": pivots,                                        # PP/R1/S1/R2/S2 (formule user)
-            "tp_scenarios": _tp_scenarios(e["entry"], e["tp"], e["sl"], dirn, pivots),
+            "pivots_period": pivots_period,                          # période ET validité des pivots
+            "pp": pp_ctx,                                            # repère PP des cours (info, jamais bloquant)
+            # Mêmes données à plat (contrat de mesure) : requêtables directement en base sans
+            # déballer le sous-objet — c'est ce qui permettra de juger la règle PP à n>=30.
+            "pp_side": pp_ctx["side"],
+            "pp_aligned": pp_ctx["aligned"],
+            # Paliers filtrés par le PRIX COURANT (pas par l'entrée) : un niveau déjà franchi n'est
+            # pas un objectif et ne doit pas déclencher un « TP1 atteint » immédiat.
+            "tp_scenarios": _tp_scenarios(e["entry"], e["tp"], e["sl"], dirn, pivots,
+                                          cur_price=cur_price, digits=ins.digits),
+            # Filtre de session des cours : ANNOTÉ pour les flux courts (M15/H1), jamais un veto.
+            "session_course": (session_note((hour_utc + LOCAL_UTC_OFFSET_H) % 24)
+                               if str(tf).upper() in ("M15", "H1") else None),
             "adr": round(adr_val, 8),                                # amplitude quotidienne moyenne
             "adr_tp_ok": bool(adr_val > 0 and e["risk_dist"] <= adr_val),  # TP 1R atteignable dans l'ADR
             "abnormal_candle": abnormal,                             # spike anormal (garde-fou, mesuré)

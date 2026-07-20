@@ -1,4 +1,4 @@
-from bot.texts import esc, split_message
+from bot.texts import HELP, HORIZONS, HORIZONS_PLAIN, esc, split_message
 
 
 def test_split_short_message_unchanged():
@@ -24,3 +24,17 @@ def test_split_single_very_long_line():
 def test_esc():
     assert esc("<b>&") == "&lt;b&gt;&amp;"
     assert esc(None) == ""
+
+
+def test_les_trois_horizons_sont_dans_l_aide():
+    """Contrat K5 : /help doit annoncer les trois flux exécutés, chacun avec son rôle."""
+    for morceau in ("Swing", "zones H4", "Day trading", "zones H1", "Intraday", "zones M15"):
+        assert morceau in HELP, morceau
+    assert HORIZONS in HELP
+    assert len(HELP) < 4000                      # /help part en UN seul message Telegram
+
+
+def test_horizons_version_texte_sans_html():
+    # HORIZONS_PLAIN est injecté dans un rendu passé à esc() : aucune balise ne doit y traîner.
+    assert "<" not in HORIZONS_PLAIN and ">" not in HORIZONS_PLAIN
+    assert "\n\n" in HORIZONS_PLAIN              # aéré lui aussi

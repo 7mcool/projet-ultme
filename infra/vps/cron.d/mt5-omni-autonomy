@@ -1,0 +1,27 @@
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# /etc/cron.d/mt5-omni-autonomy — les gardes qui rendent OMNI autonome (2026-07-20).
+#
+# Ce qui manquait, mesure le 20/07 : rien ne surveillait omni-strategy, omni-telegram-bot ni
+# trading-pg-db-1 ; aucune sauvegarde Postgres ; aucune reconciliation ordres<->signaux ;
+# 5 symboles en bougies H4 perimees sans la moindre alerte.
+#
+# Toutes les entrees passent par cron_notify.sh : le job est journalise dans
+# /var/log/mt5-cron-events.log et Telegram ne parle qu'en cas d'echec du script lui-meme.
+# Les alertes metier (feed perime, conteneur mort, ordre orphelin...) sont envoyees par les
+# scripts eux-memes, une fois par probleme, avec message de retour a la normale.
+
+# Fraicheur des flux qui nourrissent le cerveau (bougies, index des signaux, calendrier).
+*/10 * * * * root /opt/mt5-monitor/cron_notify.sh feed_freshness.sh /opt/mt5-monitor/feed_freshness.sh >> /var/log/mt5-autonomy.log 2>&1
+
+# Cerveau, bot Telegram et base de mesure vivants et sains (+ alerte disque).
+*/10 * * * * root /opt/mt5-monitor/cron_notify.sh omni_containers.sh /opt/mt5-monitor/omni_containers.sh >> /var/log/mt5-autonomy.log 2>&1
+
+# Le reel chez le broker correspond-il au plan decide ? (ordre orphelin, zone sans ordre, SL/TP)
+*/15 * * * * root /opt/mt5-monitor/cron_notify.sh orders_reconcile.sh /opt/mt5-monitor/orders_reconcile.sh >> /var/log/mt5-autonomy.log 2>&1
+
+# Sources de contexte (TC, TV, news, macro, DXY, IA) : perimees = fausse information.
+7 * * * * root /opt/mt5-monitor/cron_notify.sh sources_watch.sh /opt/mt5-monitor/sources_watch.sh >> /var/log/mt5-autonomy.log 2>&1
+
+# Sauvegarde quotidienne de la base de mesure (retention 14 jours, dump verifie non vide).
+0 3 * * * root /opt/mt5-monitor/cron_notify.sh pg_backup.sh /opt/mt5-monitor/pg_backup.sh >> /var/log/mt5-autonomy.log 2>&1

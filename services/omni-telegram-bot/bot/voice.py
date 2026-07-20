@@ -264,10 +264,12 @@ def build_shadow_report(snapshot: dict | None) -> str:
             "✅ Aucune idée terminée pour l'instant sur cette série — la mesure prend son temps,",
             "    c'est normal et c'est voulu.",
         ]
+    # AÉRATION 20/07 : une ligne vide entre chaque bloc — le rapport se parcourt des yeux.
     lines += [
         "",
         f"🚫 {s.get('cancelled', 0)} annulée(s) : le prix n'est jamais venu dans la zone.",
         "    On ne court pas après le prix — l'idée est simplement jetée, sans perte.",
+        "",
         f"⚠️ {s.get('ambiguous', 0)} écartée(s) : impossible à mesurer proprement",
         "    (le gain ET la perte étaient possibles dans la même bougie) — on préfère",
         "    l'écarter que tricher sur le résultat.",
@@ -276,7 +278,8 @@ def build_shadow_report(snapshot: dict | None) -> str:
         "    (l'IA propose seulement de RÉDUIRE la taille, jamais de choisir un trade).",
     ]
     if s.get("last_resolved"):
-        lines.append(f"🕐 Dernier pointage de la mesure : {s.get('last_resolved'):%d/%m %H:%M} UTC.")
+        lines += ["",
+                  f"🕐 Dernier pointage de la mesure : {s.get('last_resolved'):%d/%m %H:%M} UTC."]
     pf = s.get("profit_factor")
     resolved = s.get("resolved") or 0
     if pf is not None:

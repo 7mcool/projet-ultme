@@ -15,6 +15,7 @@ import time
 import httpx
 
 from ..config import settings
+from . import instruments
 from .signals_index import build_token
 from .types import Setup
 
@@ -52,8 +53,34 @@ def _banner(n: int) -> str:
     return ""
 
 
-def _fmt(v) -> str:
-    return "?" if v is None else (f"{v:g}" if isinstance(v, (int, float)) else str(v))
+def _fmt(v, digits: int | None = None) -> str:
+    """Prix formaté aux DÉCIMALES DE L'INSTRUMENT.
+
+    BUG CORRIGÉ 20/07 : « %g » tronquait à 6 chiffres significatifs (118234.56 → 118235, et pire,
+    notation scientifique au-delà de 1e6). Un plan de trading affiché à 1 dollar près n'est pas un
+    plan. Sans `digits` connu, on rend le nombre complet sans zéros inutiles — jamais d'arrondi
+    silencieux, jamais de notation scientifique."""
+    if v is None:
+        return "?"
+    if not isinstance(v, (int, float)):
+        return str(v)
+    if digits is not None:
+        return f"{float(v):.{int(digits)}f}"
+    return f"{float(v):.8f}".rstrip("0").rstrip(".") or "0"
+
+
+def _digits_of(s) -> int | None:
+    """Décimales de l'instrument du setup : d'abord l'instantané du signal (meta), sinon le registre."""
+    d = (getattr(s, "meta", None) or {}).get("digits")
+    if isinstance(d, int):
+        return d
+    ins = instruments.get(getattr(s, "symbol", "") or "")
+    return ins.digits if ins else None
+
+
+def _digits_for_symbol(symbol) -> int | None:
+    ins = instruments.get(str(symbol or ""))
+    return ins.digits if ins else None
 
 
 def _fr_bias(b: str) -> str:
@@ -131,21 +158,27 @@ def _sources_line(statuses: dict | None) -> str:
 # d'exécution reste visible dans les logs du runner et dans les notifications du flux exécuté.
 
 
-def _pivots_block(pv: dict | None) -> str:
+def _pivots_block(pv: dict | None, digits: int | None = None, period: str = "") -> str:
+    """Grille des pivots. `period` dit de QUELLE période ils viennent (jour/semaine/mois) — donc
+    jusqu'à quand ils sont valables. Sans période connue, on ne prétend plus « du jour »."""
     if not pv:
         return ""
-    return ("📐 Pivots du jour (repères support/résistance) :\n"
-            f"   Résistances : R1 {_fmt(pv.get('R1'))} · R2 {_fmt(pv.get('R2'))} · R3 {_fmt(pv.get('R3'))}\n"
-            f"   Pivot central : PP {_fmt(pv.get('PP'))}\n"
-            f"   Supports : S1 {_fmt(pv.get('S1'))} · S2 {_fmt(pv.get('S2'))} · S3 {_fmt(pv.get('S3'))}")
+    titre = f"📐 {period}" if period else "📐 Pivots (repères support/résistance)"
+    return (f"{titre} :\n"
+            f"   Résistances : R1 {_fmt(pv.get('R1'), digits)} · R2 {_fmt(pv.get('R2'), digits)}"
+            f" · R3 {_fmt(pv.get('R3'), digits)}\n"
+            f"   Pivot central : PP {_fmt(pv.get('PP'), digits)}\n"
+            f"   Supports : S1 {_fmt(pv.get('S1'), digits)} · S2 {_fmt(pv.get('S2'), digits)}"
+            f" · S3 {_fmt(pv.get('S3'), digits)}")
 
 
-def _tp_block(scenarios: list | None, fallback_tp) -> str:
+def _tp_block(scenarios: list | None, fallback_tp, digits: int | None = None) -> str:
     """Objectifs TECHNIQUES (achat → R1/R2/R3, vente → S1/S2/S3) + le TP réel de l'ordre à part.
 
     Le ratio R n'est plus un objectif : c'est une INFO de contrôle sur chaque niveau technique
     (décision utilisateur 2026-07-19)."""
-    order_line = f"   • TP de l'ordre exécuté : <b>{_fmt(fallback_tp)}</b> (1R fixe — règle mesurée)"
+    order_line = (f"   • TP de l'ordre exécuté : <b>{_fmt(fallback_tp, digits)}</b>"
+                  " (1R fixe — règle mesurée)")
     if not scenarios:
         return f"🎯 Objectifs :\n{order_line}"
     lines = ["🎯 Objectifs techniques (niveaux support/résistance du jour) :"]
@@ -163,20 +196,31 @@ def _tp_block(scenarios: list | None, fallback_tp) -> str:
             note = k
         r = s.get("r")
         r_txt = f"  →  ≈<b>{r}R</b> (info : {r}× le risque)" if r is not None else ""
-        lines.append(f"   • <b>{s['name']}</b> : {_fmt(s['price'])}  ({note}){r_txt}")
+        lines.append(f"   • <b>{s['name']}</b> : {_fmt(s['price'], digits)}  ({note}){r_txt}")
     lines.append(order_line)
     return "\n".join(lines)
 
 
+# Bandes de qualité /100 : (seuil, pastille, libellé). Note de CONFLUENCE, pas une probabilité de gain.
+_SCORE_BANDS = (
+    (90, "🟢", "Signal A+ (étude prioritaire)"),
+    (75, "🟡", "Bon scénario à étudier"),
+    (60, "🟠", "Prudence"),
+    (0, "🔴", "Pas de trade proposé (observation seulement)"),
+)
+
+
+def _score_band(score: int) -> tuple[str, str]:
+    for seuil, pastille, texte in _SCORE_BANDS:
+        if score >= seuil:
+            return pastille, texte
+    return "🔴", _SCORE_BANDS[-1][2]
+
+
 def _score_line(score: int) -> str:
     """Bandeau de qualité /100 (note de CONFLUENCE mesurable, pas une promesse de gain)."""
-    if score >= 90:
-        return f"🟢 <b>{score}/100 — Signal A+</b> (étude prioritaire)"
-    if score >= 75:
-        return f"🟡 <b>{score}/100 — Bon scénario à étudier</b>"
-    if score >= 60:
-        return f"🟠 <b>{score}/100 — Prudence</b>"
-    return f"🔴 <b>{score}/100 — Pas de trade proposé</b> (observation seulement)"
+    pastille, texte = _score_band(score)
+    return f"{pastille} <b>{score}/100 — {texte}</b>"
 
 
 def _fr_when(ts: float | None = None) -> str:
@@ -194,6 +238,7 @@ def _confluence_lines(s: Setup) -> list[str]:
     session/killzone, liquidité (equal highs/lows), premium/discount. En OBSERVATION shadow :
     ces briques n'ont encore altéré ni l'entrée, ni les étoiles."""
     m = s.meta or {}
+    dg = _digits_of(s)
     out: list[str] = []
     fus = _fusion_line(m.get("fusion"))
     if fus:
@@ -212,7 +257,7 @@ def _confluence_lines(s: Setup) -> list[str]:
     if adr:
         ok = m.get("adr_tp_ok")
         note = "objectif dans l'amplitude ✅" if ok else ("objectif au-delà de l'amplitude ⚠️" if ok is False else "")
-        out.append(f"   • Amplitude moyenne du jour (ADR) : {_fmt(adr)}"
+        out.append(f"   • Amplitude moyenne du jour (ADR) : {_fmt(adr, dg)}"
                    + (f" — {note}" if note else ""))
 
     # Session / killzone (les cours les disent inutiles en swing → on les MESURE, on ne les impose pas).
@@ -227,7 +272,8 @@ def _confluence_lines(s: Setup) -> list[str]:
     if liq.get("pools"):
         cible = "sommets égaux au-dessus" if liq.get("side") == "equal_highs_above" else "creux égaux en dessous"
         beyond = " (au-delà de l'objectif)" if liq.get("beyond_tp") else ""
-        out.append(f"   • Liquidité : {liq['pools']} {cible}, le plus proche {_fmt(liq.get('nearest'))}{beyond}")
+        out.append(f"   • Liquidité : {liq['pools']} {cible}, "
+                   f"le plus proche {_fmt(liq.get('nearest'), dg)}{beyond}")
     elif liq:
         out.append("   • Liquidité : aucun sommet/creux égal repéré devant le prix")
 
@@ -258,78 +304,165 @@ def _measure_line(s: Setup) -> str:
             "aucun verdict tant que n &lt; 30 résultats mesurés.")
 
 
-def format_signal(s: Setup, auto_taken: bool = False) -> str:
-    """SIGNAL D'ÉTUDE : tout ce qu'il faut pour ÉTUDIER le plan soi-même (date, étoiles, zone, plan,
-    confluences, état des sources) — et RIEN sur l'exécution de l'EA. Une seule ligne discrète
-    signale que le robot a lui aussi un ordre sur cette zone (`auto_taken`, fourni par le runner)."""
+def _horizon_txt(m: dict) -> str:
+    """Libellé d'horizon HONNÊTE : celui recalculé sur la validité réelle si le runner l'a posé."""
+    return str(m.get("horizon_label") or m.get("horizon") or "")
+
+
+def _horizon_line(m: dict, tf: str) -> str:
+    """Ligne « horizon + unité de temps ». Le libellé porte déjà son icône (⚡ intraday, 🕐 day-trade,
+    📅 swing…) : on n'en rajoute une que s'il n'en a pas (ancien état persisté, clé de contrat nue)."""
+    h = _horizon_txt(m)
+    prefix = "" if h[:1] in ("📅", "⚡", "🕐", "🗓️") else "📅 "
+    return f"{prefix}{h} · {tf}" if h else f"📅 {tf}"
+
+
+def _order_kind_txt(m: dict) -> str:
+    return "ordre limite (repli)" if m.get("order_kind", "limit") == "limit" else "ordre stop (cassure)"
+
+
+def _pp_line(m: dict, digits: int | None) -> str:
+    """Repère PP des cours — INFORMATION, jamais un veto (aucun n mesuré à ce jour)."""
+    pp = m.get("pp") or {}
+    if pp.get("pp") is None or pp.get("side") in (None, "unknown"):
+        return ""
+    where = "au-dessus" if pp["side"] == "above" else ("en dessous" if pp["side"] == "below" else "sur")
+    lecture = ("les cours privilégient alors les ACHATS vers R1/R2" if pp["side"] == "above"
+               else "les cours privilégient alors les VENTES vers S1/S2")
+    accord = "✅ le plan va dans ce sens" if pp.get("aligned") else "⚠️ le plan va à contre-sens (info)"
+    return f"🧭 Prix {where} du PP {_fmt(pp['pp'], digits)} — {lecture}. {accord}"
+
+
+def format_signal_court(s: Setup) -> str:
+    """MESSAGE COURT (celui qui porte le clavier) : une info par ligne, aéré, lisible sur un
+    téléphone en trois secondes. Le détail part dans un SECOND message (contrat K2) — mélanger les
+    deux produisait un pavé que personne ne lit et qui repoussait les boutons hors de l'écran."""
     m = s.meta or {}
+    dg = _digits_of(s)
     score = int(m.get("score100", 0) or 0)
     n_stars = int(m.get("stars", 0) or 0)
+    pastille, texte = _score_band(score)
 
-    # Objectifs techniques compacts : "TP1 29098.29 (R1) · TP2 ... " + meilleur R:R en info
     sc = m.get("tp_scenarios") or []
-    if sc:
-        tp_txt = "🎯 " + " · ".join(
-            f"<b>{t['name']}</b> {_fmt(t['price'])} ({t.get('kind', '')})" for t in sc[:3])
-        best_r = max((t.get("r") or 0) for t in sc[:3])
-        rr_txt = f"⚖️ Objectif de référence : <b>1R</b> ({_fmt(s.tp)}, règle mesurée) · le plus loin ≈ {best_r}R (info)"
-    else:
-        tp_txt = f"🎯 Objectif : {_fmt(s.tp)}"
-        rr_txt = "⚖️ Objectif de référence : <b>1R</b> (règle mesurée)"
+    tp1 = f"{_fmt(sc[0]['price'], dg)} ({sc[0].get('kind', '')})" if len(sc) > 0 else _fmt(s.tp, dg)
+    tp2 = (f"{_fmt(sc[1]['price'], dg)} ({sc[1].get('kind', '')})" if len(sc) > 1
+           else "aucun palier au-delà")
+    best_r = max((t.get("r") or 0) for t in sc[:3]) if sc else 1.0
 
+    stars_txt = ("⭐" * n_stars + f" {n_stars}/5") if n_stars else "◽ sans étoile (0/5)"
     d1_ok = " ✅" if s.bias_d1 == s.direction else ""
-    bias_txt = f"🌍 Biais : Jour {_fr_bias(s.bias_d1)}{d1_ok} · 4h {_fr_bias(s.bias_h4)}"
-
-    cur, dist, status = m.get("cur_price"), m.get("dist_atr"), m.get("status", "")
-    ctx_now = (f"📍 Prix : {_fmt(cur)} → <b>{status}</b> (entrée à {dist}·ATR)\n"
-               if cur is not None else "")
-
-    news = m.get("news") or {}
-    news_txt = f"{_news_line(news)}\n" if news else ""
-    warn = []
-    if m.get("abnormal_candle"):
-        warn.append("⚠️ bougie anormale (gros pic = piège possible)")
-    if m.get("adr_tp_ok") is False:
-        warn.append("⚠️ objectif au-delà de l'amplitude moyenne du jour")
-    warn_txt = ("\n".join(warn) + "\n") if warn else ""
-
-    horizon = m.get("horizon")
-    horizon_txt = f" · {horizon}" if horizon else ""
-    order_kind = "ordre limite (repli)" if m.get("order_kind", "limit") == "limit" else "ordre stop (cassure)"
-    conf = _confluence_lines(s)
-    conf_txt = ("\n".join(conf) + "\n") if conf else ""
-    # UNE ligne discrète, et seulement si l'EA travaille aussi cette zone. Aucun discours d'exécution.
-    auto_txt = "🤖 OMNI a aussi un ordre sur cette zone.\n" if auto_taken else ""
     return (
         f"{_banner(n_stars)}"
         f"📡 <b>SIGNAL D'ÉTUDE</b> · {_fr_when()}\n"
-        f"{_quality_line(n_stars)}\n"
-        f"{_score_line(score)}\n"
-        f"📈 <b>{s.symbol}</b> · {_fr_dir(s.direction)} · {s.tf}{horizon_txt}\n"
-        f"🧱 Zone : {_fr_zone(s.kind, s.pd_side)}\n"
-        f"💰 Entrée : <b>{_fmt(s.entry)}</b> — {order_kind}\n"
-        f"🛑 Stop : <b>{_fmt(s.sl)}</b>\n"
-        f"{tp_txt}\n"
-        f"{rr_txt}\n"
-        f"{bias_txt}\n"
-        f"{ctx_now}"
-        f"{conf_txt}"
-        f"{news_txt}{warn_txt}"
-        f"{_measure_line(s)}\n"
-        f"{_sources_line(m.get('source_status'))}\n"
-        f"{auto_txt}"
+        f"\n"
+        f"📈 <b>{s.symbol}</b>\n"
+        f"{_fr_dir(s.direction)}\n"
+        f"\n"
+        f"💰 Entrée : <b>{_fmt(s.entry, dg)}</b>\n"
+        f"🛑 Stop : <b>{_fmt(s.sl, dg)}</b>\n"
+        f"🎯 TP1 : {tp1}\n"
+        f"🎯 TP2 : {tp2}\n"
+        f"⚖️ Risque/Rendement : <b>1R</b> visé sur le plan · palier le plus loin ≈ {best_r}R\n"
+        f"\n"
+        f"🔥 {pastille} <b>{score}/100</b> — {texte}\n"
+        f"{stars_txt}\n"
+        f"{_horizon_line(m, s.tf)}\n"
+        f"🌍 Biais Jour {_fr_bias(s.bias_d1)}{d1_ok} · 4h {_fr_bias(s.bias_h4)}\n"
+        f"\n"
         f"{TAG}")
 
 
-def format_trade(row: dict, pivots: dict | None = None, scenarios: list | None = None) -> str:
+def _section(title: str, lines: list[str]) -> str:
+    body = [ln for ln in lines if ln]
+    return (f"<b>{title}</b>\n" + "\n".join(body)) if body else ""
+
+
+def format_signal_detail(s: Setup, auto_taken: bool = False) -> str:
+    """MESSAGE DÉTAILLÉ (sans clavier) : le dossier complet du plan, en sections courtes séparées
+    par une ligne vide. Français professionnel : aucune définition pour débutant, aucun remplissage.
+    Il décrit un PLAN — jamais une exécution. Une seule ligne discrète dit que le robot travaille
+    aussi cette zone (`auto_taken`, fourni par le runner)."""
+    m = s.meta or {}
+    dg = _digits_of(s)
+    score = int(m.get("score100", 0) or 0)
+    n_stars = int(m.get("stars", 0) or 0)
+    cur, dist, status = m.get("cur_price"), m.get("dist_atr"), m.get("status", "")
+
+    _h = _horizon_txt(m)
+    plan = _section("LE PLAN", [
+        f"{_fr_dir(s.direction)} · {s.tf}" + (f" · {_h}" if _h else ""),
+        f"🧱 Zone : {_fr_zone(s.kind, s.pd_side)}",
+        f"💰 Entrée : <b>{_fmt(s.entry, dg)}</b> — {_order_kind_txt(m)}",
+        f"🛑 Stop : <b>{_fmt(s.sl, dg)}</b>",
+        f"🎯 Objectif de référence : <b>{_fmt(s.tp, dg)}</b> (1R fixe, règle mesurée)",
+        (f"📍 Prix : {_fmt(cur, dg)} → <b>{status}</b> (entrée à {dist}·ATR)"
+         if cur is not None else ""),
+    ])
+
+    sc = m.get("tp_scenarios") or []
+    paliers_lines = []
+    for t in sc[:3]:
+        k = t.get("kind", "")
+        note = ("objectif 1R du plan" if k == "1R"
+                else (f"résistance {k}" if k.startswith("R") else f"support {k}"))
+        r = t.get("r")
+        paliers_lines.append(f"   • <b>{t['name']}</b> : {_fmt(t['price'], dg)} ({note})"
+                             + (f" · ≈{r}R" if r is not None else ""))
+    paliers_lines.append(_pivots_block(m.get("pivots"), dg, m.get("pivots_period", "")))
+    paliers_lines.append(_pp_line(m, dg))
+    # UNE seule ligne de légende, et une seule fois : elle vaut pour tout le bloc. Inutile de la
+    # servir quand il n'y a aucun palier à lire (pivots absents) — ce serait du remplissage.
+    if any(paliers_lines):
+        paliers_lines.append("ℹ️ Ces paliers sont des repères de lecture. Le plan, lui, vise 1R fixe.")
+    paliers = _section("LES PALIERS", paliers_lines)
+
+    confluences = _section("LES CONFLUENCES", _confluence_lines(s))
+
+    d1_ok = " ✅" if s.bias_d1 == s.direction else ""
+    sess = m.get("session_course") or {}
+    warn = []
+    if m.get("abnormal_candle"):
+        warn.append("⚠️ Bougie anormale (pic d'amplitude) — piège possible.")
+    if m.get("adr_tp_ok") is False:
+        warn.append("⚠️ Objectif au-delà de l'amplitude quotidienne moyenne.")
+    contexte = _section("LE CONTEXTE", [
+        f"🌍 Biais : Jour {_fr_bias(s.bias_d1)}{d1_ok} · 4h {_fr_bias(s.bias_h4)}",
+        _sources_line(m.get("source_status")),
+        _news_line(m.get("news")) if m.get("news") else "",
+        f"🕐 Séance : {sess.get('label')}" if sess.get("label") else "",
+        *warn,
+    ])
+
+    mesure = _section("EN MESURE", [
+        _measure_line(s),
+        "🤖 OMNI a aussi un ordre sur cette zone." if auto_taken else "",
+    ])
+
+    entete = (f"{_banner(n_stars)}"
+              f"📡 <b>SIGNAL D'ÉTUDE · {s.symbol}</b> · {_fr_when()}\n"
+              f"{_quality_line(n_stars)}\n"
+              f"{_score_line(score)}")
+    blocs = [entete, plan, paliers, confluences, contexte, mesure, TAG]
+    return "\n\n".join(b for b in blocs if b)
+
+
+def format_signal(s: Setup, auto_taken: bool = False) -> str:
+    """Compatibilité : le message unique historique = le message DÉTAILLÉ. Le runner envoie
+    désormais court PUIS détail (contrat K2) ; ce point d'entrée reste pour les appelants existants."""
+    return format_signal_detail(s, auto_taken=auto_taken)
+
+
+def format_trade(row: dict, pivots: dict | None = None, scenarios: list | None = None,
+                 pivots_period: str = "") -> str:
     d = (row.get("dir") or "").upper()
     arrow = "🟢 ACHAT" if d in ("BUY", "1", "LONG") else ("🔴 VENTE" if d in ("SELL", "-1", "SHORT") else d)
+    dg = _digits_for_symbol(row.get("symbol"))
     return (
         f"✅ <b>TRADE EXÉCUTÉ sur la DÉMO · {row.get('symbol')}</b>\n{arrow}\n"
-        f"   • Entrée : {_fmt(row.get('entry'))}\n"
-        f"   • Stop de protection (SL) : {_fmt(row.get('sl'))}\n"
-        f"{_tp_block(scenarios, row.get('tp'))}\n"
-        f"{_pivots_block(pivots)}\n"
+        f"   • Entrée : {_fmt(row.get('entry'), dg)}\n"
+        f"   • Stop de protection (SL) : {_fmt(row.get('sl'), dg)}\n"
+        f"{_tp_block(scenarios, row.get('tp'), dg)}\n"
+        f"{_pivots_block(pivots, dg, pivots_period)}\n"
         f"   • Taille (lot) : {_fmt(row.get('lot'))} · risque {_fmt(row.get('risk_pct'))}%\n"
         f"🧪 Démo uniquement — exécution mesurée.")
 
@@ -381,11 +514,13 @@ _OTYPE_FR = {
 def format_order_placed(row: dict, otype: str) -> str:
     """FLUX EXÉCUTÉ : un vrai ordre (LIMITE ou STOP) vient d'être posé sur la démo. Notifié 1× à la pose."""
     label = _OTYPE_FR.get(otype, f"ordre {otype}")
+    dg = _digits_for_symbol(row.get("symbol"))
     return (f"📌 <b>ORDRE PLACÉ sur la DÉMO · {row.get('symbol')}</b>\n"
             f"{label}\n"
-            f"   • En attente à : <b>{_fmt(row.get('entry'))}</b>\n"
-            f"   • Stop (SL) : {_fmt(row.get('sl'))} · Objectif (TP) : {_fmt(row.get('tp'))} · lot {_fmt(row.get('lot'))}\n"
-            f"⏳ Il se déclenchera quand le prix vient toucher {_fmt(row.get('entry'))}. "
+            f"   • En attente à : <b>{_fmt(row.get('entry'), dg)}</b>\n"
+            f"   • Stop (SL) : {_fmt(row.get('sl'), dg)} · Objectif (TP) : {_fmt(row.get('tp'), dg)}"
+            f" · lot {_fmt(row.get('lot'))}\n"
+            f"⏳ Il se déclenchera quand le prix vient toucher {_fmt(row.get('entry'), dg)}. "
             f"Tu recevras « ✅ TRADE EXÉCUTÉ » au remplissage.")
 
 

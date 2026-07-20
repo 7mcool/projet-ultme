@@ -63,6 +63,34 @@ def evaluate_zone(zday_loss_pct: float | None, zday_profit_pct: float | None, zs
     return False, ""
 
 
+def evaluate_horizon(tf: str, open_count: int, caps: dict[str, int] | None) -> tuple[bool, str]:
+    """Plafond de signaux SUIVIS par horizon (swing H4 / day H1 / intraday M15). (bloqué, raison).
+
+    POURQUOI : les trois flux partagent UN seul compte. Sans plafond propre, l'intraday — qui produit
+    mécaniquement le plus de setups — occuperait toute l'exposition et rendrait la mesure du swing
+    illisible. Le plafond ne SUPPRIME rien : le setup reste cartographié, persisté et mesuré ; seule
+    la pose d'un ordre est retenue (même doctrine que les autres portes compte).
+    Cap absent ou <= 0 = OBSERVATION seule (aucune porte), fidèle à la règle d'or."""
+    cap = int((caps or {}).get(str(tf).upper(), 0) or 0)
+    if cap > 0 and open_count >= cap:
+        return True, "BLOCK_HORIZON_CAP"
+    return False, ""
+
+
+def horizon_risk_pct(base_pct: float, tf: str, mults: dict[str, float] | None) -> float:
+    """Risque final d'un setup selon son horizon (H4 plein, H1/M15 réduits).
+
+    Un horizon inconnu garde le risque de base : on ne devine pas un multiplicateur, et on ne
+    fabrique pas non plus un sur-risque silencieux. Le multiplicateur est borné à 1.0 — moduler
+    le risque À LA HAUSSE est mesuré perdant (charte)."""
+    try:
+        m = float((mults or {}).get(str(tf).upper(), 1.0))
+    except (TypeError, ValueError):
+        m = 1.0
+    m = max(0.0, min(1.0, m))
+    return round(base_pct * m, 4)
+
+
 def suggested_risk_pct(base_pct: float, winstreak: int) -> float:
     """Réduit le risque après une série gagnante (0.85→0.5→0.25). Jamais à la hausse sur conviction."""
     if winstreak >= 4:

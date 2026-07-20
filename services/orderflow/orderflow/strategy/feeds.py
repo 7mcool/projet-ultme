@@ -59,7 +59,10 @@ def write_feeds(bridge_dir: str, symbol: str, bias: Bias, setups: list[Setup],
     seen: set[str] = set()
     uniq = [s for s in setups if not (s.zone_id in seen or seen.add(s.zone_id))]   # dedup défensif par setup_id
     generated_ts = int(time.time() * 1000)
-    lines = [poi_line(s, generated_ts, expiry_ts, block=block_reason) for s in uniq]
+    # Le blocage COMPTE prime ; sinon on transmet celui du setup (ex. plafond par horizon). L'EA ne
+    # pose donc pas un ordre qu'un garde-fou d'horizon retient, sans qu'on perde la mesure du setup.
+    lines = [poi_line(s, generated_ts, expiry_ts, block=(block_reason or s.guard_reason or ""))
+             for s in uniq]
     sig = _poi_signature(lines)
     now = time.time()
     if (_last_poi_sig.get(symbol) == sig

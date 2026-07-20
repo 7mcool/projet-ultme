@@ -83,6 +83,25 @@ def shadow_menu() -> InlineKeyboardMarkup:
     return b.as_markup()
 
 
+def sources_menu(can_refresh: bool = False) -> InlineKeyboardMarkup:
+    """Vue 🩺 Santé des sources. Le bouton TC (contrat K3) n'est offert qu'aux admins."""
+    b = InlineKeyboardBuilder()
+    if can_refresh:
+        b.button(text="🔄 Rafraîchir TC", callback_data="src:tc_refresh")
+    b.button(text="⬅️ Retour au menu", callback_data="menu:main")
+    b.adjust(1)
+    return b.as_markup()
+
+
+def sources_back() -> InlineKeyboardMarkup:
+    """Après une demande de rafraîchissement TC : revenir au relevé ou au menu."""
+    b = InlineKeyboardBuilder()
+    b.button(text="🩺 Revoir les sources", callback_data="view:sources")
+    b.button(text="⬅️ Retour au menu", callback_data="menu:main")
+    b.adjust(1)
+    return b.as_markup()
+
+
 def back_menu(target: str = "menu:main") -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     b.button(text="⬅️ Retour au menu", callback_data=target)

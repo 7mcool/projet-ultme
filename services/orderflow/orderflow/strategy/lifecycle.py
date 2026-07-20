@@ -61,7 +61,10 @@ def note_new(state: dict, setup, now_ts: float, cur_price=None) -> None:
         "symbol": setup.symbol, "dir": setup.direction, "entry": setup.entry,
         "sl": setup.sl, "tp": setup.tp, "tp1": tp1,
         "announced_ts": now_ts, "last_seen_ts": now_ts, "expiry_ts": expiry_ts,
-        "horizon": m.get("horizon", ""), "tp1_hit": bool(already), "stars": int(m.get("stars", 0) or 0),
+        # On mémorise le LIBELLÉ humain (« 📅 swing (~2 jours) ») : c'est lui que le message de
+        # clôture réaffiche. meta["horizon"] est devenu la clé de contrat ("swing"/"day"/"intraday").
+        "horizon": m.get("horizon_label") or m.get("horizon", ""),
+        "tp1_hit": bool(already), "stars": int(m.get("stars", 0) or 0),
     }
 
 

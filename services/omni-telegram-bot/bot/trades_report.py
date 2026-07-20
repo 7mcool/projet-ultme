@@ -87,13 +87,16 @@ def render(pos: dict, acct: dict, fresh: bool | None = None, realized: dict | No
     if fresh is None:
         fresh = mt5_bridge.positions_fresh(pos)
 
-    lines = ["📋 <b>Tes trades &amp; ton compte</b>\n"]
+    # AÉRATION (demande utilisateur 20/07 : « c'est trop collé ») : une ligne VIDE avant
+    # chaque titre de section ET après, pour que l'œil trouve les blocs sans les lire.
+    lines = ["📋 <b>Tes trades &amp; ton compte</b>", ""]
     if not positions and not pendings:
         lines.append("Aucune position ouverte, aucun ordre en attente.")
         if not fresh:
-            lines.append("⚠️ Et attention : la photo des positions n'est PAS fraîche "
-                         "(l'EA n'a rien exporté depuis plus de deux minutes) — ce « rien » "
-                         "peut être un silence, pas une vérité.")
+            lines += ["",
+                      "⚠️ Et attention : la photo des positions n'est PAS fraîche "
+                      "(l'EA n'a rien exporté depuis plus de deux minutes) — ce « rien » "
+                      "peut être un silence, pas une vérité."]
     elif not fresh:
         lines.append("⚠️ <b>Photo PAS fraîche</b> (l'EA n'a rien exporté depuis plus de deux "
                      "minutes) : ce qui suit peut être périmé, vérifie dans /trading.")
@@ -105,7 +108,7 @@ def render(pos: dict, acct: dict, fresh: bool | None = None, realized: dict | No
             continue
         subtotal = sum(_num(p.get("profit"), 0.0) or 0.0 for p in group)
         total_all += subtotal
-        lines.append(f"\n{title} — {len(group)} position(s), {_money(subtotal)}")
+        lines += ["", f"{title} — {len(group)} position(s), {_money(subtotal)}", ""]
         lines.extend(_pos_line(p) for p in group)
 
     unknown = [p for p in positions
@@ -113,14 +116,16 @@ def render(pos: dict, acct: dict, fresh: bool | None = None, realized: dict | No
     if unknown:
         subtotal = sum(_num(p.get("profit"), 0.0) or 0.0 for p in unknown)
         total_all += subtotal
-        lines.append(f"\n❔ <b>ORIGINE INCONNUE</b> — {len(unknown)} position(s), {_money(subtotal)}")
+        lines += ["",
+                  f"❔ <b>ORIGINE INCONNUE</b> — {len(unknown)} position(s), {_money(subtotal)}",
+                  ""]
         lines.extend(_pos_line(p) for p in unknown)
 
     if positions:
-        lines.append(f"\n<b>Total flottant : {_money(total_all)}</b> "
-                     "<i>(non réalisé — il bouge tant que c'est ouvert)</i>")
+        lines += ["", f"<b>Total flottant : {_money(total_all)}</b> "
+                      "<i>(non réalisé — il bouge tant que c'est ouvert)</i>"]
 
-    lines.append("\n⏳ <b>EN ATTENTE</b>")
+    lines += ["", "⏳ <b>EN ATTENTE</b>", ""]
     if pendings:
         for o in pendings:
             tag = {"AUTO": "🤖", "MANUEL": "✋", "LEGACY": "🕰"}.get(
@@ -134,7 +139,7 @@ def render(pos: dict, acct: dict, fresh: bool | None = None, realized: dict | No
     else:
         lines.append("Aucun ordre limite en attente.")
 
-    lines.append("\n💼 <b>COMPTE</b>")
+    lines += ["", "💼 <b>COMPTE</b>", ""]
     if acct.get("equity") or acct.get("balance"):
         lines.append(f"• Équité {_pct(acct.get('equity'))} $ · solde {_pct(acct.get('balance'))} $")
         gain = _num(acct.get("zday_profit"), 0.0) or 0.0
@@ -151,7 +156,7 @@ def render(pos: dict, acct: dict, fresh: bool | None = None, realized: dict | No
         lines.append(f"• Réalisé du jour (journal) : {int(n)} trade(s) fermé(s), "
                      f"{_money(realized.get('pnl'))}")
 
-    lines.append("\n<i>Compte démo. Les chiffres viennent de l'EA, pas d'une estimation.</i>")
+    lines += ["", "<i>Compte démo. Les chiffres viennent de l'EA, pas d'une estimation.</i>"]
     return "\n".join(lines)
 
 

@@ -13,6 +13,29 @@ WELCOME = (
 # En-tête du menu (Telegram exige un texte avec un clavier : autant qu'il soit sobre).
 MENU_TITLE = "🧭 <b>OMNI</b> — poste de commande"
 
+# Les TROIS horizons réellement exécutés (contrat K5) — même méthode, trois unités de temps
+# de cartographie. Version HTML (messages non échappés) + version texte (rendus passés à esc()).
+HORIZONS = (
+    "<b>Trois horizons en parallèle</b>\n\n"
+    "• <b>Swing</b> — zones H4 : le flux de fond, quelques opportunités par semaine.\n"
+    "• <b>Day trading</b> — zones H1 : les opportunités de la journée.\n"
+    "• <b>Intraday</b> — zones M15 : les réactions courtes, surtout en killzone.\n\n"
+    "Même méthode pour les trois : biais D1→H4, zone fraîche du bon côté, entrée limite, "
+    "stop structurel, objectif 1R, risque identique."
+)
+
+HORIZONS_PLAIN = (
+    "— ⏱️ LES TROIS HORIZONS EXÉCUTÉS —\n"
+    "\n"
+    "• Swing (zones H4) : le flux de fond, quelques opportunités par semaine.\n"
+    "• Day trading (zones H1) : les opportunités de la journée.\n"
+    "• Intraday (zones M15) : les réactions courtes, surtout en killzone.\n"
+    "\n"
+    "Même méthode pour les trois : biais D1→H4, zone fraîche du bon côté, entrée\n"
+    "limite, stop structurel, objectif 1R, risque identique. Chaque horizon est\n"
+    "mesuré SÉPARÉMENT — aucun ne bénéficie du résultat d'un autre."
+)
+
 HELP = (
     "<b>Aide</b>\n\n"
     "<b>Commandes</b>\n"
@@ -34,6 +57,7 @@ HELP = (
     "/settings — mes preferences\n"
     "/vocal — le brief du jour en audio (raconté, sans chiffres)\n"
     "/help — cette aide\n\n"
+    + HORIZONS + "\n\n"
     "<b>Bon a savoir</b>\n"
     "• L'IA <b>explique et propose</b>, elle n'ouvre/ne ferme jamais un trade toute seule — "
     "et elle voit l'état live OMNI à chaque message.\n"

@@ -76,6 +76,18 @@ def test_render_tolerates_garbage_fields():
     assert "ORIGINE INCONNUE" in txt and "?" in txt
 
 
+def test_render_is_aerated_between_sections():
+    """Demande utilisateur 20/07 : « c'est trop collé » — une ligne VIDE encadre chaque section."""
+    txt = trades_report.render(POS, parse_acct(ACCT), fresh=True)
+    for marker in ("🤖 <b>AUTO", "✋ <b>MANUEL", "🕰 <b>ANCIEN", "⏳ <b>EN ATTENTE", "💼 <b>COMPTE"):
+        idx = txt.index(marker)
+        before = txt[:idx]
+        assert before.endswith("\n\n"), f"pas de ligne vide avant {marker}"
+        after = txt[idx:].split("\n", 1)[1]
+        assert after.startswith("\n"), f"pas de ligne vide après {marker}"
+    assert not txt.endswith("\n")
+
+
 # --- heures du créneau « rappel trades » ----------------------------------------------------
 
 def test_trades_report_hours_bounds_exist():

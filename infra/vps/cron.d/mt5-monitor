@@ -1,0 +1,21 @@
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# /etc/cron.d/mt5-monitor — version corrigee du 2026-07-20.
+#
+# Retire par rapport a l'ancienne version :
+#   - les 8 lignes digest_html / digest_shadow (daily, weekly, monthly, yearly x 2) : elles
+#     produisaient 2 a 8 mails par jour, dont deux a la meme seconde parlant du meme matin,
+#     l'un lisant forward_trades (ancien flux) et l'autre omni_setups. Un seul mail les
+#     remplace : /etc/cron.d/mt5-omni-mail (digest_mail.py, 07:10 UTC), bilans hebdo et
+#     mensuel devenus des sections.
+#   - les deux lignes cron_summary (15 7 / 15 19) : elles faisaient doublon avec
+#     /etc/cron.d/mt5-omni-reports (30 6 / 30 18), soit deux fois le meme resume.
+#
+# Corrige : mt5_watchdog.sh passe desormais par cron_notify.sh. Il tournait nu, donc un echec
+# du watchdog lui-meme (le script qui doit relancer MT5) etait totalement muet.
+
+# Surveillance MT5 + IA/news, toutes les 5 min. Telegram seulement en cas d'erreur.
+*/5 * * * * root /opt/mt5-monitor/cron_notify.sh monitor.sh /opt/mt5-monitor/monitor.sh >> /var/log/mt5-monitor.log 2>&1
+
+# Chien de garde du terminal MT5 (crash / deadlock -> redemarrage + Telegram).
+*/5 * * * * root /opt/mt5-monitor/cron_notify.sh mt5_watchdog.sh /opt/mt5-monitor/mt5_watchdog.sh >> /var/log/mt5-watchdog.log 2>&1
