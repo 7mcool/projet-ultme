@@ -1,5 +1,35 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-21 (~12h50 UTC) : JE ME SUIS TROMPÉ SUR TES DEUX PERTES USDCHF — elles ont coûté UNE unité de risque, pas deux.** (mesure sur les événements réels de l'EA + la base ; rien n'est encore déployé)
+> - **Le partage de risque entre jumeaux FONCTIONNE.** Les deux jambes d'une idée (A repli + B cassure)
+>   portent un risque **rigoureusement égal dans 14 idées sur 18**, chacune à la **moitié** (0,5 ×
+>   le multiplicateur d'horizon H4 1,0 / H1 0,6 / M15 0,4). Tes 2 pertes USDCHF : **0,12 % par jambe**
+>   là où un setup seul en porte 0,24 % → **une unité risquée, perdue une fois** (−24,06 $).
+> - **Ce que tu voyais est un défaut d'AFFICHAGE.** Chaque jambe est journalisée « −1,00R », donc une
+>   idée qui perd une unité s'affiche **« −2R »**. C'est ce qui t'a alarmé — et je te l'ai répété à tort.
+>   Sur tout l'historique : **+0,58R affiché** contre **−0,41R** une fois chaque idée comptée pour ce
+>   qu'elle a vraiment risqué. Les **dollars sont justes** : +7,16 $ sur 24 idées closes.
+> - **L'audit qui annonçait « risque doublé, 3 paires sur 5 » était FAUX**, et sa contre-enquête aussi :
+>   les deux comparaient une jambe de jumeau à un setup solo d'un **autre horizon**, sans le multiplicateur.
+> - **Un seul vrai doublement de risque, et il ne vient pas des jumeaux** : `BTCUSDm:M15:FVG:65302.39`
+>   ouvert **deux fois en scénario A** sur la même clé `ZL:M15:09961C57` (01h56 et 02h15) — 0,227 %
+>   contre 0,118 % pour l'idée BTC voisine. La garde « déjà une position sur cette zone » n'a pas tenu.
+>   1 cas sur 31 positions, **et il a gagné** (+22,80 $) : c'est ce qui l'a rendu invisible.
+> - **Défaut réel confirmé n°2** : l'annulation du jumeau ne se déclenche **jamais** (0 sur 18 idées).
+>   Cause certaine, lue dans le code : le contrôle est placé **après** `ZX_HasPendingSym` — quand une
+>   jambe se remplit, l'autre a déjà son ordre en attente, donc la ligne n'est jamais atteinte ; et
+>   elle annulerait de toute façon **l'ordre de la jambe remplie** au lieu du sien.
+> - **Défaut réel confirmé n°3** : 4 idées sur 18 ont des **jambes inégales** (pire cas ETHUSD : A posé
+>   seul à 0,42 % puis B à 0,18 % → 1,5 unité). Quand une jambe est posée **avant** que l'autre existe,
+>   elle part à taille pleine et son ordre **n'est jamais redimensionné**.
+> - **Remarques traitées cette heure** : « pyramide de lots » → **EXPLIQUÉE** (les cours l'enseignent
+>   — DEEP_ALTI_SUPPORTS IV.8 — mais comme une **2ᵉ position après sécurisation au point mort**, jamais
+>   un multiplicateur ; et sa séquence exige point mort + sortie partielle, deux briques déjà mesurées
+>   perdantes ici) ; « les trades perdants ne sont pas corrigés » → **EN COURS** (c'est exact).
+> - **Ordre des corrections à venir** : R pondéré par idée → garde anti-réentrée sur la même clé de
+>   zone → annulation du jumeau → partage de risque quand une jambe est posée seule.
+
+
 > **>>> 2026-07-21 (~11h20 UTC) : LES 3 DERNIÈRES REMARQUES ROUVERTES SONT TRAITÉES — pause par actif, messages vocaux, statuts individuels.** (439 tests cerveau + bot verts, déployé en fenêtre de maintenance)
 > - **PAUSE PAR ACTIF après une perte** (ta remarque « encore perdu sur USDCHF, c'est un problème
 >   profond ») : un stop touché met **cet instrument** en pause 60 min (4 h après 2 pertes d'affilée) ;
