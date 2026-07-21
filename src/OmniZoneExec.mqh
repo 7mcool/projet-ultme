@@ -1643,6 +1643,7 @@ void TG_ExportPositions()
    // Les champs AJOUTES le sont toujours EN FIN de ligne : le bot lit par index, inserer au milieu
    // casserait silencieusement son parseur.
    double floatPnl=0.0;
+   double eqNow=AccountInfoDouble(ACCOUNT_EQUITY);   // pour exprimer le risque de chaque position en %
    for(int i=PositionsTotal()-1;i>=0;i--)
    {
       ulong tk=PositionGetTicket(i); if(tk==0) continue;
@@ -1658,10 +1659,21 @@ void TG_ExportPositions()
       // On neutralise ';' et retours ligne, sinon le commentaire decalerait les colonnes du bot.
       string cmt=PositionGetString(POSITION_COMMENT);
       StringReplace(cmt,";","/"); StringReplace(cmt,"\n"," "); StringReplace(cmt,"\r"," ");
-      FileWriteString(h,StringFormat("P;%I64u;%s;%s;%.2f;%s;%s;%s;%.2f;%s;%I64d;%s\n",tk,sym,isBuy?"BUY":"SELL",
+      // RISQUE REEL DE LA POSITION, en % d'equite (21/07). Ajoute en 13e colonne, a la FIN, pour ne
+      // decaler aucun lecteur existant. Pourquoi l'EA et pas le cerveau : lui seul connait la valeur
+      // du point du broker (OrderCalcProfit). Cote Python on ne pouvait que la DEVINER — donc mentir.
+      // Sert a mesurer en shadow le cumul de risque par actif ET par sens (le vrai empilement).
+      double posRisk=0.0;
+      double pOpen=PositionGetDouble(POSITION_PRICE_OPEN), pSl=PositionGetDouble(POSITION_SL);
+      if(pSl>0.0 && eqNow>0.0)
+      {
+         double lpl=ZX_LossPerLot(sym,isBuy?1:-1,pOpen,pSl);
+         if(lpl>0.0) posRisk=lpl*PositionGetDouble(POSITION_VOLUME)/eqNow*100.0;
+      }
+      FileWriteString(h,StringFormat("P;%I64u;%s;%s;%.2f;%s;%s;%s;%.2f;%s;%I64d;%s;%.4f\n",tk,sym,isBuy?"BUY":"SELL",
          PositionGetDouble(POSITION_VOLUME),DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN),d),
          DoubleToString(PositionGetDouble(POSITION_SL),d),DoubleToString(PositionGetDouble(POSITION_TP),d),
-         pnl,org,(long)PositionGetInteger(POSITION_TIME),cmt));
+         pnl,org,(long)PositionGetInteger(POSITION_TIME),cmt,posRisk));
    }
    // Photo compte prise au meme instant que les positions ci-dessus (le rappel matinal doit pouvoir
    // dire equity/balance/flottant sans recouper un autre fichier ecrit a une autre seconde).

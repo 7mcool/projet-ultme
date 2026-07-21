@@ -686,6 +686,73 @@ def _horizon_open_count(state: dict, tf: str) -> int:
     return int(_POS_TF_CACHE[1].get(want, 0))
 
 
+def _risque_ouvert_par_sens(symbol: str) -> dict[str, float]:
+    """Risque (% d'équité) déjà porté par les POSITIONS OUVERTES de ce symbole, par sens.
+
+    Lit TG_POS.txt, écrit par l'EA : `P;ticket;symbole;BUY|SELL;lot;entrée;sl;tp;…`. Le risque
+    d'une position vaut |entrée−SL| × lot ramené à l'équité — on le reconstruit à partir du P&L
+    flottant quand c'est possible, sinon on rend 0 (jamais une valeur inventée).
+    Fichier absent/illisible → {} : on n'annote rien plutôt que de mentir."""
+    out: dict[str, float] = {"long": 0.0, "short": 0.0}
+    try:
+        chemin = os.path.join(settings.crypto_bridge_dir, "TG_POS.txt")
+        with open(chemin, "r", encoding="utf-8", errors="ignore") as f:
+            lignes = f.read().splitlines()
+    except OSError:
+        return out
+    for l in lignes:
+        p = l.split(";")
+        # `P;ticket;symbole;BUY|SELL;lot;entrée;sl;tp;pnl;origine;heure;commentaire;RISQUE%`
+        # La 13e colonne est écrite par l'EA (lui seul connaît la valeur du point du broker). Si
+        # elle manque — EA pas encore recompilé — on rend 0 : on n'annote rien plutôt que de deviner.
+        if not p or p[0] != "P" or len(p) < 13 or p[2] != symbol:
+            continue
+        try:
+            risque = float(p[12])
+        except ValueError:
+            continue
+        if risque <= 0:
+            continue
+        out["long" if p[3].upper().startswith("B") else "short"] += risque
+    return out
+
+
+def _annoter_plafond_shadow(symbol: str, setups: list) -> None:
+    """OBSERVATION du plafond « risque cumulé par actif ET par sens » — NE BLOQUE RIEN.
+
+    POURQUOI (21/07) : le vrai empilement n'est pas le jumeau A/B (qui partage son risque), c'est
+    DEUX IDÉES DIFFÉRENTES sur le même actif, même sens, horizons différents, chacune à taille
+    pleine. Vu en direct : AUDUSD long M15 (0,2740 %) + H1 (0,4196 %) ouverts la MÊME MINUTE =
+    0,6936 % sur un seul actif, net −13,67 $.
+    Les cours ne chiffrent AUCUN plafond de positions simultanées — ils disent seulement de
+    « préférer des actifs à corrélation nulle » (DEEP_SMART_MONEY_CONCEPTS.md:540-542). Poser une
+    porte serait donc inventer une règle : décision de l'utilisateur = MESURER D'ABORD.
+    On annote donc ce que le plafond AURAIT changé, sans rien empêcher, pour pouvoir trancher
+    sur des chiffres dans quelques semaines."""
+    seuil = float(getattr(settings, "strategy_cap_symbole_sens_pct", 0.50) or 0.0)
+    if seuil <= 0 or not setups:
+        return
+    deja = _risque_ouvert_par_sens(symbol)
+    cumul = dict(deja)
+    # ORDRE DE PRIORITÉ = celui des cours : top-down. L'unité de temps SUPÉRIEURE sert la première,
+    # donc c'est le flux le plus court qui serait refusé en cas de dépassement — jamais l'inverse.
+    # (Second critère : le zone_id, pour que la mesure soit strictement reproductible.)
+    rang = {"H4": 0, "H1": 1, "M15": 2}
+    for s in sorted(setups, key=lambda x: (rang.get(str(x.tf).upper(), 9), str(x.zone_id))):
+        sens = "long" if str(s.direction) == "long" else "short"
+        avant = cumul.get(sens, 0.0)
+        risque = float(getattr(s, "risk_pct", 0.0) or 0.0)
+        cumul[sens] = avant + risque
+        if getattr(s, "meta", None) is None:
+            s.meta = {}
+        s.meta["cap_ss_seuil_pct"] = seuil
+        s.meta["cap_ss_deja_ouvert_pct"] = round(deja.get(sens, 0.0), 4)
+        s.meta["cap_ss_cumul_pct"] = round(cumul[sens], 4)
+        # « Ce setup aurait-il été refusé par un plafond 0,50 % par actif+sens ? » — observation pure.
+        s.meta["cap_ss_aurait_refuse"] = bool(avant + risque > seuil)
+        s.meta["cap_ss_depassement_pct"] = round(max(0.0, avant + risque - seuil), 4)
+
+
 def _symbols() -> list[str]:
     if settings.strategy_symbols.strip():
         return [s.strip() for s in settings.strategy_symbols.replace(";", ",").split(",") if s.strip()]
@@ -931,6 +998,9 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             )
 
     _appliquer_gardes(setups)
+    # Observation du plafond « risque par actif ET par sens » — annote, ne retient rien (cf. sa
+    # docstring : décision utilisateur du 21/07 = mesurer avant d'envisager une porte).
+    _annoter_plafond_shadow(symbol, setups)
     # STABILITÉ DES ORDRES (anti-churn) : on met en cache chaque setup armé, et on écrit le POI depuis l'UNION
     # = setups du tour + setups cachés encore ACTIFS dans le cycle de vie (dans `state`) mais absents ce tour
     # (confirmation order-flow qui clignote). Ainsi l'ordre reste posé tant que le signal vit → plus de re-pose.

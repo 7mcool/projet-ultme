@@ -158,6 +158,18 @@ class Settings(BaseSettings):
     strategy_cluster_max_positions: int = 4    # positions + pending zone simultanés ; shadow continue à observer toutes les autres.
     strategy_max_aggregate_r: float = 4.0      # somme des risques en % (miroir ZoneMaxAggregateRiskPct).
 
+    # --- PLAFOND « risque cumulé par ACTIF ET par SENS » — EN OBSERVATION, ne bloque RIEN ---
+    # Le vrai empilement mesuré le 21/07 n'est pas le jumeau A/B (qui partage son risque) : ce sont
+    # DEUX IDÉES DIFFÉRENTES sur le même actif, même sens, horizons différents, chacune à taille
+    # pleine. Cas réel : AUDUSD long M15 (0,2740 %) + H1 (0,4196 %) ouverts la MÊME MINUTE =
+    # 0,6936 % sur un seul actif, net −13,67 $.
+    # Les cours ne chiffrent AUCUN plafond de positions simultanées (les seuls chiffres sont 10-20
+    # positions PAR MOIS) ; ils disent seulement de préférer des actifs à CORRÉLATION NULLE
+    # (DEEP_SMART_MONEY_CONCEPTS.md:540-542). Poser une porte serait donc inventer une règle.
+    # Décision utilisateur du 21/07 : MESURER D'ABORD. Ce seuil ne sert qu'à annoter ce qu'un
+    # plafond AURAIT refusé — aucun setup n'est retenu, aucun ordre n'est touché.
+    strategy_cap_symbole_sens_pct: float = 0.50   # % d'équité ; 0 = pas d'annotation.
+
     # --- FENÊTRE D'OBSERVATION « juste après une perte » (par instrument) — AUCUNE RETENUE ---
     # HISTOIRE (21/07) : j'en avais fait une PORTE (60 min, 4 h après 2 pertes) après l'incident
     # USDCHF. C'était une INVENTION. L'utilisateur ne l'a jamais demandée, et AUCUN cours ne la
