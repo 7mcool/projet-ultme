@@ -26,11 +26,11 @@ SOFT_BLOCKS = frozenset({
     "BLOCK_EXPOSURE",            # risque agrégé au plafond : capacité
     "BLOCK_HORIZON_CAP",         # plafond de positions de CET horizon : capacité
     "BLOCK_ACCOUNT_EXPOSURE",    # position legacy sans SL : annuler un pending zone n'y change rien
-    # PAUSE APRÈS PERTE (21/07) : les cours interdisent de RE-RENTRER sous le coup d'une perte —
-    # ils ne demandent pas de retirer un ordre déjà en place. La pause retient donc une NOUVELLE
-    # pose ; un ordre qui dormait avant la perte garde sa chaise (règle utilisateur : un ordre en
-    # attente ne risque rien tant qu'il n'est pas rempli).
-    "PAUSE_APRES_PERTE",
+    # RETIRÉ le 21/07 : « PAUSE_APRES_PERTE ». Cette porte était une INVENTION — jamais demandée,
+    # et absente de tous les cours (aucune notion de pause « par actif » dans formations/ ; les cours
+    # bornent par SÉANCE et par COMPTE, DEEP_ALTI_SUPPORTS.md:528, et encouragent la re-entrée après
+    # une perte, DEEP_STRATEGIE_RENTABLE.md:208). Elle ne peut plus être une raison de blocage :
+    # ce qui subsiste est une simple annotation d'observation (runner._apply_loss_pause).
 })
 
 

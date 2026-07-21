@@ -17,8 +17,13 @@ from .fusion import ema
 #  +1 = le prix MONTE quand l'USD est fort (USD en base : USD/JPY, USD/CAD…)
 #  -1 = le prix BAISSE quand l'USD est fort (USD en quote : EUR/USD… ; ou métal libellé en USD)
 #   (absent) = pas de lien propre (indices/crypto) → macro DXY non appliqué
+#
+# 21/07 : USDSGDm retiré (instrument plus suivi depuis le 20/07). USOILm n'est PAS ajouté ici :
+# lui donner un rôle dollar ajouterait une confluence macro là où il n'y en avait aucune — c'est
+# un CHOIX DE MÉTHODE (à mesurer en shadow d'abord), pas la réparation d'un trou. Le manque de
+# protection NEWS sur USOILm, lui, était un fail-open : corrigé dans news.py.
 _USD_ROLE = {
-    "USDJPYm": +1, "USDCADm": +1, "USDCHFm": +1, "USDSGDm": +1,
+    "USDJPYm": +1, "USDCADm": +1, "USDCHFm": +1,
     "EURUSDm": -1, "GBPUSDm": -1, "AUDUSDm": -1, "NZDUSDm": -1,
     "XAUUSDm": -1, "XAGUSDm": -1,
 }

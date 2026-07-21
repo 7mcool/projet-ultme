@@ -245,17 +245,20 @@ def _note_trade_exit(symbol: str, reason: str, profit_raw, now_ts: float, event_
 
 
 def _apply_loss_pause(symbol: str, candidates: list, now_ts: float) -> list:
-    """Retire du FEED (et du feed seulement) les setups d'un instrument en pause après perte.
+    """ANNOTE (et n'empêche plus rien) les setups posés peu après une perte sur le même instrument.
 
-    Renvoie la liste des setups encore posables. Les setups retenus ne sont PAS supprimés : ils
-    restent cartographiés, persistés, indexés et mesurés — on note simplement POURQUOI ils n'ont pas
-    été posés (meta['feed_skip']), afin de pouvoir chiffrer plus tard ce que cette pause a coûté ou
-    rapporté. Même point d'application et même philosophie que PLAN_DEJA_MORT."""
-    # CORRECTIF AVANT DEPLOIEMENT (21/07) : retirer les setups du feed aurait fait ANNULER par l'EA
-    # les ordres DEJA POSES sur cet actif — exactement ce que l'utilisateur a interdit (« un ordre en
-    # attente ne risque rien »). La pause est donc un blocage SOUPLE : elle empêche une NOUVELLE
-    # pose, elle ne touche pas à un ordre qui dormait déjà. Les setups restent dans le feed avec la
-    # raison écrite ; l'EA garde l'existant et s'abstient de poser du neuf.
+    HISTOIRE, parce qu'elle compte : j'avais transformé cette observation en PORTE (60 min, 4 h après
+    2 pertes) à la suite de l'incident USDCHF du 21/07. C'était une invention : l'utilisateur ne l'a
+    jamais demandée, et AUCUN cours ne la prescrit — zéro occurrence de « par actif / par paire »
+    dans tout formations/. Les cours raisonnent par SÉANCE et par COMPTE, et encouragent au contraire
+    à revenir chercher la prochaine opportunité après une perte.
+
+    Ce qui subsiste est l'ANNOTATION seule : combien de minutes depuis la dernière perte sur cet
+    instrument, et combien de pertes d'affilée. Coût nul, aucune décision touchée, et ça garde la
+    question MESURABLE — « re-rentrer juste après une perte coûte-t-il quelque chose ? ». C'est la
+    règle d'or de la charte : observation d'abord, porte dure seulement après un apport mesuré.
+
+    Rend TOUS les candidats, toujours."""
     left = _loss_pause_remaining(symbol, now_ts)
     if left <= 0:
         _loss_pause_logged.discard(symbol)
@@ -264,16 +267,16 @@ def _apply_loss_pause(symbol: str, candidates: list, now_ts: float) -> list:
     for s in candidates:
         if getattr(s, "meta", None) is None:
             s.meta = {}
-        s.meta["loss_pause"] = "PAUSE_APRES_PERTE"      # raison SOUPLE (cf. risk_guards.SOFT_BLOCKS)
-        s.meta["loss_pause_left_min"] = round(left / 60.0, 1)
-        s.meta["loss_pause_streak"] = int(rec.get("streak") or 0)
+        # OBSERVATION seule : ce champ n'est PAS lu par guard_reason (cf. commentaire plus bas).
+        s.meta["loss_pause"] = ""
+        s.meta["apres_perte_obs"] = "RECENTE"
+        s.meta["apres_perte_min"] = round(left / 60.0, 1)
+        s.meta["apres_perte_streak"] = int(rec.get("streak") or 0)
     if candidates and symbol not in _loss_pause_logged:
-        _loss_pause_logged.add(symbol)       # une ligne par pause, pas par cycle (le cerveau boucle en 5 s)
-        log.info("feed : %d setup(s) RETENU(S) sur %s — pause après perte, encore %.0f min "
-                 "(pertes consécutives=%d). Les autres actifs continuent normalement.",
+        _loss_pause_logged.add(symbol)       # une ligne par fenêtre, pas par cycle (boucle en 5 s)
+        log.info("observation : %d setup(s) sur %s posés dans les %.0f min suivant une perte "
+                 "(pertes consécutives=%d) — ANNOTÉ, rien n'est retenu.",
                  len(candidates), symbol, left / 60.0, int(rec.get("streak") or 0))
-    # On rend TOUS les candidats : la retenue passe par le champ block du feed (souple),
-    # pas par un retrait — sinon l'EA annulerait les ordres déjà posés sur cet actif.
     return list(candidates)
 
 
@@ -505,9 +508,9 @@ def _brain_overrides() -> dict:
         v = raw.get("strategy_gate_min_n")
         if isinstance(v, (int, float)) and not isinstance(v, bool) and 10 <= int(v) <= 200:
             data["strategy_gate_min_n"] = int(v)
-        # PAUSE APRÈS PERTE (par instrument). Bornes 0-1440 min : 0 = pause désactivée (retour au
-        # comportement d'avant, assumé et explicite), 1440 = 24 h maximum — au-delà ce ne serait plus
-        # une pause mais un bannissement, que les cours n'enseignent pas.
+        # FENÊTRE D'OBSERVATION « juste après une perte » (par instrument), en minutes. Ce n'est
+        # PLUS une pause : depuis le 21/07 elle ne retient rien, elle ANNOTE seulement, pour qu'on
+        # puisse un jour chiffrer si re-rentrer aussitôt coûte quelque chose. Bornes 0-1440.
         for key in ("strategy_loss_pause_min", "strategy_loss_pause_repeat_min"):
             v = raw.get(key)
             if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= int(v) <= 1440:
@@ -885,30 +888,49 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             _news_hold.pop(symbol, None)                       # fenêtre passée → reprise normale
             _news_hold_logged.discard(symbol)
     zone_live = _zone_live_enabled(settings.crypto_bridge_dir)
-    # La pause après perte doit être ANNOTÉE AVANT le calcul dur/souple ci-dessous : c'est ce qui la
-    # fait sortir en `block_soft` dans le feed (donc « pas de nouvelle pose » sans annuler l'existant).
     _apply_loss_pause(symbol, setups, now_ts)
-    for s in setups:
-        # Les portes COMPTE priment ; à défaut, le plafond propre à l'horizon peut retenir la pose.
-        # `guard_reason` est le CANAL UNIQUE lu par le feed (feeds.write_feeds y refait le tri
-        # dur/souple). La pause après perte doit donc passer par lui — sinon elle reste invisible
-        # côté EA et ne retient rien.
-        s.guard_reason = (block_reason
-                          or (s.meta or {}).get("loss_pause", "")
-                          or (s.meta or {}).get("horizon_guard", ""))
-        # LOT 2 : on distingue « ce plan est mort » (dur → l'EA annule) de « le compte n'a pas la
-        # place d'en ouvrir un de plus » (souple → l'ordre déjà posé SURVIT). La raison reste
-        # visible dans les deux cas : rien n'est caché, seule la conséquence change.
-        hard, soft = risk_guards_mod.split_block(block_reason, s.guard_reason)
-        s.meta["guard_reason"] = s.guard_reason
-        s.meta["block_hard"] = hard
-        s.meta["block_soft"] = soft
-        s.meta["bar_health"] = bar_health
-        s.meta["zone_live"] = zone_live
-        s.meta["execution_mode"] = (
-            "blocked" if hard else
-            ("capacity_hold" if soft else ("demo_requested" if zone_live else "shadow_only"))
-        )
+
+    def _appliquer_gardes(cible: list) -> None:
+        """Recalcule la raison de blocage d'un setup et ce qu'elle implique pour l'EA.
+
+        EXTRAIT EN FONCTION le 21/07 après un bug trouvé en production : le POI est écrit depuis
+        l'UNION « setups du tour + setups du CACHE » (anti-churn), mais ce calcul ne tournait que
+        sur les setups DU TOUR. Un setup passé en cache gardait donc sa raison de blocage GELÉE —
+        indéfiniment, puisque le cache est aussi persisté sur disque et rechargé au démarrage.
+        Constaté sur POI_USDCADm.txt : `block=PAUSE_APRES_PERTE` réécrit à chaque cycle des heures
+        après la suppression de cette porte, et devenu un blocage DUR (donc « annule l'ordre »)
+        du seul fait que la raison ne figurait plus parmi les blocages souples.
+        Un blocage doit toujours refléter l'instant présent, jamais un état figé."""
+        for s in cible:
+            # Les portes COMPTE priment ; à défaut, le plafond propre à l'horizon peut retenir la pose.
+            # `guard_reason` est le CANAL UNIQUE lu par le feed (feeds.write_feeds y refait le tri
+            # dur/souple). La pause après perte doit donc passer par lui — sinon elle reste invisible
+            # côté EA et ne retient rien.
+            # 21/07 — LA PAUSE PAR ACTIF NE RETIENT PLUS RIEN. Elle n'a JAMAIS été demandée et n'est
+            # enseignée NULLE PART : zéro occurrence de « par actif / par paire » dans formations/.
+            # Les cours raisonnent par SÉANCE et par COMPTE (« arrêter de trader après 3 trades perdants
+            # consécutifs », DEEP_ALTI_SUPPORTS.md:528) et disent l'INVERSE sur la re-entrée (« après une
+            # perte, ne pas abandonner : revenir chercher la prochaine opportunité »,
+            # DEEP_STRATEGIE_RENTABLE.md:208). Je l'avais inventée après l'incident USDCHF.
+            # Elle reste ANNOTÉE (meta['loss_pause']) pour rester MESURABLE — la charte impose
+            # l'observation avant toute porte dure — mais elle ne passe plus par `guard_reason`.
+            s.guard_reason = (block_reason
+                              or (s.meta or {}).get("horizon_guard", ""))
+            # LOT 2 : on distingue « ce plan est mort » (dur → l'EA annule) de « le compte n'a pas la
+            # place d'en ouvrir un de plus » (souple → l'ordre déjà posé SURVIT). La raison reste
+            # visible dans les deux cas : rien n'est caché, seule la conséquence change.
+            hard, soft = risk_guards_mod.split_block(block_reason, s.guard_reason)
+            s.meta["guard_reason"] = s.guard_reason
+            s.meta["block_hard"] = hard
+            s.meta["block_soft"] = soft
+            s.meta["bar_health"] = bar_health
+            s.meta["zone_live"] = zone_live
+            s.meta["execution_mode"] = (
+                "blocked" if hard else
+                ("capacity_hold" if soft else ("demo_requested" if zone_live else "shadow_only"))
+            )
+
+    _appliquer_gardes(setups)
     # STABILITÉ DES ORDRES (anti-churn) : on met en cache chaque setup armé, et on écrit le POI depuis l'UNION
     # = setups du tour + setups cachés encore ACTIFS dans le cycle de vie (dans `state`) mais absents ce tour
     # (confirmation order-flow qui clignote). Ainsi l'ordre reste posé tant que le signal vit → plus de re-pose.
@@ -928,6 +950,11 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     momentary_ids = {s.zone_id for s in setups}
     poi_setups = list(setups) + [cache[zid] for zid in list(cache)
                                  if zid in state and zid not in momentary_ids]
+    # Les setups repris du CACHE n'ont pas traversé le calcul ci-dessus : sans cette ligne, ils
+    # partent au feed avec la raison de blocage qu'ils portaient au moment de leur mise en cache
+    # (potentiellement d'il y a des heures, voire d'avant un redémarrage — le cache est persisté).
+    # Le feed doit décrire MAINTENANT.
+    _appliquer_gardes(poi_setups)
     # ARMEMENT : le juge passe AVANT la sélection du feed. Une brique rétrogradée sort des candidats
     # (elle ne pilotera aucun ordre) mais reste dans poi_setups — donc toujours persistée, indexée,
     # affichée et mesurée. Retirer le perdant AVANT la sélection laisse en plus la place à une

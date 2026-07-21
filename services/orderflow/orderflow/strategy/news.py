@@ -13,14 +13,28 @@ import os
 import time
 
 # Devises pertinentes par instrument (pour matcher les events du calendrier).
+#
+# CORRECTION 21/07 — FAIL-OPEN TROUVÉ : USOILm avait été ajouté au suivi (en remplacement de
+# USDSGDm) mais JAMAIS ici. `_SYM_CCY['USOILm']` valait `()` : aucun event ne matchait, donc le
+# pétrole était le SEUL des 16 instruments à trader sans aucun kill-switch news. Un oubli dans
+# cette table ne bloque rien et n'alerte pas — il OUVRE une porte en silence. D'où la garde
+# `missing_news_mapping()` plus bas : un instrument suivi sans devise est désormais signalé.
 _SYM_CCY: dict[str, tuple[str, ...]] = {
     "EURUSDm": ("EUR", "USD"), "GBPUSDm": ("GBP", "USD"), "AUDUSDm": ("AUD", "USD"),
     "NZDUSDm": ("NZD", "USD"), "USDCADm": ("USD", "CAD"), "USDCHFm": ("USD", "CHF"),
-    "USDJPYm": ("USD", "JPY"), "USDSGDm": ("USD", "SGD"),
-    "XAUUSDm": ("USD",), "XAGUSDm": ("USD",),
+    "USDJPYm": ("USD", "JPY"),
+    "XAUUSDm": ("USD",), "XAGUSDm": ("USD",), "USOILm": ("USD",),
     "BTCUSDm": ("USD",), "ETHUSDm": ("USD",),
     "USTECm": ("USD",), "US500m": ("USD",), "JP225m": ("JPY", "USD"), "AUS200m": ("AUD", "USD"),
 }
+
+
+def missing_news_mapping(symbols) -> list[str]:
+    """Instruments suivis qui n'ont AUCUNE devise ici — donc aucune protection news.
+
+    Fonction pure, appelée par la surveillance. Elle existe parce que l'oubli d'USOILm n'a été vu
+    qu'en auditant le code : rien ne le disait. Un trou de protection doit se voir tout seul."""
+    return [s for s in (symbols or []) if not _SYM_CCY.get(str(s))]
 
 # Cache par mtime pour ne pas reparser le CSV à chaque symbole/boucle.
 _cache: dict = {"mtime": None, "events": []}

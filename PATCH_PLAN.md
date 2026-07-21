@@ -1,5 +1,42 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-21 (~13h30 UTC) : UN SURVEILLANT QUI MENTAIT DEPUIS 22 H, LE PÉTROLE SANS PROTECTION, ET LA PAUSE QUE J'AVAIS INVENTÉE — RÉPARÉS.** (444 tests verts, déployé en maintenance, 14 ordres avant / 14 après)
+> - **🔴 `monitor.sh` échouait en silence depuis le 20/07 14h20 — 257 cycles journalisés « OK ».**
+>   Une ligne abîmée du journal de l'EA (deux écritures entrelacées : `0.0000` collé à
+>   `2026.07.20 14:17`) faisait rejeter **tout** l'import. Résultat : la mesure des trades gelée
+>   **22 h 44**, et ton bilan Telegram de 06h30/18h30 annonçait « 0 trade » — un faux « tout est
+>   calme ». Reproduit à l'identique avant correction, puis réparé : les lignes sont **validées
+>   colonne par colonne** avant l'envoi (une ligne abîmée est écartée et comptée, jamais avalée),
+>   et le script **sort désormais en erreur** au lieu de faire semblant. Vérifié : ingestion
+>   repartie, 343 999 lignes acceptées, code de sortie 1 sur panne simulée.
+> - **🚨 Garde anti-déluge posée juste à temps.** Le rattrapage contenait **312 317 lignes**, dont
+>   177 947 `BLOCK_LOSS_STREAK` — un type **notifié**. Sans garde, la réparation t'aurait envoyé
+>   des dizaines de milliers de messages. Désormais : au-delà de 50 lignes d'un coup, tout entre en
+>   base et il ne part **qu'un seul message de synthèse**. Vérifié en vrai : 6 297 lignes → 1 message.
+> - **🔵 Le pétrole n'avait AUCUNE protection news.** `USOILm` avait été ajouté au suivi le 20/07
+>   mais jamais dans la table des devises (`news.py`) : `_SYM_CCY['USOILm']` valait `()`, donc aucun
+>   événement ne le concernait — seul des 16 instruments dans ce cas. Corrigé, **et** une garde
+>   signale maintenant tout instrument suivi sans devise : c'est ce silence qui avait laissé le trou.
+> - **⚖️ LA GARDE QUI MANQUAIT : L'ÉTAT DU COMPTE.** 18 surveillants tournaient, aucun ne lisait
+>   `ACCT.txt` — pourtant écrit toutes les 15 s avec la série de pertes, la perte du jour, le risque
+>   engagé, la baisse d'équité. C'était le seul trou qui touchait l'**argent**. Nouvelle garde toutes
+>   les 5 min, seuils tirés des cours (3 pertes consécutives, −2 %/jour, risque engagé, position sans
+>   stop). Elle **alerte**, elle ne décide rien.
+> - **🗑️ LA PAUSE PAR ACTIF EST RETIRÉE.** Tu ne l'as jamais demandée et aucun cours ne la prescrit.
+>   Elle ne retient plus rien ; il reste une **annotation** pour garder la question mesurable
+>   (« re-rentrer juste après une perte coûte-t-il quelque chose ? »). Les gardes des cours restent :
+>   3 pertes de suite et −2 %/jour, par séance et par compte.
+> - **🐛 BUG TROUVÉ EN LE RETIRANT, et il était plus grave que la pause elle-même.** Le feed est
+>   écrit depuis l'**union** « setups du tour + setups du cache », mais le calcul des blocages ne
+>   tournait que sur ceux du tour. Un setup passé en cache gardait sa raison de blocage **gelée**,
+>   indéfiniment (le cache survit au redémarrage). Constaté en direct : `POI_USDCADm.txt` réécrivait
+>   `block=PAUSE_APRES_PERTE` **après** la suppression de la porte — et en blocage **DUR**, donc
+>   « annule l'ordre ». Corrigé : un blocage décrit toujours l'instant présent. Test de
+>   non-régression écrit **et vérifié comme capable d'échouer** sans le correctif.
+> - **Vérification honnête** : « 2 crons en doublon » annoncé par l'audit → **faux**, les doublons
+>   venaient des fichiers `.bak.*` que cron n'exécute jamais. Les fichiers actifs sont propres.
+
+
 > **>>> 2026-07-21 (~12h50 UTC) : JE ME SUIS TROMPÉ SUR TES DEUX PERTES USDCHF — elles ont coûté UNE unité de risque, pas deux.** (mesure sur les événements réels de l'EA + la base ; rien n'est encore déployé)
 > - **Le partage de risque entre jumeaux FONCTIONNE.** Les deux jambes d'une idée (A repli + B cassure)
 >   portent un risque **rigoureusement égal dans 14 idées sur 18**, chacune à la **moitié** (0,5 ×

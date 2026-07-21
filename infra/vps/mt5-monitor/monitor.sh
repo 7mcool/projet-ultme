@@ -298,14 +298,51 @@ process() {
   }
   data=$(docker exec "$container" bash -c "iconv -f UTF-16LE -t UTF-8 \"$COMMON/$journal\" 2>/dev/null" | tr -d '\r\000')
   [ -z "$data" ] && return
-  tsv=$(printf '%s\n' "$data" | awk -F';' -v ea="$ea" 'BEGIN{OFS="\t"}
-    $13 ~ /^ENTER/ || $13=="CLOSE" || $13 ~ /^BLOCK_/ || $13 ~ /^OBS_/ || $13 ~ /^DIAG_/ || $13=="NO_SIGNAL" || $13 ~ /^(SPREAD_TOO_HIGH|LOT_OR_MARGIN|REGIME_PAUSE|NO_TICK|INVALID_|GLOBAL_SL_HALT)/ {
-      h=$1"|"$2"|"$13"|"$8"|"$15"|"$16; print h,ea,$1,$2,$3,$4,$5,$13,$14,$6,$7,$8,$9,$10,$11,$12,$15,$16,$17 }')
+  # PANNE DU 20/07 14:20 (trouvee le 21/07) : le journal contient des lignes ABIMEES — deux ecritures
+  # de l'EA entrelacees (ex. « 0.0000 » colle a « 2026.07.20 14:17 » dans exit_price). Une SEULE de
+  # ces lignes faisait echouer le COPY ENTIER, donc plus aucune ligne n'entrait : forward_trades gelee
+  # pendant 21 h, et le bilan Telegram annoncait « 0 trade » — un faux « tout est calme ».
+  # Ici : on exige NF==17 et on VALIDE chaque colonne numerique avant d'envoyer. Une ligne abimee est
+  # ecartee et COMPTEE (jamais avalee en silence) ; les 344 000 lignes saines passent.
+  tsv=$(printf '%s\n' "$data" | awk -F';' -v ea="$ea" 'BEGIN{OFS="\t"; bad=0}
+    function num(v){ return (v=="" || v ~ /^-?[0-9]+(\.[0-9]+)?$/) }
+    function nz(v){ return (v=="") ? "\\N" : v }
+    NF==17 && ($13 ~ /^ENTER/ || $13=="CLOSE" || $13 ~ /^BLOCK_/ || $13 ~ /^OBS_/ || $13 ~ /^DIAG_/ || $13=="NO_SIGNAL" || $13 ~ /^(SPREAD_TOO_HIGH|LOT_OR_MARGIN|REGIME_PAUSE|NO_TICK|INVALID_|GLOBAL_SL_HALT)/) {
+      if (!(num($6) && num($7) && num($8) && num($9) && num($10) && num($11) && num($12) && num($15) && num($16))) { bad++; next }
+      h=$1"|"$2"|"$13"|"$8"|"$15"|"$16
+      print h,ea,$1,$2,$3,$4,$5,$13,$14,nz($6),nz($7),nz($8),nz($9),nz($10),nz($11),nz($12),nz($15),nz($16),$17 }
+    END{ if (bad>0) printf("[monitor] %s : %d ligne(s) de journal abimee(s) ecartee(s)\n", ea, bad) > "/dev/stderr" }')
   [ -z "$tsv" ] && return
+  # La sortie d'erreur de psql est CAPTUREE : un COPY refuse ne doit plus passer pour un « rien de neuf ».
+  local pgerr; pgerr=$(mktemp)
   newrows=$( { echo "CREATE TEMP TABLE stg(row_hash text,ea text,dt text,symbol text,tf text,session text,dir text,reason text,exit_reason text,entry numeric,sl numeric,tp numeric,lot numeric,risk_pct numeric,spread numeric,atr numeric,profit numeric,exit_price numeric,ea_context text);";
        echo "COPY stg FROM STDIN;"; printf '%s\n' "$tsv"; echo "\\.";
-       echo "INSERT INTO forward_trades(row_hash,ea,dt,symbol,tf,session,dir,reason,exit_reason,entry,sl,tp,lot,risk_pct,spread,atr,profit,exit_price,ea_context) SELECT row_hash,ea,dt,symbol,tf,session,dir,reason,exit_reason,entry,sl,tp,lot,risk_pct,spread,atr,profit,exit_price,ea_context FROM stg ON CONFLICT (row_hash) DO NOTHING RETURNING reason,ea,symbol,tf,session,dir,dt,entry,sl,tp,lot,risk_pct,spread,exit_reason,profit,exit_price,ea_context;"; } | PG )
+       echo "INSERT INTO forward_trades(row_hash,ea,dt,symbol,tf,session,dir,reason,exit_reason,entry,sl,tp,lot,risk_pct,spread,atr,profit,exit_price,ea_context) SELECT row_hash,ea,dt,symbol,tf,session,dir,reason,exit_reason,entry,sl,tp,lot,risk_pct,spread,atr,profit,exit_price,ea_context FROM stg ON CONFLICT (row_hash) DO NOTHING RETURNING reason,ea,symbol,tf,session,dir,dt,entry,sl,tp,lot,risk_pct,spread,exit_reason,profit,exit_price,ea_context;"; } | PG 2>"$pgerr" )
+  if grep -q '^ERROR:' "$pgerr" 2>/dev/null; then
+    INGEST_FAILED=1
+    INGEST_ERROR=$(head -2 "$pgerr" | tr '\n' ' ')
+    echo "[monitor] ERREUR d'ingestion ($ea) : $INGEST_ERROR" >&2
+  fi
+  rm -f "$pgerr"
   [ -z "$newrows" ] && return
+
+  # ANTI-DÉLUGE (21/07). En réparant l'ingestion gelée depuis 22 h, le rattrapage contenait
+  # 312 317 lignes — dont 177 947 BLOCK_LOSS_STREAK, un type NOTIFIÉ : le script était à un
+  # déploiement près d'envoyer 178 000 messages Telegram. Une reprise après panne ne doit jamais
+  # pouvoir se transformer en harcèlement : au-delà du seuil, tout entre en base (la mesure est
+  # intacte) mais il ne part qu'UN SEUL message de synthèse.
+  local nnew; nnew=$(printf '%s\n' "$newrows" | grep -c .)
+  if [ "$nnew" -gt "${MONITOR_MAX_NOTIFY:-50}" ]; then
+    local resume
+    resume=$(printf '%s\n' "$newrows" | cut -d'|' -f1 | sort | uniq -c | sort -rn | head -6 \
+             | awk '{printf "• %s × %s\n", $1, $2}')
+    tg "📥 <b>OMNI — rattrapage de mesure (${ea})</b>
+<b>${nnew}</b> lignes de journal sont entrées en base d'un coup (reprise après une interruption de l'ingestion).
+${resume}
+Tout est enregistré et mesurable. Les messages ligne par ligne sont <b>volontairement supprimés</b> pour ce rattrapage — il y en aurait eu ${nnew}."
+    echo "[monitor] rattrapage $ea : $nnew lignes ingérées, notifications ligne-à-ligne supprimées"
+    return
+  fi
 
   printf '%s\n' "$newrows" | while IFS='|' read -r reason r_ea sym tf sess dir dt entry sl tp lot risk spread exitr profit exitp ea_ctx; do
     [ -z "$reason" ] && continue
@@ -442,6 +479,9 @@ backfill_missing_ai() {
   done
 }
 
+INGEST_FAILED=0
+INGEST_ERROR=""
+
 for j in $JOURNALS; do
   IFS=':' read -r C F L <<< "$j"
   process "$C" "$F" "$L"
@@ -452,3 +492,22 @@ FIRST_C=$(printf '%s' "$JOURNALS" | awk '{print $1}' | cut -d: -f1)
 [ -n "$FIRST_C" ] && account_balance "$FIRST_C" >/dev/null 2>&1
 
 backfill_missing_ai
+
+# NE JAMAIS ECHOUER EN SILENCE (21/07). Ce script a tourne 257 cycles en journalisant « OK » alors que
+# l'ingestion etait morte : cron_notify.sh ne regarde que le code de sortie, et il valait 0. Un
+# surveillant qui se tait quand il casse est pire que pas de surveillant — desormais il sort en erreur
+# et le dit, une seule fois (alert_once evite le harcelement si la panne dure).
+if [ "${INGEST_FAILED:-0}" = "1" ]; then
+  if [ -f "$DIR/alert_lib.sh" ]; then
+    # shellcheck source=/dev/null
+    . "$DIR/alert_lib.sh" 2>/dev/null || true
+    type alert_once >/dev/null 2>&1 && alert_once "monitor_ingest_failed" "🧮 <b>OMNI — la mesure des trades n'entre plus en base</b>
+L'import du journal de l'EA a été refusé par la base : <code>${INGEST_ERROR:-erreur inconnue}</code>
+Tant que ça dure, le bilan quotidien annonce « 0 trade » alors que le système travaille — c'est un faux calme.
+Les trades eux-mêmes ne sont PAS affectés : c'est la mesure qui est aveugle." || true
+  fi
+  echo "[monitor] ingestion en echec -> sortie en erreur (le cron doit le voir)"
+  exit 1
+fi
+type alert_clear >/dev/null 2>&1 && alert_clear "monitor_ingest_failed" "✅ <b>OMNI</b> — la mesure des trades rentre de nouveau en base."
+exit 0

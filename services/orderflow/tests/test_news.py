@@ -51,3 +51,27 @@ def test_load_calendar_parses_and_caches(tmp_path):
                  "2026-07-20T14:00:00+00:00;LOW;EUR\n", encoding="utf-8")
     ev = news.load_calendar(str(tmp_path))
     assert len(ev) == 2 and ev[0][1] == "HIGH" and ev[0][2] == "USD"
+
+
+# --- 21/07 : le fail-open USOILm (aucune devise -> aucune protection news) -------------------
+
+def test_usoil_est_protege_par_les_news_usd():
+    """USOILm etait le SEUL des 16 instruments sans kill-switch news : _SYM_CCY l'ignorait."""
+    assert news.symbol_news([_ev(10, "HIGH", "USD")], "USOILm", NOW)["block"] is True
+
+
+def test_usdsgd_retire_du_mapping():
+    """Instrument plus suivi depuis le 20/07 : il ne doit plus trainer dans la table."""
+    assert "USDSGDm" not in news._SYM_CCY
+
+
+def test_tous_les_instruments_suivis_ont_une_devise():
+    """Garde anti-regression : un instrument suivi sans devise = porte ouverte silencieuse."""
+    from orderflow.strategy.instruments import INSTRUMENTS
+    symbols = [getattr(i, "symbol", i) for i in
+               (INSTRUMENTS.values() if isinstance(INSTRUMENTS, dict) else INSTRUMENTS)]
+    assert news.missing_news_mapping(symbols) == []
+
+
+def test_missing_news_mapping_signale_un_inconnu():
+    assert news.missing_news_mapping(["EURUSDm", "PLATINEm"]) == ["PLATINEm"]

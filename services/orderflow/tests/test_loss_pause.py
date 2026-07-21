@@ -1,9 +1,14 @@
-"""PAUSE PAR INSTRUMENT APRÈS UNE PERTE (anti revenge-trade).
+"""APRÈS UNE PERTE SUR UN INSTRUMENT : OBSERVATION SEULE, PLUS AUCUNE RETENUE.
 
-Le système n'avait AUCUNE mémoire par actif : le seul compteur était global (zstreak, côté EA).
-USDCHFm a donc été rejoué immédiatement après un stop touché, puis a reperdu. Les cours interdisent
-de re-rentrer SOUS LE COUP d'une perte (DEEP_ALTI_BOOT_CAMP.md:216 et 636) mais n'interdisent pas de
-retrader l'actif plus tard : ce qui est testé ici est bien une PAUSE, pas un bannissement.
+J'avais transformé cette observation en PORTE (60 min, 4 h après 2 pertes) à la suite de l'incident
+USDCHF du 21/07. C'était une INVENTION : l'utilisateur ne l'a jamais demandée, et aucun cours ne la
+prescrit — zéro occurrence de « par actif / par paire » dans formations/. Les cours bornent par
+SÉANCE et par COMPTE (« arrêter de trader après 3 trades perdants consécutifs »,
+DEEP_ALTI_SUPPORTS.md:528) et disent l'INVERSE sur la re-entrée (« après une perte, ne pas
+abandonner : revenir chercher la prochaine opportunité », DEEP_STRATEGIE_RENTABLE.md:208).
+
+Ce qui est testé ici : la fenêtre est ANNOTÉE (donc mesurable : « re-rentrer juste après une perte
+coûte-t-il quelque chose ? ») et ne retient RIEN — conformément à la règle d'or de la charte.
 """
 import asyncio
 import json
@@ -48,7 +53,7 @@ def test_une_perte_ne_met_en_pause_que_son_actif(monkeypatch):
 
 # --- 2. Pendant la pause : rien au feed, MAIS tout reste mesuré ---------------------------------
 
-def test_pendant_la_pause_aucun_setup_ne_part_au_feed_mais_tout_reste_mesure(monkeypatch, caplog):
+def test_apres_une_perte_les_setups_sont_annotes_mais_jamais_retenus(monkeypatch, caplog):
     _reset(monkeypatch)
     now = 1_000_000.0
     runner._note_trade_exit("USDCHFm", "EXIT_SL", "-12.40", now, event_id="ev1")
@@ -58,26 +63,21 @@ def test_pendant_la_pause_aucun_setup_ne_part_au_feed_mais_tout_reste_mesure(mon
     with caplog.at_level(logging.INFO, logger="orderflow.strategy"):
         posables = runner._apply_loss_pause("USDCHFm", candidats, now + 60)
 
-    # CORRECTIF 21/07 : la pause est un blocage SOUPLE. Elle NE RETIRE PAS du feed — sinon l'EA
-    # annulerait les ordres DÉJÀ POSÉS sur cet actif (règle : un ordre en attente ne risque rien).
-    # Elle marque la raison ; c'est le champ `block` du feed qui empêche une NOUVELLE pose.
-    assert len(posables) == 2 and len(candidats) == 2               # rien n'est retiré ni supprimé
+    assert len(posables) == 2 and len(candidats) == 2       # rien n'est retiré
     from orderflow.strategy import risk_guards
-    for s in candidats:                                            # la raison est écrite et mesurable
-        assert s.meta["loss_pause"] == "PAUSE_APRES_PERTE"
-        assert risk_guards.is_soft_block(s.meta["loss_pause"])      # → l'ordre déjà posé survit
-        assert s.meta["loss_pause_streak"] == 1
-        assert s.meta["loss_pause_left_min"] > 0
-    assert "PAUSE APRÈS PERTE" in caplog.text or "pause après perte" in caplog.text
-    # un autre actif, lui, passe intact (aucune meta de retenue posée)
-    autre = [_mk("EURUSDm:H4:OB:demand:1:0", "EURUSDm")]
-    assert runner._apply_loss_pause("EURUSDm", autre, now + 60) == autre
-    assert "loss_pause" not in autre[0].meta
+    for s in candidats:
+        assert s.meta["loss_pause"] == ""                   # plus AUCUNE raison de blocage
+        assert s.meta["apres_perte_obs"] == "RECENTE"       # ...mais l'observation est écrite
+        assert s.meta["apres_perte_streak"] == 1
+        assert s.meta["apres_perte_min"] > 0
+    # la porte n'existe plus nulle part : ni comme blocage souple, ni comme blocage dur
+    assert not risk_guards.is_soft_block("PAUSE_APRES_PERTE")
+    assert "PAUSE_APRES_PERTE" not in risk_guards.SOFT_BLOCKS
+    assert "ANNOT" in caplog.text.upper() or "observation" in caplog.text
 
 
-def test_passe_complete_le_symbole_en_pause_ne_pose_rien_mais_reste_persiste(tmp_path, monkeypatch):
-    """Bout en bout : le feed POI de l'actif en pause est vide, alors que ses setups sont TOUJOURS
-    insérés en base (la mesure ne s'arrête pas, seule la pose est retenue)."""
+def test_le_feed_ne_porte_plus_aucun_blocage_apres_une_perte(tmp_path, monkeypatch):
+    """Bout en bout : après un stop touché, l'actif repart normalement au feed, sans blocage."""
     _reset(monkeypatch)
     now = time.time()
     monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
@@ -86,44 +86,18 @@ def test_passe_complete_le_symbole_en_pause_ne_pose_rien_mais_reste_persiste(tmp
     runner._setup_cache.clear()
     runner._signals_index.clear()
 
-    # référence : sans pause, l'actif alimente bien le feed POI
+    runner._note_trade_exit("BTCUSDm", "EXIT_SL", "-30", now, event_id="ev1")
     storage = _StorageBidon()
     asyncio.run(runner.process_symbol(storage, "BTCUSDm", {}, now))
-    poi_avant = (tmp_path / "POI_BTCUSDm.txt").read_text(encoding="utf-8")
-    assert "BTCUSDm" in poi_avant and storage.setups
 
-    # même passe, actif en pause après un stop touché
-    runner._setup_cache.clear()
-    runner._signals_index.clear()
-    runner._note_trade_exit("BTCUSDm", "EXIT_SL", "-30", now, event_id="ev1")
-    storage2 = _StorageBidon()
-    asyncio.run(runner.process_symbol(storage2, "BTCUSDm", {}, now))
-
-    poi_pendant = (tmp_path / "POI_BTCUSDm.txt").read_text(encoding="utf-8")
-    # La zone RESTE dans le feed (sinon l'EA annulerait les ordres déjà posés sur cet actif), mais
-    # elle porte la raison en blocage SOUPLE : pas de NOUVELLE pose, l'existant garde sa place.
-    assert "BTCUSDm:" in poi_pendant
-    assert "PAUSE_APRES_PERTE" in poi_pendant
-    # Deux cas, tous deux justes :
-    #  - AUCUN ordre encore posé  → la raison devient DURE : rien à annuler, l'EA s'abstient de poser ;
-    #  - un ordre DÉJÀ posé       → la raison reste SOUPLE : l'EA garde l'ordre en place.
-    for ligne in poi_pendant.splitlines():
+    poi = (tmp_path / "POI_BTCUSDm.txt").read_text(encoding="utf-8")
+    assert "BTCUSDm:" in poi
+    assert "PAUSE_APRES_PERTE" not in poi                   # la porte inventée a disparu du feed
+    for ligne in poi.splitlines():
         if "BTCUSDm:" in ligne:
             champs = dict(kv.split("=", 1) for kv in ligne.split("|") if "=" in kv)
-            assert "PAUSE_APRES_PERTE" in (champs.get("block", ""), champs.get("block_soft", ""))
-
-    # Avec un ordre déjà posé sur la zone, la pause NE DOIT PAS le faire annuler.
-    from orderflow.strategy import feeds as feeds_mod, risk_guards
-    assert risk_guards.is_soft_block("PAUSE_APRES_PERTE")
-    for s_ in storage2.setups:
-        pass
-    setup = _mk("BTCUSDm:H4:OB:demand:9:8", "BTCUSDm")
-    setup.guard_reason = "PAUSE_APRES_PERTE"
-    setup.meta["order_placed"] = True                      # un ordre dort déjà sur cette zone
-    ligne = feeds_mod.poi_line(setup, 1, 2, *feeds_mod.risk_guards_mod.split_block("", setup.guard_reason))
-    champs = dict(kv.split("=", 1) for kv in ligne.split("|") if "=" in kv)
-    assert champs.get("block", "") == "" and champs.get("block_soft") == "PAUSE_APRES_PERTE"
-    assert storage2.setups                                  # …et les setups restent persistés/mesurés
+            assert champs.get("block", "") == "" and champs.get("block_soft", "") == ""
+    assert storage.setups                                   # la mesure, elle, continue
 
 
 # --- 3. 2e perte consécutive = pause longue ; un gain remet le compteur à zéro -------------------
@@ -237,3 +211,40 @@ def test_reglages_relus_a_chaud_avec_bornes(tmp_path, monkeypatch):
         json.dumps({"strategy_loss_pause_min": 0}), encoding="utf-8")
     runner._brain_ov_cache["ts"] = 0.0
     assert runner._loss_pause_remaining("USDCHFm", now) == 0.0
+
+
+# --- 4. Le CACHE ne doit jamais figer une raison de blocage (bug trouvé en production 21/07) -----
+
+def test_un_blocage_perime_ne_survit_pas_dans_le_cache(tmp_path, monkeypatch):
+    """POI_USDCADm.txt réécrivait `block=PAUSE_APRES_PERTE` des heures après le retrait de la porte.
+
+    Cause : le POI est écrit depuis l'UNION « setups du tour + setups du CACHE », mais le calcul des
+    blocages ne tournait que sur les setups DU TOUR. Un setup encore VIVANT dans le cycle de vie mais
+    absent du tour (confirmation qui clignote) repartait donc au feed avec sa raison GELÉE — et comme
+    cette raison n'était plus « souple », elle sortait en blocage DUR : l'EA aurait annulé l'ordre.
+
+    Le cas est reproduit fidèlement : le setup est dans le CACHE et dans `state`, mais PAS produit
+    par la passe en cours (zone_id introuvable dans les barres)."""
+    _reset(monkeypatch)
+    now = time.time()
+    monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    for tf in ("D1", "H4", "H1", "M15"):
+        _write_bars(tmp_path, "BTCUSDm", tf, now)
+    runner._setup_cache.clear()
+    runner._signals_index.clear()
+
+    # un setup ORPHELIN : vivant dans le cycle de vie, absent des barres, porteur d'un blocage périmé
+    fantome = _mk("BTCUSDm:H4:OB:demand:999:998", "BTCUSDm")
+    fantome.guard_reason = "PAUSE_APRES_PERTE"
+    fantome.meta["block_hard"] = "PAUSE_APRES_PERTE"
+    runner._setup_cache["BTCUSDm"] = {fantome.zone_id: fantome}
+    etat = {fantome.zone_id: {"status": "ARME", "expiry_ts": now + 86400}}
+
+    asyncio.run(runner.process_symbol(_StorageBidon(), "BTCUSDm", etat, now))
+
+    # LE point du test : le setup repris du CACHE a bien traversé le recalcul des blocages.
+    assert fantome.guard_reason != "PAUSE_APRES_PERTE", (
+        "la raison de blocage d'un setup du cache doit être RECALCULÉE, jamais recopiée telle quelle")
+    assert fantome.meta.get("block_hard") != "PAUSE_APRES_PERTE"
+    poi = (tmp_path / "POI_BTCUSDm.txt").read_text(encoding="utf-8")
+    assert "PAUSE_APRES_PERTE" not in poi
