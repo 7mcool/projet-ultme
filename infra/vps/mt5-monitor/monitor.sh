@@ -324,6 +324,12 @@ process() {
     echo "[monitor] ERREUR d'ingestion ($ea) : $INGEST_ERROR" >&2
   fi
   rm -f "$pgerr"
+  # psql renvoie aussi ses ETIQUETTES DE COMMANDE sur la sortie standard (« CREATE TABLE »,
+  # « COPY 343999 », « INSERT 0 5 »). Elles ne sont pas des lignes de journal : sans ce filtre elles
+  # entrent dans le compte et s'affichent comme des donnees — le premier message de rattrapage
+  # annoncait « 1 × INSERT, 1 × CREATE, 1 × COPY » a cote des vrais motifs. On ne garde que les
+  # lignes ayant la forme attendue : un MOTIF en majuscules suivi du separateur.
+  newrows=$(printf '%s\n' "$newrows" | grep -E '^[A-Z][A-Z_]*\|' || true)
   [ -z "$newrows" ] && return
 
   # ANTI-DÉLUGE (21/07). En réparant l'ingestion gelée depuis 22 h, le rattrapage contenait

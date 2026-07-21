@@ -1,5 +1,26 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-21 (~14h30 UTC) : LE NZDUSD PERDANT ÉTAIT L'EMPILEMENT, EN VRAI, LE JOUR MÊME.**
+> - **« NZDUSD −28,62 $, qu'est-ce qui n'a pas marché ? »** — Le trade lui-même était **conforme** :
+>   biais D1 **et** H4 haussiers (alignés), zone en **discount** (fib 0,315), liquidité **balayée**,
+>   entrée au prix planifié, stop structurel, objectif **1R exact**. Le prix est entré dans la zone
+>   et l'a traversée : c'est le marché, pas un défaut.
+>   **Mais ce n'était pas UN trade.** La même imbalance (zone haute 0,58494) a été jouée sur **H4
+>   ET sur H1**, les deux à l'achat, à **19 min d'intervalle** → 0,2853 % + 0,1843 % = **0,4696 %**
+>   sur un seul actif, les deux stoppées : **−47,10 $**, pas −28,62 $. C'est **exactement**
+>   l'empilement mis en mesure une heure plus tôt — il s'est reproduit le jour même.
+>   À charge aussi : score **0,36/1** (faible), brique **FVG** (celle qui filtre le moins).
+>   Journée : 18 idées, 21 positions, **+31,91 $** (R par idée −0,04).
+> - **« Je comprends pas ces deux messages »** — (1) le rattrapage de 6 297 lignes venait de la
+>   réparation de l'ingestion gelée : **que des avis de blocage du vieil EA, aucun vrai trade**, et
+>   un seul message au lieu de 6 297. (2) **« ERROR: simulated failure » était MON TEST** : j'ai
+>   cassé l'import volontairement pour prouver que la garde sonne au lieu de se taire. Ce n'était
+>   pas une panne — **j'aurais dû prévenir avant.**
+> - **Corrigé** : le résumé de rattrapage comptait « 1 × INSERT / CREATE / COPY » — des **étiquettes
+>   de commande psql** prises pour des données. Elles sont filtrées (`^[A-Z][A-Z_]*\|`) ; sans ce
+>   filtre elles entraient aussi dans la boucle de notification.
+
+
 > **>>> 2026-07-21 (~14h00 UTC) : TU AVAIS RAISON — MES DEUX CORRECTIFS AURAIENT TUÉ TES DEUX GAINS BTC. ABANDONNÉS.** (446 tests verts, EA 0 erreur, 16 ordres intacts)
 > - **Tes 2 gains BTC, produits par quoi exactement.** `65302` (+22,80 $) = une **réentrée** : rempli
 >   01h56 → objectif 02h05 → ordre reposé 31 s après → rempli 02h15 → objectif 02h54. **9 min 28 s
