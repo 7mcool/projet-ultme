@@ -133,6 +133,44 @@ def test_detail_ne_parle_jamais_dexecution():
         assert interdit not in m, interdit
 
 
+# --- LE JOUR EN CONFIRMATION : UNE ligne, trois formes, silencieuse si l'info manque ------------
+
+def test_ligne_du_jour_quand_le_jour_est_aligne_avec_le_4h():
+    m = notify.format_signal_detail(_setup(meta={
+        "day_alignment": {"case": "aligned", "executable": True,
+                          "label": "haussier, aligné avec le 4h"},
+        "day_watch": None}))
+    assert "🌍 Jour : haussier, aligné avec le 4h" in m.splitlines()
+
+
+def test_ligne_du_jour_quand_le_jour_est_neutre_et_quon_suit_le_4h():
+    m = notify.format_signal_detail(_setup(meta={
+        "day_alignment": {"case": "d1_range", "executable": False,
+                          "label": "neutre (range) — on suit le 4h"},
+        "day_watch": None}))
+    assert "🌍 Jour : neutre (range) — on suit le 4h" in m.splitlines()
+
+
+def test_ligne_du_jour_avertit_quand_un_retournement_se_prepare():
+    """La veille du Jour est une INFORMATION : le plan reste publié intégralement."""
+    m = notify.format_signal_detail(_setup(meta={
+        "day_alignment": {"case": "aligned", "executable": True,
+                          "label": "haussier, aligné avec le 4h"},
+        "day_watch": {"flag": True, "case": "choch", "dir": "short", "bars_ago": 2,
+                      "note": "CHoCH baissier récent sur le Jour, il y a 2 bougies"}}))
+    ligne = [l for l in m.splitlines() if l.startswith("⚠️ Jour :")]
+    assert len(ligne) == 1
+    assert "un retournement se prépare" in ligne[0] and "CHoCH baissier récent" in ligne[0]
+    assert "🌍 Jour :" not in m                                       # UNE seule ligne, pas deux
+    assert "💰 Entrée" in m and "🛑 Stop" in m                        # jamais un veto
+
+
+def test_pas_de_ligne_du_jour_quand_linformation_manque():
+    m = notify.format_signal_detail(_setup())                        # meta sans day_alignment
+    assert "🌍 Jour :" not in m and "⚠️ Jour :" not in m
+    assert "🌍 Biais : Jour haussier" in m                            # la ligne de biais, elle, reste
+
+
 def test_pp_a_contre_sens_est_signale_sans_bloquer():
     m = notify.format_signal_detail(_setup(meta={
         "pp": {"pp": 118500.0, "side": "below", "aligned": False}}))
