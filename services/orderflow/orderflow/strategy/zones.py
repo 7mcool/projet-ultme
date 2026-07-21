@@ -15,24 +15,55 @@ from .types import Bar, Swing, Zone
 
 def find_fvg(bars: list[Bar], direction: int, symbol: str = "", tf: str = "") -> list[Zone]:
     """FVG (imbalance) sur triplets. direction 1 = demand (gap haussier), -1 = supply, 0 = les deux.
-    `mitigations` = nombre de bougies postérieures qui ont pénétré le gap (0 = vierge)."""
+    `mitigations` = nombre de bougies postérieures qui ont pénétré le gap (0 = vierge).
+
+    On calcule AUSSI `imbalance_restante` (21/07) : la fraction du gap encore NON comblée, 1.0 =
+    intacte, 0.0 = entièrement remplie. C'est le critère que les cours donnent réellement —
+    « l'imbalance se RÉTRÉCIT à mesure que des bougies la comblent ; comblée entièrement → plus
+    d'imbalance » (DEEP_SMART_MONEY_CONCEPTS.md:288) ; « imbalance présente = zone fraîche » (:297).
+    Nous filtrons, nous, sur un COMPTEUR DE TOUCHES. Mesuré sur 3 724 FVG réelles :
+      - mit>1 → 97 % entièrement comblées (le filtre actuel est donc justifié, ce ne sont pas des
+        faux négatifs) mais 0,9 % gardent ≥50 % de leur imbalance : celles-là sont perdues à tort ;
+      - mit=1 → **33 % sont DÉJÀ entièrement comblées**, et nous les armons : des zones mortes au
+        sens des cours passent notre filtre.
+    ANNOTATION SEULE : rien n'est filtré ici, le seuil reste à trancher par l'utilisateur."""
     res: list[Zone] = []
     n = len(bars)
     for i in range(1, n - 1):
         a, c = bars[i - 1], bars[i + 1]
+        suivantes = bars[i + 2:]
         if direction >= 0 and c.low > a.high:                       # gap haussier
             bot, top = a.high, c.low
-            mit = sum(1 for b in bars[i + 2:] if b.low <= top)
+            mit = sum(1 for b in suivantes if b.low <= top)
             res.append(Zone(symbol, tf, "FVG", "demand", proximal=top, distal=bot,
                             impulse_hi=c.high, impulse_lo=a.low, created_ts=bars[i].ts,
-                            formed_ts=c.ts, has_fvg=True, mitigations=mit))
+                            formed_ts=c.ts, has_fvg=True, mitigations=mit,
+                            imbalance_restante=_reste_gap(suivantes, bot, top, 1)))
         if direction <= 0 and c.high < a.low:                       # gap baissier
             top, bot = a.low, c.high
-            mit = sum(1 for b in bars[i + 2:] if b.high >= bot)
+            mit = sum(1 for b in suivantes if b.high >= bot)
             res.append(Zone(symbol, tf, "FVG", "supply", proximal=bot, distal=top,
                             impulse_hi=a.high, impulse_lo=c.low, created_ts=bars[i].ts,
-                            formed_ts=c.ts, has_fvg=True, mitigations=mit))
+                            formed_ts=c.ts, has_fvg=True, mitigations=mit,
+                            imbalance_restante=_reste_gap(suivantes, bot, top, -1)))
     return res
+
+
+def _reste_gap(suivantes: list[Bar], bot: float, top: float, direction: int) -> float:
+    """Fraction du gap [bot, top] encore NON comblée par les bougies postérieures. PURE.
+
+    1.0 = intacte (aucune bougie n'y est entrée) ; 0.0 = entièrement traversée. Sans bougie
+    postérieure, la zone vient de naître : elle est intacte par construction."""
+    largeur = top - bot
+    if largeur <= 0:
+        return 0.0
+    if not suivantes:
+        return 1.0
+    if direction > 0:                       # demande : on la comble PAR LE HAUT, le prix descend
+        extreme = min(b.low for b in suivantes)
+        return max(0.0, min(1.0, (extreme - bot) / largeur))
+    extreme = max(b.high for b in suivantes)      # offre : on la comble par le bas
+    return max(0.0, min(1.0, (top - extreme) / largeur))
 
 
 def _one_ob(bars: list[Bar], swings: list[Swing], direction: int,

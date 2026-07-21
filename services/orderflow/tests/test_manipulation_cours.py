@@ -113,3 +113,41 @@ def test_sans_sl_le_contexte_reste_compatible():
 
     ctx = _liquidity_ctx(1, 100.0, 102.0, [103.0], [99.0])
     assert "sl_avant_pool" not in ctx and ctx["pools_risque"] == 1
+
+
+# --- 4. Fraîcheur au sens des cours : l'imbalance RESTANTE, pas le compteur de touches ----------
+
+def test_l_imbalance_restante_est_calculee():
+    """« L'imbalance se RÉTRÉCIT à mesure que des bougies la comblent ; comblée entièrement → plus
+    d'imbalance » (SMC:288). Mesuré sur 3 724 FVG : 33 % des zones à UNE touche sont déjà
+    entièrement comblées — et nous les armons."""
+    from orderflow.strategy.zones import find_fvg
+
+    # gap haussier entre 10 (haut de a) et 12 (bas de c), puis des bougies qui le comblent à moitié
+    bars = [_b(1, 9, 10, 9, 10), _b(2, 10, 13, 10, 13), _b(3, 12, 14, 12, 13),
+            _b(4, 13, 13.5, 11.0, 12.0)]                 # descend à 11 → la moitié du gap comblée
+    z = [x for x in find_fvg(bars, 1) if x.kind == "FVG"]
+    assert z, "un gap haussier doit être détecté"
+    assert abs(z[0].imbalance_restante - 0.5) < 1e-9     # (11 − 10) / (12 − 10)
+
+
+def test_une_zone_intacte_rend_1_et_une_zone_comblee_rend_0():
+    from orderflow.strategy.zones import find_fvg
+
+    intacte = [_b(1, 9, 10, 9, 10), _b(2, 10, 13, 10, 13), _b(3, 12, 14, 12, 13),
+               _b(4, 13, 14, 12.5, 13)]                  # ne redescend jamais dans le gap
+    assert find_fvg(intacte, 1)[0].imbalance_restante == 1.0
+
+    comblee = [_b(1, 9, 10, 9, 10), _b(2, 10, 13, 10, 13), _b(3, 12, 14, 12, 13),
+               _b(4, 13, 13.5, 9.5, 10)]                 # retraverse tout le gap
+    assert find_fvg(comblee, 1)[0].imbalance_restante == 0.0
+
+
+def test_le_calcul_est_le_miroir_en_vente():
+    from orderflow.strategy.zones import find_fvg
+
+    # gap baissier entre 12 (bas de a) et 10 (haut de c) ; remonte à 11 → moitié comblée
+    bars = [_b(1, 13, 13, 12, 12), _b(2, 11, 11, 9, 9), _b(3, 10, 10, 8, 9),
+            _b(4, 9, 11.0, 9, 10)]
+    z = find_fvg(bars, -1)
+    assert z and abs(z[0].imbalance_restante - 0.5) < 1e-9

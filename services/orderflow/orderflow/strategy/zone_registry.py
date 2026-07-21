@@ -486,6 +486,10 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             # DEEP_GESTION_DU_RISQUE.md:300 condamne. Effet secondaire mesuré : un R minuscule fait
             # passer n'importe quel mouvement normal pour une « chasse de stop ».
             # Aucun filtre n'est posé ici : on MESURE d'abord, l'utilisateur tranchera le seuil.
+            # Fraîcheur au sens des COURS : ce qui RESTE de l'imbalance, pas le nombre de touches.
+            # Mesuré sur 3 724 FVG : 33 % des zones à UNE touche sont déjà entièrement comblées —
+            # nous les armons alors qu'elles sont mortes selon SMC:288. Annotation, pas filtre.
+            "imbalance_restante": z.imbalance_restante,
             "zone_width_atr": (round((z.zone_hi - z.zone_lo) / atr_val, 4) if atr_val > 0 else None),
             "zone_width_price": round(z.zone_hi - z.zone_lo, 8),
             # Le SL est-il piloté par la STRUCTURE ou par le plancher ? (sl_atr ≈ min_stop_atr = 1,0

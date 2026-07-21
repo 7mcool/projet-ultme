@@ -71,6 +71,10 @@ class Zone:
     # les trois termes (traverser / clôturer au-delà / cassure de structure ensuite). Distinct de
     # `swept`, qui ne teste que le bord de la zone et ne dit donc rien de la liquidité.
     sweep_cours: dict | None = None
+    # Fraction du gap encore NON comblée (1.0 intacte → 0.0 entièrement remplie). C'est le critère
+    # de fraîcheur que les cours donnent réellement (SMC:288/297) ; `mitigations` n'en est qu'un
+    # proxy. ANNOTATION : aucune décision ne s'en sert aujourd'hui.
+    imbalance_restante: float | None = None
     armed: bool = False
     confirm_mode: str = ""
     confirm_score: float = 0.0
