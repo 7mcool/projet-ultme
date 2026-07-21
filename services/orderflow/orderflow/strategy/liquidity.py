@@ -39,6 +39,50 @@ def detect_sweep(bars: list[Bar], level: float, direction: int) -> bool:
 
 def swept_before_zone(bars: list[Bar], zone_lo: float, zone_hi: float, direction: int) -> bool:
     """Un niveau de liquidité a-t-il été balayé juste avant/à l'entrée dans la zone ?
-    Approx : sur les dernières bougies, une mèche a dépassé la zone du côté du stop puis réintégré."""
+    Approx : sur les dernières bougies, une mèche a dépassé la zone du côté du stop puis réintégré.
+
+    ⚠️ LIMITE CONNUE, MESURÉE LE 21/07 : `ref` est le BORD DE LA ZONE, pas un niveau de liquidité.
+    Ce test ne dit donc PAS ce que les cours appellent un sweep — il dit seulement « le prix a
+    dépassé la zone puis est revenu ». Sur NZDUSD, le `swept=True` venait d'une bougie H4 de la
+    veille sur le distal de la FVG : il ne portait sur aucune liquidité réelle.
+    Conservé tel quel (il alimente les étoiles et le score, dont l'historique doit rester
+    comparable) ; la version fidèle aux cours est `sweep_conforme` ci-dessous, en OBSERVATION."""
     ref = zone_lo if direction > 0 else zone_hi
     return detect_sweep(bars, ref, direction)
+
+
+def sweep_conforme(bars: list[Bar], levels: list[float], direction: int,
+                   lookback: int = 5) -> dict:
+    """SWEEP AU SENS DES COURS, sur un VRAI niveau de liquidité. OBSERVATION — ne décide rien.
+
+    « Pour valider une liquidité comme manipulation : (1) laisser le prix TRAVERSER le niveau,
+    puis (2) CLÔTURER AU-DELÀ ; (3) chercher le displacement/CHoCH de réintégration en LTF. »
+    — DEEP_FORMATION_SMC_ICT.md:452
+    « Très important : la clôture doit être AU-DELÀ du niveau, pas en-deçà. » — :446
+
+    Ici : termes (1) et (2), sur les `lookback` dernières bougies closes, contre les niveaux de
+    liquidité fournis (equal highs/lows, plus-bas de session…). Le terme (3) est évalué par
+    l'appelant, qui seul dispose de la structure.
+
+    Retourne {ok, niveau, depassement, bougies_depuis} — `ok=False` et `niveau=None` si aucun
+    niveau n'a été balayé. Ne renvoie JAMAIS un booléen seul : c'est le niveau balayé qui donne
+    son sens à la mesure.
+    """
+    vide = {"ok": False, "niveau": None, "depassement": 0.0, "bougies_depuis": None}
+    if not bars or not levels:
+        return vide
+    recent = bars[-lookback:]
+    meilleur = None
+    for lvl in levels:
+        for i, b in enumerate(recent):
+            traverse = (b.low < lvl) if direction > 0 else (b.high > lvl)
+            reintegre = (b.close > lvl) if direction > 0 else (b.close < lvl)
+            if not (traverse and reintegre):
+                continue
+            depassement = (lvl - b.low) if direction > 0 else (b.high - lvl)
+            depuis = len(recent) - 1 - i
+            # on retient le balayage le plus PROFOND : c'est celui qui a ramassé le plus de stops
+            if meilleur is None or depassement > meilleur["depassement"]:
+                meilleur = {"ok": True, "niveau": round(float(lvl), 8),
+                            "depassement": round(float(depassement), 8), "bougies_depuis": depuis}
+    return meilleur or vide

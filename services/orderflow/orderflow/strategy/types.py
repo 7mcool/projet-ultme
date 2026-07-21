@@ -66,7 +66,11 @@ class Zone:
     pd_side: str = ""     # "discount" | "premium" | "mid"
     fib_pos: float = 0.0
     status: str = "fresh"  # fresh | armed | mitigated | invalidated | consumed
-    block_type: str = "ob"  # ob | breaker | mitigation (classification shadow, mesure)
+    block_type: str = "ob"  # ob | breaker | sweep_simple | mitigation (classification shadow, mesure)
+    # SWEEP AU SENS DES COURS (21/07), en OBSERVATION : niveau de liquidité réellement balayé +
+    # les trois termes (traverser / clôturer au-delà / cassure de structure ensuite). Distinct de
+    # `swept`, qui ne teste que le bord de la zone et ne dit donc rien de la liquidité.
+    sweep_cours: dict | None = None
     armed: bool = False
     confirm_mode: str = ""
     confirm_score: float = 0.0

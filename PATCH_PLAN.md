@@ -1,5 +1,37 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-21 (~16h00 UTC) : LE STOP N'EST JAMAIS STRUCTUREL — 8 setups sur 8. La géométrie des zones ne pilote RIEN.** (469 tests verts, 20 setups et 16 ordres identiques avant/après)
+> Les lots d'observation du plan sont posés. Ils ne changent **aucune décision** — et ils viennent
+> de produire la mesure la plus dure de la journée.
+> - **🔴 `SL issu du plancher : 8 sur 8`.** Le SL vaut la distance **standard de 1 ATR** sur la
+>   totalité des setups cartographiés, jamais la structure. C'est exactement ce que
+>   `DEEP_GESTION_DU_RISQUE.md:300` interdit (« *le SL doit toujours être défini par rapport à la
+>   structure, jamais standardisé* »).
+>   **Et ce n'est pas un accident** : largeur des zones mesurée entre **0,0246 et 0,6559 ATR**
+>   (médiane 0,26). Le plancher étant à **1,0 ATR**, il l'emporte sur **toutes** les zones — aucune
+>   n'est assez large pour piloter son propre stop. **La sélection de zone est décorative côté risque.**
+> - **🔴 Le stop est posé AVANT l'aimant dans 6 cas sur 8.** Chaque setup a entre **6 et 31 pools de
+>   liquidité sous son stop** ; dans 6 cas, notre stop sera pris **avant** que le pool ne soit
+>   ramassé — la configuration que `DEEP_SMART_MONEY_CONCEPTS.md:175` décrit comme piégée. Jusqu'ici
+>   ces pools n'étaient **jamais regardés** du côté du risque (15 listés côté objectif, 0 côté stop).
+> - **🔵 Le `swept` actuel ne mesure pas ce qu'il prétend** : au sens des cours (traverser +
+>   clôturer au-delà d'un **vrai** niveau de liquidité), seules **30 zones sur 1 105** sont balayées,
+>   et **2** réunissent les trois termes (avec la cassure de structure qui acte la fin de la
+>   manipulation). Notre drapeau, lui, se déclenche bien plus souvent : il parle d'autre chose.
+>   `sweep_cours` est ajouté **en observation**, `swept` est inchangé, la porte reste **OFF**.
+> - **🕒 L'heure des killzones était fausse de 7 heures** (15 h réelle contre 8 h prise sur la bougie
+>   de cartographie) — pire que les 4 h estimées. Toute mesure de killzone antérieure est à jeter.
+>   Corrigé, et la session est désormais annotée sur **tous** les horizons (le corpus se contredit
+>   sur le swing : seule la mesure peut trancher).
+> - **🗑️ Code mort retiré** : `MAX_SETUPS_PER_SYMBOL = 2`, annoncé comme « cap dur d'exposition »,
+>   n'était **lu nulle part**. Un garde-fou qui ne garde rien est pire qu'aucun garde-fou.
+> - **Erreurs que j'ai faites et corrigées en route** : `Zone` utilise `slots` (impossible d'y greffer
+>   un champ à la volée) ; ma première version cherchait la cassure de structure **dans le mauvais
+>   sens** (un CHoCH au lieu d'un BOS : après un balayage des creux, la fin de manipulation d'un
+>   ACHAT est une cassure **haussière**) ; et mon premier relevé annonçait « 0 pool » alors que mon
+>   appel de test omettait la tolérance que la production, elle, transmet bien.
+
+
 > **>>> 2026-07-21 (~15h30 UTC) : LA MANIPULATION N'EST PAS CE QUI NOUS TUE — et l'auto-audit des stops, cassé depuis toujours, est réparé.** (460 tests verts, 16 ordres intacts)
 > - **Sur NZDUSD, notre stop n'a PAS été chassé.** Après le stop à 0,58331, le prix est descendu
 >   **11,2 pips plus bas** (0,58219 = 0,70 ATR), n'est **jamais** revenu au prix d'entrée, et le TP

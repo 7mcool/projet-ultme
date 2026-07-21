@@ -9,6 +9,8 @@ armées (l'EA pose les ordres limites sur la démo). zone_id déterministe = ded
 """
 from __future__ import annotations
 
+import time
+
 from . import bias as bias_mod
 from . import fusion as fusion_mod
 from . import ichimoku as ichimoku_mod
@@ -23,8 +25,8 @@ from .confirm.base import Confirmation
 from .entry import adr, atr, build_breakout, build_entry
 from .instruments import Instrument
 from .premium_discount import zone_pd_ok
-from .liquidity import swept_before_zone, equal_levels
-from .structure import body_closed_beyond, find_swings, detect_choch
+from .liquidity import swept_before_zone, equal_levels, sweep_conforme
+from .structure import body_closed_beyond, find_swings, detect_bos, detect_choch
 from .types import Bias, Setup, Zone
 
 
@@ -150,7 +152,12 @@ def _confirm(ins: Instrument, zone: Zone, ltf_bars, of_state, h4,
     return c
 
 
-MAX_SETUPS_PER_SYMBOL = 2      # cap dur d'exposition par symbole/sens (anti sur-exposition, finding review)
+# SUPPRIMÉ le 21/07 : `MAX_SETUPS_PER_SYMBOL = 2` — « cap dur d'exposition par symbole/sens ».
+# Il n'était LU NULLE PART : une seule occurrence dans tout le dépôt, sa propre définition. Le
+# commentaire annonçait donc un garde-fou qui ne gardait rien, et pouvait laisser croire à une
+# protection inexistante lors d'une relecture. Les vrais plafonds sont ailleurs et, eux, agissent :
+# `risk_guards.evaluate_horizon` côté cerveau, `ZoneMaxPosPerSymbolAllAB` / `ZoneMaxPosPerFluxAB`
+# côté EA (qui émettent désormais BLOCK_CAP_SYMBOLE / BLOCK_CAP_HORIZON au lieu de refuser en silence).
 MAX_DIST_ATR = 8.0             # au-delà, la zone est trop loin pour être actionnable (malus near=N, souple)
 
 # Horizon/type d'un signal selon son unité de temps de cartographie → (clé de contrat, validité en h).
@@ -234,20 +241,43 @@ def _dealing_range(swings, h4):
     return lo, hi
 
 
-def _liquidity_ctx(direction: int, entry: float, tp: float, eq_highs: list, eq_lows: list) -> dict:
+def _liquidity_ctx(direction: int, entry: float, tp: float, eq_highs: list, eq_lows: list,
+                   sl: float | None = None) -> dict:
     """Draw-on-liquidity (cours) : pour un ACHAT, les equal highs AU-DESSUS de l'entrée sont des cibles de
     liquidité (le prix "va chercher" ces stops) ; miroir en VENTE. Annotation PURE (mesure/affichage) — n'altère
-    ni l'entrée, ni le SL, ni les étoiles (rareté préservée, ancrage honnête : on MESURE avant de gater)."""
+    ni l'entrée, ni le SL, ni les étoiles (rareté préservée, ancrage honnête : on MESURE avant de gater).
+
+    AJOUT DU 21/07 — LE CÔTÉ RISQUE. Jusqu'ici, pour un ACHAT, cette fonction ne regardait QUE les
+    pools au-dessus (côté objectif) : en base, 15 pools listés côté cible et **zéro information
+    côté stop**. Or les cours mettent en garde exactement là : « ne jamais entrer sur un niveau
+    portant une figure de liquidité évidente… même une zone propre est piégée si un equal low clair
+    est dessus » (DEEP_SMART_MONEY_CONCEPTS.md:175), et « SL au-delà du high/low de manipulation »
+    (:716). On expose donc aussi les pools SOUS l'entrée (achat) et, surtout, le cas où notre stop
+    est posé JUSTE AU-DESSUS d'un aimant — c'est-à-dire là où tout le monde met le sien.
+    Reste une ANNOTATION : sur NZDUSD, le marché a bien pris tous les pools sous le stop… puis a
+    continué de descendre. Placer le SL plus bas aurait perdu davantage. On mesure, on ne décide pas.
+    """
     if direction > 0:
         pool = sorted(l for l in eq_highs if l > entry)
         side = "equal_highs_above"
+        pool_risque = sorted((l for l in eq_lows if l < entry), reverse=True)   # sous l'entrée
     else:
         pool = sorted((l for l in eq_lows if l < entry), reverse=True)
         side = "equal_lows_below"
+        pool_risque = sorted(l for l in eq_highs if l > entry)                  # au-dessus
     nearest = pool[0] if pool else None
     beyond_tp = bool(nearest is not None and ((direction > 0 and nearest >= tp) or (direction < 0 and nearest <= tp)))
-    return {"pools": len(pool), "side": side,
-            "nearest": round(nearest, 8) if nearest is not None else None, "beyond_tp": beyond_tp}
+    out = {"pools": len(pool), "side": side,
+           "nearest": round(nearest, 8) if nearest is not None else None, "beyond_tp": beyond_tp,
+           "pools_risque": len(pool_risque),
+           "nearest_risque": round(pool_risque[0], 8) if pool_risque else None}
+    if sl is not None and pool_risque:
+        proche = pool_risque[0]
+        # « Notre stop est-il entre l'entrée et le premier aimant ? » = il sera pris AVANT que le
+        # pool ne soit ramassé. C'est la configuration que les cours décrivent comme piégée.
+        out["sl_avant_pool"] = bool(sl > proche if direction > 0 else sl < proche)
+        out["sl_pool_dist"] = round(abs(sl - proche), 8)
+    return out
 
 
 def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None,
@@ -350,7 +380,30 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
 
         # annotation liquidité (sweep) + classification breaker/mitigation-block
         z.swept = swept_before_zone(h4, z.zone_lo, z.zone_hi, direction)
-        z.block_type = "breaker" if z.swept else ("mitigation" if z.kind == "OB" and not z.has_fvg else "ob")
+        # SWEEP CONFORME AUX COURS (21/07) — OBSERVATION, aucune conséquence sur l'armement.
+        # `z.swept` ci-dessus ne teste que le bord de la zone : il ne dit rien de la liquidité.
+        # Ici on teste les VRAIS pools (equal highs/lows) avec les deux premiers termes des cours
+        # (traverser + clôturer au-delà), puis le troisième — displacement/CHoCH de réintégration —
+        # via `detect_choch`, jusqu'ici utilisé uniquement pour périmer une zone.
+        _niveaux = eq_lows if direction > 0 else eq_highs
+        sweep_vrai = sweep_conforme(h4, _niveaux, direction)
+        if sweep_vrai.get("ok"):
+            # TERME 3 — « le prix doit ramasser la liquidité PUIS casser la structure avec le corps
+            # → confirmation que la manipulation est finie » (DEEP_SMART_MONEY_CONCEPTS.md:460).
+            # C'est donc une cassure DANS LE SENS DU SETUP (detect_bos avec `direction`), pas un
+            # CHoCH : après un balayage des creux, la fin de manipulation d'un ACHAT est une
+            # cassure HAUSSIÈRE. (Première version fausse : elle cherchait l'inverse.)
+            sweep_vrai["cassure_apres"] = detect_bos(h4, swings, direction) is not None
+            sweep_vrai["3_termes"] = bool(sweep_vrai["cassure_apres"])
+        z.sweep_cours = sweep_vrai
+        # ÉTIQUETTE HONNÊTE (21/07) : « breaker » désignait toute zone avec z.swept, sans jamais
+        # vérifier la cassure de structure que les cours exigent. Le nom promettait plus que le
+        # test. Un breaker n'est reconnu que si les TROIS termes sont réunis.
+        if sweep_vrai.get("3_termes"):
+            z.block_type = "breaker"
+        else:
+            z.block_type = ("sweep_simple" if z.swept else
+                            ("mitigation" if z.kind == "OB" and not z.has_fvg else "ob"))
 
         # FVG jamais seule : n'arme qu'en confluence sweep (combo mesuré) ; sinon reste contexte
         if z.kind == "FVG" and pilot_fvg_needs_sweep and not z.swept:
@@ -390,7 +443,13 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         if e is None:
             continue
         zid = make_zone_id(z, ins.digits)
-        hour_utc = int((h4[-1].ts // 3_600_000) % 24) if h4 else 0
+        # HEURE DE LA DÉCISION (corrigé le 21/07). On utilisait l'heure d'OUVERTURE de la dernière
+        # bougie de cartographie : sur une UT H4, elle peut dater de près de 4 h. Toute la mesure
+        # shadow des killzones — « la manipulation a-t-elle des heures ? » — était donc faite sur
+        # une heure inexacte, donc inexploitable. On prend l'heure RÉELLE du moment où la décision
+        # est prise. L'ancienne valeur reste exposée pour ne pas casser la comparaison historique.
+        hour_bougie = int((h4[-1].ts // 3_600_000) % 24) if h4 else 0
+        hour_utc = int(time.gmtime().tm_hour)
         dirn = 1 if e["direction"] == "long" else -1
         rng = (range_hi - range_lo)
         pd_range_fib = round((z.mid - range_lo) / rng, 3) if rng > 0 else 0.5
@@ -420,6 +479,19 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             "trigger": 0.0,
             "sl_atr": e.get("sl_atr"),                               # distance du SL en ATR (mesure)
             "sl_buffer_atr": e.get("sl_buffer_atr"),                 # marge anti-mèche appliquée
+            # LARGEUR DE LA ZONE, en fraction d'ATR (OBSERVATION — 21/07). C'est la cause racine du
+            # SL standard que les cours interdisent : une FVG de 0,4 pip (2,5 % de l'ATR) n'est pas
+            # une zone, c'est un point. Son SL structurel s'effondre, le plancher de 1 ATR prend le
+            # relais, et on obtient exactement le « SL en distance fixe » que
+            # DEEP_GESTION_DU_RISQUE.md:300 condamne. Effet secondaire mesuré : un R minuscule fait
+            # passer n'importe quel mouvement normal pour une « chasse de stop ».
+            # Aucun filtre n'est posé ici : on MESURE d'abord, l'utilisateur tranchera le seuil.
+            "zone_width_atr": (round((z.zone_hi - z.zone_lo) / atr_val, 4) if atr_val > 0 else None),
+            "zone_width_price": round(z.zone_hi - z.zone_lo, 8),
+            # Le SL est-il piloté par la STRUCTURE ou par le plancher ? (sl_atr ≈ min_stop_atr = 1,0
+            # signifie « plancher », donc distance standard.) Rend le défaut visible d'un coup d'œil.
+            "sl_du_plancher": bool(e.get("sl_atr") is not None
+                                   and abs(float(e["sl_atr"]) - 1.0) < 1e-6),
             "stars": stars,
             # contrat K5 : clé canonique ("swing"|"day"|"intraday"|"longterm"), libellé humain à part
             "horizon": horizon_key(tf),
@@ -468,14 +540,19 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             # pas un objectif et ne doit pas déclencher un « TP1 atteint » immédiat.
             "tp_scenarios": _tp_scenarios(e["entry"], e["tp"], e["sl"], dirn, pivots,
                                           cur_price=cur_price, digits=ins.digits),
-            # Filtre de session des cours : ANNOTÉ pour les flux courts (M15/H1), jamais un veto.
-            "session_course": (session_note((hour_utc + LOCAL_UTC_OFFSET_H) % 24)
-                               if str(tf).upper() in ("M15", "H1") else None),
+            # Filtre de session des cours : ANNOTÉ, jamais un veto. Étendu au H4 le 21/07 : le
+            # corpus se contredit sur les killzones en swing (« pas besoin » ICT:750 contre
+            # « uniquement dans la session » SMC:516) — seule la mesure peut trancher, encore
+            # faut-il annoter TOUS les horizons.
+            "session_course": session_note((hour_utc + LOCAL_UTC_OFFSET_H) % 24),
+            "heure_utc": hour_utc,                                   # heure RÉELLE de la décision
+            "heure_bougie_utc": hour_bougie,                          # ancienne valeur (comparaison)
             "adr": round(adr_val, 8),                                # amplitude quotidienne moyenne
             "adr_tp_ok": bool(adr_val > 0 and e["risk_dist"] <= adr_val),  # TP 1R atteignable dans l'ADR
             "abnormal_candle": abnormal,                             # spike anormal (garde-fou, mesuré)
             "pd_range_fib": pd_range_fib,
-            "liquidity": _liquidity_ctx(dirn, e["entry"], e["tp"], eq_highs, eq_lows),  # equal highs/lows (cours)
+            "liquidity": _liquidity_ctx(dirn, e["entry"], e["tp"], eq_highs, eq_lows,
+                                        sl=e["sl"]),   # cibles ET pools sous le stop (cours)
             # Confluences FUSION (OTE / niveaux ronds / W1 / régime EMA50) — OBSERVÉES + mesurées,
             # n'altèrent PAS les étoiles (rareté préservée) ni l'entrée (ancrage honnête : shadow d'abord).
             "fusion": fusion_mod.confluences(dirn, d1, pd_range_fib, e["entry"], ins.klass, ins.digits, atr_val),
@@ -537,7 +614,8 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             "sl_buffer_atr": b.get("sl_buffer_atr"),
             "tp_scenarios": _tp_scenarios(b["entry"], b["tp"], b["sl"], dirn, pivots,
                                           cur_price=cur_price, digits=ins.digits),
-            "liquidity": _liquidity_ctx(dirn, b["entry"], b["tp"], eq_highs, eq_lows),
+            "liquidity": _liquidity_ctx(dirn, b["entry"], b["tp"], eq_highs, eq_lows,
+                                        sl=b["sl"]),
             "shadow": shadow_mod.build_variants(b["entry"], b["sl"], atr_val, dirn, hour_utc,
                                                 news_flag, current_price=cur_price),
         })

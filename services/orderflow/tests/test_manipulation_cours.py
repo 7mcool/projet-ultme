@@ -1,0 +1,115 @@
+"""SWEEP AU SENS DES COURS, LARGEUR DE ZONE, POOLS CÔTÉ RISQUE — tout en OBSERVATION.
+
+Mesure du 21/07 : notre `swept` ne teste que le BORD DE LA ZONE, jamais un niveau de liquidité.
+Le `swept=True` de NZDUSD venait d'une bougie H4 de la veille sur le distal de la FVG : il ne
+portait sur aucune liquidité réelle. Les cours exigent trois termes enchaînés :
+
+  « Pour valider une liquidité comme manipulation : (1) laisser le prix TRAVERSER le niveau, puis
+    (2) CLÔTURER AU-DELÀ ; (3) chercher le displacement/CHoCH de réintégration. »
+  — DEEP_FORMATION_SMC_ICT.md:452
+  « le prix doit ramasser la liquidité PUIS casser la structure avec le corps → confirmation que
+    la manipulation est finie. » — DEEP_SMART_MONEY_CONCEPTS.md:460
+
+Rien de tout cela ne bloque quoi que ce soit : `swept` historique est inchangé, la porte
+`strategy_fvg_needs_sweep` reste OFF (la mesure penche à l'inverse : swept=False fait mieux).
+"""
+from orderflow.strategy.liquidity import sweep_conforme, swept_before_zone
+from orderflow.strategy.types import Bar
+
+
+def _b(ts, o, h, l, c):
+    return Bar(ts=ts, open=o, high=h, low=l, close=c, volume=1.0)
+
+
+# --- 1. Le sweep des cours porte sur un NIVEAU, pas sur le bord de la zone ----------------------
+
+def test_sweep_conforme_exige_traversee_ET_cloture_au_dela():
+    """Terme 1 seul (mèche qui traverse mais clôture EN DESSOUS) ne suffit pas."""
+    niveau = 100.0
+    traverse_sans_reintegrer = [_b(1, 101, 101, 98.0, 98.5)]      # clôture SOUS le niveau
+    assert sweep_conforme(traverse_sans_reintegrer, [niveau], 1)["ok"] is False
+
+    traverse_et_reintegre = [_b(1, 101, 102, 98.0, 101.0)]        # mèche dessous, clôture dessus
+    r = sweep_conforme(traverse_et_reintegre, [niveau], 1)
+    assert r["ok"] is True and r["niveau"] == 100.0
+    assert r["depassement"] == 2.0                                # 100.0 − 98.0
+
+
+def test_sweep_conforme_ne_regarde_pas_le_bord_de_la_zone():
+    """La différence de fond avec l'ancien test : sans niveau de liquidité, il n'y a PAS de sweep."""
+    bars = [_b(1, 101, 102, 98.0, 101.0)]
+    assert sweep_conforme(bars, [], 1)["ok"] is False             # aucun pool → rien à balayer
+    # ...alors que l'ancien test, lui, répond « oui » sur le simple bord de zone
+    assert swept_before_zone(bars, 100.0, 103.0, 1) is True
+
+
+def test_sweep_conforme_retient_le_balayage_le_plus_profond():
+    bars = [_b(1, 101, 102, 99.5, 101.0), _b(2, 101, 102, 97.0, 101.5)]
+    r = sweep_conforme(bars, [100.0], 1)
+    assert r["depassement"] == 3.0 and r["bougies_depuis"] == 0    # la 2e bougie, plus profonde
+
+
+def test_sweep_conforme_en_vente_est_le_miroir():
+    bars = [_b(1, 99, 103.0, 98, 99.0)]                            # mèche AU-DESSUS, clôture dessous
+    r = sweep_conforme(bars, [100.0], -1)
+    assert r["ok"] is True and r["depassement"] == 3.0
+
+
+def test_sweep_conforme_ne_rend_jamais_un_booleen_nu():
+    """Le niveau balayé donne son sens à la mesure : sans lui, « swept=True » ne veut rien dire —
+    c'est exactement l'erreur qu'on répare."""
+    r = sweep_conforme([], [100.0], 1)
+    assert set(r) >= {"ok", "niveau", "depassement", "bougies_depuis"}
+    assert r["niveau"] is None
+
+
+# --- 2. Largeur de zone : la cause racine du SL standard ----------------------------------------
+
+def test_la_largeur_de_zone_est_annotee_et_le_sl_du_plancher_signale():
+    """Une FVG de 0,4 pip (2,5 % de l'ATR) n'est pas une zone, c'est un point : son SL structurel
+    s'effondre, le plancher de 1 ATR prend le relais, et on obtient le « SL en distance fixe » que
+    DEEP_GESTION_DU_RISQUE.md:300 interdit. On l'ANNOTE — le seuil reste à trancher."""
+    from tests.test_horizons import UPTREND_OB          # jeu de bougies haussier partagé
+    from orderflow.strategy.instruments import get
+    from orderflow.strategy.zone_registry import map_symbol
+
+    _, _, setups = map_symbol(get("BTCUSDm"), UPTREND_OB, UPTREND_OB, tf="H4",
+                              of_state={"score": 45, "absorption_buy": 2, "absorption_sell": 0})
+    assert setups
+    m = setups[0].meta
+    assert m["zone_width_atr"] is not None and m["zone_width_atr"] >= 0
+    assert m["zone_width_price"] >= 0
+    assert isinstance(m["sl_du_plancher"], bool)       # « ce SL vient-il de la structure ou du plancher ? »
+
+
+# --- 3. Pools de liquidité DU CÔTÉ DU RISQUE ---------------------------------------------------
+
+def test_les_pools_sous_le_stop_sont_enfin_regardes():
+    """Avant : pour un ACHAT, seuls les pools AU-DESSUS (côté objectif) étaient listés — 15 pools
+    côté cible, zéro information côté stop. Les cours mettent pourtant en garde exactement là."""
+    from orderflow.strategy.zone_registry import _liquidity_ctx
+
+    ctx = _liquidity_ctx(1, entry=100.0, tp=102.0, eq_highs=[103.0, 105.0],
+                         eq_lows=[99.0, 97.0], sl=99.5)
+    assert ctx["pools"] == 2                       # cibles au-dessus (inchangé)
+    assert ctx["pools_risque"] == 2                # ...et enfin les aimants en dessous
+    assert ctx["nearest_risque"] == 99.0
+    # notre stop (99,5) est ENTRE l'entrée et l'aimant (99,0) : il sera pris AVANT le pool
+    assert ctx["sl_avant_pool"] is True
+    assert ctx["sl_pool_dist"] == 0.5
+
+
+def test_un_stop_place_au_dela_du_pool_n_est_pas_signale():
+    from orderflow.strategy.zone_registry import _liquidity_ctx
+
+    ctx = _liquidity_ctx(1, entry=100.0, tp=102.0, eq_highs=[103.0],
+                         eq_lows=[99.0], sl=98.5)    # stop SOUS l'aimant
+    assert ctx["sl_avant_pool"] is False
+
+
+def test_sans_sl_le_contexte_reste_compatible():
+    """Rétro-compatibilité : les appelants qui ne passent pas de SL ne doivent rien casser."""
+    from orderflow.strategy.zone_registry import _liquidity_ctx
+
+    ctx = _liquidity_ctx(1, 100.0, 102.0, [103.0], [99.0])
+    assert "sl_avant_pool" not in ctx and ctx["pools_risque"] == 1
