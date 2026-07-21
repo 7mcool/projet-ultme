@@ -134,3 +134,32 @@ def test_pas_de_signal_mort_ne_ni_de_reannonce_immediate():
     assert lc.is_new(state, mort, now + 20) is False         # clos il y a 10 s → PAS de ré-annonce
     assert lc.is_new(state, mort, now + 10 + lc.REANNOUNCE_COOLDOWN_S + 1) is True
     lc._recent_closed.clear()
+
+
+# --- 21/07 : un redémarrage n'est pas un événement de marché -----------------------------------
+
+def test_refresh_seen_decale_au_lieu_de_tout_remettre_a_neuf():
+    """Le rafraîchissement offrait 30 min de grâce NEUVES à chaque suivi au démarrage — y compris à
+    ceux que la carte avait déjà abandonnés (mesuré le 21/07 : last_seen_ts = âge du conteneur).
+    On répercute désormais la seule durée d'indisponibilité : la fraîcheur RELATIVE est conservée."""
+    frais, vieux = 1000.0, 100.0
+    state = {"frais": {"last_seen_ts": frais}, "vieux": {"last_seen_ts": vieux}}
+    lifecycle.refresh_seen(state, now_ts=2000.0, downtime_s=300.0)   # 5 min de coupure
+
+    assert state["frais"]["last_seen_ts"] == 1300.0
+    assert state["vieux"]["last_seen_ts"] == 400.0
+    # LE point : l'écart d'ancienneté entre les deux est PRÉSERVÉ
+    assert state["frais"]["last_seen_ts"] - state["vieux"]["last_seen_ts"] == frais - vieux
+
+
+def test_refresh_seen_ne_projette_jamais_dans_le_futur():
+    state = {"z": {"last_seen_ts": 1900.0}}
+    lifecycle.refresh_seen(state, now_ts=2000.0, downtime_s=99999.0)
+    assert state["z"]["last_seen_ts"] == 2000.0
+
+
+def test_refresh_seen_sans_duree_connue_garde_l_ancien_comportement():
+    """1er lancement (pas de fichier d'état) : aucune régression silencieuse."""
+    state = {"z": {"last_seen_ts": 10.0}}
+    lifecycle.refresh_seen(state, now_ts=2000.0)
+    assert state["z"]["last_seen_ts"] == 2000.0

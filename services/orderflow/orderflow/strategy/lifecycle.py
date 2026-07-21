@@ -105,10 +105,29 @@ def check_tp1(state: dict, setup, cur_price) -> bool:
     return hit
 
 
-def refresh_seen(state: dict, now_ts: float) -> None:
-    """Au DÉMARRAGE : remet last_seen=now pour tous → évite une clôture en masse au redémarrage."""
+def refresh_seen(state: dict, now_ts: float, downtime_s: float | None = None) -> None:
+    """Au DÉMARRAGE : compense l'INDISPONIBILITÉ du cerveau, sans effacer l'ancienneté réelle.
+
+    POURQUOI (corrigé le 21/07) : cette fonction remettait `last_seen_ts = now` pour TOUS les
+    suivis. Un redémarrage offrait donc 30 minutes de grâce neuves à chacun — y compris à ceux que
+    la carte avait déjà abandonnés. Mesuré ce jour-là : les 5 plans morts avaient un `last_seen_ts`
+    exactement égal à l'âge du conteneur. Un redémarrage technique n'est pas un événement de marché.
+
+    Mais la supprimer serait pire : après une coupure d'une heure, TOUS les signaux vivants
+    seraient clôturés d'un coup au démarrage — une invalidation en masse causée par notre panne,
+    pas par le prix. C'est ce que cette fonction existe pour empêcher.
+
+    La correction juste est donc un DÉCALAGE : on ajoute la durée d'indisponibilité à chaque
+    `last_seen_ts`. La fraîcheur RELATIVE est préservée — un signal déjà périmé avant l'arrêt le
+    reste, un signal frais le reste aussi. `downtime_s=None` conserve l'ancien comportement pour
+    les appelants qui ne savent pas mesurer la coupure (jamais de régression silencieuse).
+    """
     for st in state.values():
-        st["last_seen_ts"] = now_ts
+        if downtime_s is None:
+            st["last_seen_ts"] = now_ts
+        elif downtime_s > 0:
+            ancien = float(st.get("last_seen_ts") or 0.0)
+            st["last_seen_ts"] = min(now_ts, ancien + downtime_s)
 
 
 def evaluate_closures(state: dict, now_ts: float, price_of, grace_s: float) -> list[dict]:

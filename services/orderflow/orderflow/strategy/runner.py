@@ -44,7 +44,7 @@ from . import gate_state as gate_state_mod
 from . import regime_report as regime_report_mod
 from .instruments import INSTRUMENTS, get, is_open, of_key_for
 from .types import Setup
-from .zone_registry import _tp_scenarios, horizon_key, horizon_label, map_symbol
+from .zone_registry import _tp_scenarios, horizon_key, horizon_label, make_zone_id, map_symbol
 
 log = logging.getLogger("orderflow.strategy")
 
@@ -731,6 +731,24 @@ def _risque_ouvert_par_sens(symbol: str) -> dict[str, float]:
     return out
 
 
+#: Statuts de zone qui tuent le plan : la zone n'est plus tradable, republier serait mentir.
+#: L'ABSENCE d'une zone du tour courant n'en fait PAS partie — c'est le rôle de l'anti-churn.
+ZONE_STATUTS_MORTS = ("invalidated", "choch_invalidated", "mitigated")
+
+
+def _zone_morte(statut_zone: dict, zone_id: str) -> bool:
+    """La zone de ce setup porte-t-elle un statut DUR sur la carte fraîche ?
+
+    Détail qui compte : le scénario B porte un zone_id suffixé « :B » alors que sa ZONE est la même
+    que celle du scénario A. Sans retirer ce suffixe, la jambe B ne serait jamais rapprochée de sa
+    zone et survivrait à l'invalidation qui vient de tuer sa jumelle.
+
+    Zone introuvable dans la carte (statut inconnu) → on ne retire RIEN : l'absence n'est pas une
+    invalidation, et dans le doute l'ordre déjà posé garde sa place."""
+    base = zone_id[:-2] if zone_id.endswith(":B") else zone_id
+    return statut_zone.get(base, "") in ZONE_STATUTS_MORTS
+
+
 def _annoter_plafond_shadow(symbol: str, setups: list) -> None:
     """OBSERVATION du plafond « risque cumulé par actif ET par sens » — NE BLOQUE RIEN.
 
@@ -1022,7 +1040,20 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     for s in setups:
         validity_h = min(float((s.meta or {}).get("validity_h", 96) or 96),
                          float(settings.strategy_zone_expiry_hours))
-        prior_expiry = (state.get(s.zone_id) or {}).get("expiry_ts")
+        # EXPIRATION : on garde celle du suivi en cours (elle ne doit pas glisser à chaque passe,
+        # sinon un plan ne mourrait jamais), mais on la REPLAFONNE à la durée annoncée.
+        # BUG MESURÉ LE 21/07 : `prior_expiry` était réutilisé tel quel, sans borne. Cas réel,
+        # USTECm:H4:FVG:supply:29361.12 → expiry − announced = 345 600 s = 96,00 h exactement, soit
+        # DEUX FOIS le plafond configuré (strategy_zone_expiry_hours = 48), avec un ordre encore
+        # vivant et un libellé annonçant toujours « swing (quelques jours) ». Le réglage disait 48,
+        # le système vivait 96 : une incohérence interne, pas un choix.
+        _st = state.get(s.zone_id) or {}
+        prior_expiry = _st.get("expiry_ts")
+        annonce = _st.get("announced_ts")
+        if prior_expiry and annonce:
+            # borne dure : jamais plus loin que « annoncé + validité ». Ne raccourcit que ce qui
+            # dépasse ; n'annule aucun ordre — seule l'échéance transmise à l'EA change.
+            prior_expiry = min(float(prior_expiry), float(annonce) + validity_h * 3600.0)
         s.meta["expiry_ms"] = int(
             (float(prior_expiry) if prior_expiry else now_ts + validity_h * 3600.0) * 1000)
         # HORIZON HONNÊTE : la durée annoncée est la validité RÉELLE après plafonnement par
@@ -1032,8 +1063,24 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         s.meta["horizon"] = horizon_key(s.tf)
         cache[s.zone_id] = s
     momentary_ids = {s.zone_id for s in setups}
-    poi_setups = list(setups) + [cache[zid] for zid in list(cache)
-                                 if zid in state and zid not in momentary_ids]
+    # STATUT ACTUEL DES ZONES, tel que la carte fraîche vient de le recalculer ce tour.
+    # (`zones` accumule le `kept` de chaque horizon : chaque zone y est passée par
+    # refresh_zone_status et par la péremption CHoCH juste avant d'arriver ici.)
+    statut_zone = {make_zone_id(z, ins.digits): z.status for z in zones}
+    poi_setups = list(setups) + [
+        cache[zid] for zid in list(cache)
+        if zid in state and zid not in momentary_ids
+        # LE PLAN PUBLIÉ DOIT DÉCRIRE LA CARTE D'AUJOURD'HUI (21/07).
+        # Un setup repris du cache repartait au feed avec le statut de zone qu'il avait au moment
+        # de sa mise en cache. Cas réel journalisé : USTECm:M15:FVG:supply:29415.9 — ordre 2987460826
+        # resté vivant ~30 min sur une zone que la carte avait déjà abandonnée, jusqu'au
+        # ZONE_CANCEL_ABSENT. Les cours sont nets : « après un CHoCH, TOUTES les zones du sens
+        # précédent deviennent invalides d'un coup » (DEEP_SMART_MONEY_CONCEPTS.md:244) et « comblée
+        # entièrement → plus d'imbalance » (:288).
+        # VOLONTAIREMENT ÉTROIT : on ne retire que sur un statut DUR. L'ABSENCE du tour ne retire
+        # RIEN — c'est précisément ce que l'anti-churn protège (confirmation qui clignote), et un
+        # ordre en attente ne doit jamais être annulé sans raison dure.
+        and not _zone_morte(statut_zone, zid)]
     # Les setups repris du CACHE n'ont pas traversé le calcul ci-dessus : sans cette ligne, ils
     # partent au feed avec la raison de blocage qu'ils portaient au moment de leur mise en cache
     # (potentiellement d'il y a des heures, voire d'avant un redémarrage — le cache est persisté).
@@ -1485,7 +1532,17 @@ async def main() -> None:
     # relance le cerveau, et c'est le moment où le revenge-trade coûte le plus cher.
     _loss_pause.update(_load_loss_pause(loss_pause_path))
     _signals_index.update(signals_index_mod.load_index(bd))  # les boutons envoyés avant un redémarrage restent cliquables
-    lifecycle_mod.refresh_seen(state, time.time())   # au démarrage : pas de clôture en masse
+    # DURÉE D'INDISPONIBILITÉ = temps écoulé depuis la dernière sauvegarde de l'état. C'est la seule
+    # mesure honnête de « combien de temps le cerveau a été absent ». On la répercute sur les suivis
+    # au lieu de leur offrir une fraîcheur neuve : un signal déjà périmé avant l'arrêt le reste.
+    try:
+        _downtime = max(0.0, time.time() - os.path.getmtime(state_path))
+    except OSError:
+        _downtime = None                              # 1er lancement : ancien comportement, sans surprise
+    lifecycle_mod.refresh_seen(state, time.time(), downtime_s=_downtime)
+    if _downtime:
+        log.info("redémarrage : %.0f min d'indisponibilité répercutées sur %d suivi(s) "
+                 "(la fraîcheur relative des signaux est conservée).", _downtime / 60.0, len(state))
     close_grace_s = settings.strategy_signal_close_grace_min * 60
     # curseur ZONE_EVENTS PERSISTÉ (finding #4) : on rattrape les ENTER/EXIT écrits pendant un arrêt (notifs/ledger
     # idempotents → pas de doublon). 1er lancement (fichier absent) : baseline à l'EOF (events futurs seulement).
