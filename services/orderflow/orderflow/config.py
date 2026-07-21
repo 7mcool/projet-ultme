@@ -162,13 +162,25 @@ class Settings(BaseSettings):
     strategy_digest_hour_utc: int = -1         # heure UTC d'émission du digest quotidien (-1 = off).
     strategy_digest_days: int = 1              # fenêtre (jours) du digest.
 
+    # --- JUGE DE MESURE (boucle mesure→verdict→armement) : sa PROPRE heure, plus celle du digest ---
+    # POURQUOI : le juge, l'audit des stops et le bilan des régimes étaient conditionnés à
+    # strategy_digest_hour_utc, qui vaut -1 et n'a jamais été défini sur le VPS → ils n'ont JAMAIS
+    # tourné. La mesure ne pouvait donc rien gouverner. Le juge a désormais son heure à lui, active
+    # par défaut : la charte demande que la mesure gouverne, pas qu'elle attende un réglage oublié.
+    strategy_gate_hour_utc: int = 6            # heure UTC du jugement quotidien (-1 = off ; borne bot 0-23)
+    strategy_gate_min_n: int = 30              # trades résolus requis AVANT tout verdict (borne bot 10-200)
+    strategy_gate_days: int = 90               # profondeur de la fenêtre de mesure (jours)
+
     # --- Futures crypto : OBSERVATION shadow (OI / funding / liquidations). Requiert crypto_market=futures_usdt ---
     crypto_futures_observe: bool = False       # True = souscrit @forceOrder + @markPrice et poll openInterest (shadow).
     crypto_oi_poll_seconds: int = 60           # cadence de sondage REST de l'open interest.
 
     # --- Moteur RANGE en SHADOW silencieux (mesure trend vs range) : jamais exécuté, jamais notifié ---
     strategy_regime_shadow: bool = False       # True = collecte les contrefactuels range (tag RANGE_SHADOW) en base
-    strategy_regime_report_hours: int = -1     # >0 = le runner émet UNE fois le bilan trend/range après N heures (ex 48)
+    # FENÊTRE (heures) du bilan trend/range. Ce n'était PAS un interrupteur utile : à -1 le bilan
+    # ne partait jamais, et il était de toute façon coincé dans le bloc mort du digest. Il repart
+    # désormais AVEC le juge, une fois par jour, et ne parle que s'il a des setups résolus à montrer.
+    strategy_regime_report_hours: int = 48
     strategy_d1_shadow: bool = True            # zones D1 en MESURE SHADOW pure (tag D1_ZONE_SHADOW, jamais armé/notifié)
     strategy_v1_shadow: bool = True            # ancien edge v1 (CHoCH H4 + filtre sweep) remesuré en SHADOW pure
                                                # (tag V1_CHOCH_SHADOW, jamais armé/notifié/exécuté)

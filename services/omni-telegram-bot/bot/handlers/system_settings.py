@@ -25,7 +25,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from .. import keyboards, mt5_bridge, overrides, settings_ui, texts
+from .. import gate_view, keyboards, mt5_bridge, overrides, settings_ui, texts
 from ..config import settings
 from .common import safe_edit
 
@@ -60,6 +60,8 @@ def _menu() -> object:
     b.button(text="🔌 Interrupteurs", callback_data="sys:switches")
     b.button(text="🛡️ Risque & plafonds", callback_data="sys:risk")
     b.button(text="📡 Envoi des signaux", callback_data="sys:signals")
+    b.button(text="⚖️ Le juge de la mesure", callback_data="sys:gate")
+    b.button(text="⚖️ Juger maintenant", callback_data="sys:gatenow")
     b.button(text="🎙️ Briefs & voix", callback_data="sys:voice")
     b.button(text="⬅️ Retour", callback_data="menu:main")
     b.adjust(1)
@@ -82,6 +84,7 @@ async def _show_root(target, uid: int) -> None:
         f"• Arrêt d'urgence (CLOSE_ALL) : {_switch_state('CLOSE_ALL')}\n\n"
         f"• 📡 Envoi des signaux : {texts.esc(settings_ui.format_value('strategy_signal_windows'))} "
         f"UTC · {texts.esc(settings_ui.format_value('strategy_signal_max_per_window'))} par fenêtre\n\n"
+        f"• ⚖️ Juge de la mesure : {texts.esc(gate_view.summary_line())}\n\n"
         "Chaque bascule passe par le pont signé et te sera confirmée.\n"
         "<i>Dans chaque rubrique, ✍️ « Saisir ma valeur » te laisse écrire toi-même.</i>"
     )
@@ -232,9 +235,12 @@ async def msg_estop(message: Message, state: FSMContext) -> None:
 # bouton ✍️ qui ouvre une saisie texte bornée (demande 20/07 : « je veux être INDÉPENDANT »).
 # Les callbacks ne portent qu'un CODE court et un INDEX de raccourci (budget 64 octets).
 
-def _group_kb(group: str) -> object:
+def _group_kb(group: str, head: tuple = ()) -> object:
     b = InlineKeyboardBuilder()
     sizes: list[int] = []
+    for text, data in head:                 # actions immédiates de la rubrique, en tête
+        b.button(text=text, callback_data=data)
+        sizes.append(1)
     for key in settings_ui.GROUPS[group].keys:
         spec = settings_ui.SPECS[key]
         for i in range(len(spec.presets)):
@@ -252,11 +258,16 @@ _RISK_NOTE = ("<i>Le plafond « à réduire progressivement quand tout ira bien 
               "consignée.</i>")
 
 # Rubrique → callback de son écran (retour après une saisie libre).
-_GROUP_CB = {"risk": "sys:risk", "signals": "sys:signals", "voice": "sys:voice"}
+_GROUP_CB = {"risk": "sys:risk", "signals": "sys:signals", "gate": "sys:gate",
+             "voice": "sys:voice"}
+
+# Boutons d'ACTION propres à une rubrique (au-dessus des réglages).
+_GROUP_HEAD = {"gate": (("⚖️ Juger maintenant", "sys:gatenow"),)}
 
 
 async def _show_group(cq: CallbackQuery, group: str, extra: str = "") -> None:
-    await safe_edit(cq, settings_ui.render_group(group, extra), _group_kb(group))
+    await safe_edit(cq, settings_ui.render_group(group, extra),
+                    _group_kb(group, _GROUP_HEAD.get(group, ())))
 
 
 # --- 🛡️ Risque & plafonds (BRAIN_OVERRIDES, relu à chaud par le cerveau) -------------------
@@ -279,6 +290,32 @@ async def cb_signals(cq: CallbackQuery) -> None:
         return
     await _show_group(cq, "signals")
     await cq.answer()
+
+
+# --- ⚖️ Le juge de la mesure (réglages G3 + convocation G2) --------------------------------
+
+@router.callback_query(F.data == "sys:gate")
+async def cb_gate(cq: CallbackQuery) -> None:
+    if not _is_admin(cq.from_user.id):
+        await cq.answer("Réservé admin.", show_alert=True)
+        return
+    await _show_group(cq, "gate", f"• État : {texts.esc(gate_view.summary_line())}")
+    await cq.answer()
+
+
+@router.callback_query(F.data == "sys:gatenow")
+async def cb_gate_now(cq: CallbackQuery) -> None:
+    """Convocation immédiate (contrat G2) : un drapeau, aucune décision prise ici."""
+    if not _is_admin(cq.from_user.id):
+        await cq.answer("Réservé admin.", show_alert=True)
+        return
+    ok, msg = gate_view.request_gate_now()          # ne lève jamais : (ok, message)
+    await cq.answer("⚖️ Demande envoyée" if ok else "🚫 Demande impossible", show_alert=not ok)
+    b = InlineKeyboardBuilder()
+    b.button(text="⚖️ Le juge de la mesure", callback_data="sys:gate")
+    b.button(text="⚙️ Réglages système", callback_data="menu:system")
+    b.adjust(1)
+    await cq.message.answer(msg, reply_markup=b.as_markup())
 
 
 # --- 🎙️ Briefs & voix ----------------------------------------------------------------------
@@ -345,9 +382,14 @@ async def _back_to_group(cq: CallbackQuery, group: str) -> None:
     appelé par l'action, et Telegram refuse la seconde réponse au même callback."""
     if group == "voice":
         await _show_voice(cq)
-    else:
-        await _show_group(cq, group if group in settings_ui.GROUPS else "risk",
-                          _RISK_NOTE if group == "risk" else "")
+        return
+    group = group if group in settings_ui.GROUPS else "risk"
+    extra = ""
+    if group == "risk":
+        extra = _RISK_NOTE
+    elif group == "gate":
+        extra = f"• État : {texts.esc(gate_view.summary_line())}"
+    await _show_group(cq, group, extra)
 
 
 @router.callback_query(F.data.startswith("sysp:"))

@@ -604,6 +604,32 @@ class Storage:
             out.setdefault(r["tag"], []).append(float(r["result_r"]))
         return out
 
+    async def resolved_outcomes_by_brick(self, days: int = 90) -> dict[tuple[str, str], list[float]]:
+        """{(brique, horizon): [result_r,…]} des setups RÉSOLUS → matière RÉELLE du juge (T2).
+
+        POURQUOI cette méthode remplace `resolved_outcomes_by_tag` pour le juge : 100 % des lignes
+        du moteur principal portent le MÊME tag ('SHADOW démo — non prouvé'). Grouper par tag ne
+        distinguait donc rien — un seul panier fourre-tout, dans lequel une brique perdante était
+        noyée par les autres. On groupe ici sur ce qui décide vraiment : la brique (kind+scénario)
+        et l'horizon (l'UT de cartographie ramenée à swing/day/intraday/longterm). Les moteurs
+        shadow purs sont préfixés par leur tag → paniers séparés, jamais mêlés au moteur principal.
+
+        Le scénario vient de shadow->>'scenario' ; à défaut (lignes anciennes) il est déduit du
+        suffixe ':B' du zone_id — même règle que le runner, aucune invention.
+        """
+        if not self.pool or not self.schema_ok:
+            return {}
+        from .strategy import gate_state as gate_state_mod
+        async with self.pool.acquire() as con:
+            rows = await con.fetch(
+                "SELECT coalesce(tag,'') tag, coalesce(kind,'?') kind, coalesce(tf,'H4') tf, "
+                "       coalesce(shadow->>'scenario','') scenario, coalesce(zone_id,'') zone_id, "
+                "       result_r "
+                "FROM omni_setups "
+                "WHERE status IN ('TP_HIT','SL_HIT','EXPIRED') AND result_r IS NOT NULL "
+                "AND coalesce(resolved_at, updated_at) > now() - ($1||' days')::interval", str(days))
+        return gate_state_mod.group_by_brick([dict(r) for r in rows])
+
     async def max_forward_id(self) -> int:
         if not self.pool:
             return 0

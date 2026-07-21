@@ -305,6 +305,15 @@ def _measure_line(s: Setup) -> str:
             "aucun verdict tant que n &lt; 30 résultats mesurés.")
 
 
+def _gate_line(m: dict) -> str:
+    """UNE ligne : où en est le VERDICT de la brique qui produit ce plan (posée par le runner).
+
+    Deux cas seulement, et jamais un pavé : « en mesure (n/min_n) » ou « rétrogradée — elle
+    continue d'être mesurée ». Silencieux tant qu'aucun verdict n'existe : dire « inconnu » chaque
+    fois serait du bruit, et l'absence de verdict ne retire rien (règle d'or)."""
+    return str(m.get("gate_note") or "")
+
+
 def _horizon_txt(m: dict) -> str:
     """Libellé d'horizon HONNÊTE : celui recalculé sur la validité réelle si le runner l'a posé."""
     return str(m.get("horizon_label") or m.get("horizon") or "")
@@ -497,6 +506,7 @@ def format_signal_detail(s: Setup, auto_taken: bool = False, when_ts: float | No
 
     mesure = _section("EN MESURE", [
         _measure_line(s),
+        _gate_line(m),          # verdict de la brique : en mesure (n/min_n) ou rétrogradée
         _ai_line(m),
         "🤖 OMNI a aussi un ordre sur cette zone." if auto_taken else "",
     ])

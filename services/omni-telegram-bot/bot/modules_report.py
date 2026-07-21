@@ -6,7 +6,7 @@ honnêtement ce qui n'est pas (encore) mesurable.
 """
 from __future__ import annotations
 
-from . import texts
+from . import gate_view, texts
 
 _VARIANT_FR = {
     "baseline_1r": "Plan réel (TP 1R fixe — la règle mesurée)",
@@ -40,6 +40,10 @@ def render_modules(snap: dict | None) -> str:
     if not snap:
         return "La base de mesure n'est pas joignable pour le moment."
     days = snap.get("days", 90)
+    # Le seuil de jugement est RÉGLABLE (contrat G3) : on l'annonce tel qu'il est appliqué,
+    # jamais un « 30 » gravé dans le texte alors que le cerveau en applique un autre.
+    gate_data = gate_view.load()
+    min_n = int(gate_data.get("min_n") or gate_view.DEFAULT_MIN_N)
     # AÉRATION (demande utilisateur 20/07) : une ligne vide AVANT et APRÈS chaque titre de
     # section, et une ligne vide entre les entrées — le rendu doit se parcourir des yeux.
     lines: list[str] = [
@@ -48,7 +52,7 @@ def render_modules(snap: dict | None) -> str:
         "Chaque outil doit PROUVER sa valeur par la mesure avant d'avoir du poids.",
         "",
         f"Fenêtre : {days} derniers jours.",
-        "Verdict automatique : n≥30 requis ; PF<1.0 ou espérance<0 →",
+        f"Verdict automatique : n≥{min_n} requis ; PF<1.0 ou espérance<0 →",
         "l'outil est rétrogradé en observation.",
         "",
         texts.HORIZONS_PLAIN,
@@ -97,13 +101,13 @@ def render_modules(snap: dict | None) -> str:
     else:
         lines.append("• (pas encore de setups résolus porteurs)")
 
-    lines += ["", "— ⚖️ VERDICTS DU GATE (par étiquette, 90 j) —", ""]
+    lines += ["", "— ⚖️ VERDICTS DU GATE (par étiquette en base, 90 j) —", ""]
     if snap.get("gate"):
         for g in snap["gate"]:
             n = int(g.get("n") or 0)
             pf = g.get("pf")
-            if n < 30:
-                verdict = f"EN MESURE ({n}/30 résolus)"
+            if n < min_n:
+                verdict = f"EN MESURE ({n}/{min_n} résolus)"
             elif (pf is not None and float(pf) < 1.0):
                 verdict = "RÉTROGRADÉ en observation (PF<1)"
             else:
@@ -112,6 +116,10 @@ def render_modules(snap: dict | None) -> str:
                          f"\n   → {verdict}")
     else:
         lines.append("• (aucun verdict encore)")
+
+    # ⚖️ LE JUGE (contrat G1) : le verdict PUBLIÉ par le cerveau, panier par panier
+    # (brique + horizon). Fichier absent/cassé → le bloc le dit, il n'invente rien.
+    lines += ["", gate_view.render_verdicts(gate_data).rstrip()]
 
     lines += [
         "",
@@ -123,7 +131,7 @@ def render_modules(snap: dict | None) -> str:
         "• A/B du veto order-flow (armé vs bloqué) : PRÉVU, pas encore câblé — les",
         "   verdicts OF sont annotés mais aucune série séparée n'est résolue à ce jour.",
         "",
-        "Ces procès avancent tout seuls ; les verdicts tombent quand n≥30. Rien n'est",
+        f"Ces procès avancent tout seuls ; les verdicts tombent quand n≥{min_n}. Rien n'est",
         "promu sans preuve — c'est la règle.",
     ]
     return "\n".join(lines)

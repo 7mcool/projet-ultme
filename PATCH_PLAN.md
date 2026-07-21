@@ -1,5 +1,24 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-21 (~09h20 UTC) : LE JUGE DE LA MESURE EST RÉVEILLÉ — « la mesure gouverne » n'était pas tenu, il l'est maintenant.** (410 + 231 tests verts, vérifié en direct sur tes données)
+> Ta question « t'as pas l'historique des trades, tu sais pas ce qui marche ? » a mis le doigt sur le
+> cœur de la charte. Vérification faite : **le juge était mort à trois niveaux**.
+> - **Il ne tournait JAMAIS** : tout son bloc dépendait d'une option (`strategy_digest_hour_utc`)
+>   restée à −1 sur le VPS → juge, audit des stops et bilan des régimes **sautés depuis toujours**.
+> - **Il ne distinguait RIEN** : regroupement par une étiquette que **100 % des lignes** portent →
+>   **1 seul panier** de 59 résultats. Impossible de retirer quoi que ce soit.
+> - **Il n'avait AUCUN effet** : verdicts journalisés puis oubliés, jamais relus à l'armement.
+> **Ce qui marche maintenant, mesuré en direct** : **10 paniers** jugés par **brique ET horizon** —
+> FVG repli intraday **n=23, PF 0,92, espérance −0,04 (plus que 7 trades avant verdict)** ; FVG
+> cassure intraday n=13, PF 1,37, +0,15 ; FVG repli day n=6, PF 5,0 ; OB repli intraday n=6…
+> Les verdicts sont **persistés** (`GATE_VERDICTS.json`), **relus à chaque armement** (« verdicts de
+> mesure relus : 10 briques jugées »), et une brique jugée perdante **cessera de poser des ordres**
+> tout en **restant mesurée** (doctrine shadow de la charte). Convocable à la demande depuis
+> ⚙️ Réglages → **« Juger maintenant »**, visible dans **🧪 Modules**, seuil et heure réglables.
+> **Honnêteté** : aucun panier n'atteint 30 → **rien n'est retiré aujourd'hui**. Le premier vrai
+> verdict tombera sur le FVG intraday au repli (le panier légèrement négatif) dans ~7 trades.
+> La valeur n'est pas un couperet immédiat : c'est que **la boucle est enfin réelle**.
+
 > **>>> 2026-07-21 (~09h00 UTC) : TON SYSTÈME ÉTAIT BLOQUÉ DEPUIS 3 h 30 SANS POUVOIR REPARTIR — débloqué + 4 correctifs de fond.** (386 + 174 tests verts, EA 0 erreur, vérifié en direct)
 > Ta remarque (« pourquoi seulement ~10 ordres ? pourquoi 2 pertes sur USDCHF ? t'as pas
 > l'historique ? ») a déclenché un audit des 21 trades des 24 h. Résultats **mesurés** :

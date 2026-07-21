@@ -41,6 +41,11 @@ BRAIN_BOUNDS: dict = {
     "strategy_signal_max_per_window": (1, 20),
     "strategy_signal_min_score": (0, 100),
     "strategy_signal_quiet": (0, 1),           # 1 = aucun envoi, la mesure continue
+    # --- ⚖️ Le juge de la mesure (contrat G3, relu à chaud par le runner) ---
+    # heure UTC du passage quotidien (-1 = jamais tout seul, uniquement à la demande),
+    # et nombre de trades résolus exigés avant qu'un panier reçoive un verdict.
+    "strategy_gate_hour_utc": (-1, 23),
+    "strategy_gate_min_n": (10, 200),
 }
 
 # Réglages entiers (le reste des numériques est flottant) — sert au transtypage des saisies.
@@ -49,6 +54,8 @@ INT_KEYS: frozenset = frozenset({
     "strategy_signal_max_per_window",
     "strategy_signal_min_score",
     "strategy_signal_quiet",
+    "strategy_gate_hour_utc",
+    "strategy_gate_min_n",
 })
 
 _HOURS_MAX_DEFAULT = 6

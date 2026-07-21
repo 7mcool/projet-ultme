@@ -39,6 +39,8 @@ from . import sources_index as sources_index_mod
 from . import v1_engine as v1_engine_mod
 from . import synergy as synergy_mod
 from . import gate as gate_mod
+from . import gate_state as gate_state_mod
+from . import regime_report as regime_report_mod
 from .instruments import INSTRUMENTS, get, is_open, of_key_for
 from .types import Setup
 from .zone_registry import _tp_scenarios, horizon_key, horizon_label, map_symbol
@@ -200,6 +202,50 @@ def _scenario_of(setup) -> str:
     return "B" if str(getattr(setup, "zone_id", "")).endswith(":B") else "A"
 
 
+_gate_cache: dict = {"ts": 0.0, "data": {}}
+
+
+def _verdicts() -> dict:
+    """Verdicts de mesure relus depuis GATE_VERDICTS.json (au plus 1×/60 s : le juge n'écrit
+    qu'une fois par jour). {} = aucun verdict connu = TOUT RESTE ACTIF (règle d'or : on ne retire
+    rien sur une information manquante)."""
+    now = time.time()
+    if now - _gate_cache["ts"] < 60:
+        return _gate_cache["data"]
+    _gate_cache["ts"] = now
+    data = gate_state_mod.load_verdicts(settings.crypto_bridge_dir)
+    if data != _gate_cache["data"]:
+        off = [k for k, v in data.items() if not (v or {}).get("enabled", True)]
+        log.info("verdicts de mesure relus : %d brique(s) jugée(s), rétrogradée(s) = %s",
+                 len(data), ", ".join(off) or "aucune")
+    _gate_cache["data"] = data
+    return data
+
+
+def _gate_armable(candidates: list[Setup], verdicts: dict, min_n: int = 30) -> list[Setup]:
+    """EFFET du juge à l'ARMEMENT (T3) : une brique RÉTROGRADÉE ne produit plus d'ordre.
+
+    Ce n'est PAS une suppression — c'est la doctrine shadow de la charte : le setup reste
+    cartographié, persisté en base, indexé pour le bot et compté dans la mesure ; seul son accès au
+    feed POI (donc à l'EA) est retiré. Chaque candidat repart annoté (`gate_enabled`, `gate_note`)
+    pour que le message d'étude puisse le dire en une ligne, sans rien cacher.
+    """
+    armable: list[Setup] = []
+    for s in candidates:
+        if not isinstance(s.meta, dict):
+            s.meta = {}                                 # setup relu d'un cache abîmé : on annote quand même
+        scenario = _scenario_of(s)
+        s.meta["gate_note"] = gate_state_mod.brick_note(verdicts, s.kind, scenario, s.tf, min_n)
+        if gate_state_mod.brick_enabled(verdicts, s.kind, scenario, s.tf):
+            s.meta["gate_enabled"] = True
+            armable.append(s)
+            continue
+        s.meta["gate_enabled"] = False
+        s.meta["feed_selected"] = False
+        s.meta["feed_selection"] = "gate_disabled"      # mesuré perdant → hors feed, toujours mesuré
+    return armable
+
+
 def _select_feed_setups(candidates: list[Setup], state: dict, now_ts: float) -> list[Setup]:
     """Expose au plus une zone active par sens sans supprimer les mesures Shadow.
 
@@ -316,6 +362,15 @@ def _brain_overrides() -> dict:
             data["strategy_signal_quiet"] = int(v)
         elif isinstance(v, (int, float)) and int(v) in (0, 1):
             data["strategy_signal_quiet"] = int(v)
+        # JUGE DE MESURE (contrat G3) : mêmes clés et MÊMES BORNES que côté bot. Hors borne =
+        # ignoré → on retombe sur le défaut config, jamais sur un réglage qui éteindrait le juge
+        # par accident (min_n=1 promouvrait n'importe quoi, min_n=10000 ne conclurait jamais).
+        v = raw.get("strategy_gate_hour_utc")
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and -1 <= int(v) <= 23:
+            data["strategy_gate_hour_utc"] = int(v)
+        v = raw.get("strategy_gate_min_n")
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 10 <= int(v) <= 200:
+            data["strategy_gate_min_n"] = int(v)
     except (OSError, ValueError, TypeError):
         pass
     if data != _brain_ov_cache["data"]:
@@ -334,6 +389,13 @@ def _signal_settings() -> dict:
         "min_score": int(ov.get("strategy_signal_min_score", settings.strategy_signal_min_score)),
         "quiet": int(ov.get("strategy_signal_quiet", settings.strategy_signal_quiet)),
     }
+
+
+def _gate_settings() -> dict:
+    """Réglages du juge, override du bot PRIORITAIRE sur le défaut config (relu à chaud)."""
+    ov = _brain_overrides()
+    return {"hour": int(ov.get("strategy_gate_hour_utc", settings.strategy_gate_hour_utc)),
+            "min_n": int(ov.get("strategy_gate_min_n", settings.strategy_gate_min_n))}
 
 
 def _zone_live_enabled(bridge_dir: str) -> bool:
@@ -717,7 +779,12 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     momentary_ids = {s.zone_id for s in setups}
     poi_setups = list(setups) + [cache[zid] for zid in list(cache)
                                  if zid in state and zid not in momentary_ids]
-    feed_setups = _select_feed_setups(poi_setups, state, now_ts)
+    # ARMEMENT : le juge passe AVANT la sélection du feed. Une brique rétrogradée sort des candidats
+    # (elle ne pilotera aucun ordre) mais reste dans poi_setups — donc toujours persistée, indexée,
+    # affichée et mesurée. Retirer le perdant AVANT la sélection laisse en plus la place à une
+    # brique saine du même sens : on ne perd pas l'opportunité, on change seulement de porteur.
+    armable = _gate_armable(poi_setups, _verdicts(), _gate_settings()["min_n"])
+    feed_setups = _select_feed_setups(armable, state, now_ts)
     # LOT 2 : dire au feed si un ordre EXISTE déjà sur cette zone (événement ZONE_PENDING_* reçu).
     # C'est ce qui permet de distinguer « ne pas poser un NOUVEL ordre » (rien à annuler → blocage
     # dur) de « ne pas annuler l'ordre déjà posé » (blocage souple). Source : les poses réellement
@@ -993,6 +1060,69 @@ async def _flush_signal_window(storage: Storage, state: dict, now_ts: float) -> 
         log.warning("résumé de fenêtre %s non livré — les comptes restent dus au prochain point", wid)
 
 
+async def _run_gate(storage, bridge_dir: str, min_n: int, on_demand: bool = False) -> None:
+    """UN passage complet du JUGE DE MESURE. Hors chemin live, jamais fatal.
+
+    Trois choses qui n'avaient jamais tourné repartent ici ensemble :
+      1. le VERDICT par brique/horizon → écrit dans GATE_VERDICTS.json (donc RELU à l'armement),
+         avec annonce Telegram à chaque CHANGEMENT d'état seulement (pas de rappel quotidien) ;
+      2. l'AUDIT DES STOPS (bruit vs vraie invalidation) publié pour la vue « modules en mesure » ;
+      3. le BILAN TREND vs RANGE, qui ne parle que s'il a des setups résolus à montrer.
+    Chaque étape a son propre try : une source cassée n'empêche pas les deux autres de rendre compte.
+    """
+    log.info("JUGE DE MESURE : passage %s (min_n=%d)", "À LA DEMANDE" if on_demand else "quotidien", min_n)
+    if not getattr(storage, "pool", None) or not getattr(storage, "schema_ok", True):
+        # MESURE IMPOSSIBLE (Postgres absent/dégradé) ≠ mesure vide. On ne réécrit RIEN : réécrire
+        # un fichier vide remettrait silencieusement en service une brique jugée perdante, sur la
+        # foi d'une panne. Les verdicts déjà persistés restent en vigueur jusqu'à une vraie mesure.
+        log.warning("juge : Postgres indisponible/dégradé — verdicts précédents CONSERVÉS, rien réécrit")
+        return
+    try:
+        # Verdict PAR BRIQUE ET PAR HORIZON : une brique peut être porteuse en swing et destructrice
+        # en intraday (le coût de spread y pèse bien plus lourd pour un même R). Juger « toutes UT
+        # confondues » mélangerait deux populations et laisserait vivre un flux perdant caché.
+        by_brick = await storage.resolved_outcomes_by_brick(settings.strategy_gate_days)
+        verdicts = gate_mod.gate_map_by_horizon(by_brick, min_n=min_n)
+        for k, v in sorted(verdicts.items()):
+            log.info("GATE %s n=%d pf=%s exp=%s enabled=%s - %s",
+                     k, v.n, v.pf, v.expectancy_r, v.enabled, v.reason)
+        previous = gate_state_mod.load_verdicts(bridge_dir)          # état AVANT, pour le diff
+        gate_state_mod.write_verdicts(bridge_dir, verdicts, min_n=min_n)
+        _gate_cache["ts"] = 0.0                                       # relecture immédiate à l'armement
+        changes = gate_state_mod.state_changes(previous, gate_state_mod.load_verdicts(bridge_dir))
+        if changes:
+            await notify_mod.send(gate_state_mod.format_changes(changes))
+        log.info("verdicts persistés : %d brique(s), %d changement(s) d'état",
+                 len(verdicts), len(changes))
+    except Exception as e:  # noqa: BLE001 — le juge ne doit jamais tuer la boucle
+        log.warning("juge mesure->verdict: %s", type(e).__name__)
+    try:
+        # AUDIT DES STOPS (LOT 5, outil recommandé par les cours) : combien de stops touchés étaient
+        # du BRUIT (le prix repartait chercher l'objectif) vs de VRAIES INVALIDATIONS. Aucun chiffre
+        # fabriqué : sans mesure post-stop, la ligne compte en « inconnu ».
+        rows = await storage.stop_audit_rows(settings.strategy_gate_days)
+        audit = sl_audit_mod.build_payload(rows, days=settings.strategy_gate_days, now_ts=time.time())
+        sl_audit_mod.write_audit(bridge_dir, audit)
+        log.info("AUDIT STOPS %dj : %d stops - bruit=%d invalidation=%d inconnu=%d",
+                 settings.strategy_gate_days, audit["n_stops"], audit["bruit"],
+                 audit["invalidation"], audit["inconnu"])
+    except Exception as e:  # noqa: BLE001 — l'audit ne doit jamais tuer la boucle
+        log.warning("audit des stops: %s", type(e).__name__)
+    try:
+        hours = max(1, int(settings.strategy_regime_report_hours))
+        bilan = await storage.regime_shadow_stats(hours)
+        # On ne poste PAS un bilan vide tous les matins : sans un seul setup résolu il n'apprend
+        # rien et ne ferait que du bruit. Il est journalisé, pas envoyé.
+        engines = (bilan or {}).get("engines") or {}
+        if bilan is not None and (bilan.get("schema_error") or any(e.get("n") for e in engines.values())):
+            await notify_mod.send(regime_report_mod.format_bilan(bilan))
+            log.info("bilan régime trend/range émis (%dh)", hours)
+        else:
+            log.info("bilan régime : aucun setup résolu sur %dh — rien à dire, rien envoyé", hours)
+    except Exception as e:  # noqa: BLE001 — le bilan ne doit jamais tuer la boucle
+        log.warning("bilan régime: %s", type(e).__name__)
+
+
 async def main() -> None:
     if not settings.strategy_enabled:
         log.info("strategy_enabled=false — cerveau au repos.")
@@ -1026,9 +1156,7 @@ async def main() -> None:
              ", ".join(symbols), ev_cursor, len(state))
     last_refresh = 0.0
     last_digest_day = None
-    last_gate_day = None                               # anti-doublon boucle mesure->gate (B1)                             # jour UTC du dernier digest v2 émis (anti-doublon)
-    _regime_started = time.time()                      # t0 pour le bilan trend/range à N heures (shadow)
-    _regime_reported = False
+    last_gate_day = None                               # jour UTC du dernier jugement (anti-doublon)
     last_health = 0.0
     while True:
         now = time.time()
@@ -1246,53 +1374,19 @@ async def main() -> None:
                         log.info("digest quotidien v2 émis (n=%s)", _st.get("n"))
                 except Exception as e:  # noqa: BLE001 — le digest ne doit jamais tuer la boucle
                     log.warning("digest quotidien: %s", type(e).__name__)
-        # BILAN TREND vs RANGE (shadow) émis UNE seule fois après strategy_regime_report_hours heures de collecte.
-        if (not _regime_reported and settings.strategy_regime_report_hours > 0
-                and (time.time() - _regime_started) >= settings.strategy_regime_report_hours * 3600):
-            _regime_reported = True
-            try:
-                from . import regime_report as _rr
-                _rb = await storage.regime_shadow_stats(settings.strategy_regime_report_hours)
-                if _rb is not None:
-                    await notify_mod.send(_rr.format_bilan(_rb))
-                    log.info("bilan régime trend/range émis (%dh)", settings.strategy_regime_report_hours)
-            except Exception as e:  # noqa: BLE001 — le bilan ne doit jamais tuer la boucle
-                log.warning("bilan régime: %s", type(e).__name__)
-        # BOUCLE MESURE->GATE (B1) : la mesure gouverne enfin. 1x/jour (meme cadence que le digest),
-        # hors chemin live, jamais fatale. Journalise le verdict par brique + alerte les retrogradees.
-        if settings.strategy_digest_hour_utc >= 0:
-            _g = dt.datetime.now(dt.timezone.utc)
-            if _g.hour == settings.strategy_digest_hour_utc and last_gate_day != _g.date():
-                last_gate_day = _g.date()
-                try:
-                    # Verdict PAR HORIZON quand la mesure le permet : une brique peut être porteuse
-                    # en swing et destructrice en intraday (le coût pèse bien plus lourd sur un flux
-                    # court). Tant que le stockage ne renvoie que le tag, la clé horizon reste vide
-                    # et le verdict est global — exactement l'ancien comportement.
-                    _by_tag = await storage.resolved_outcomes_by_tag(90)
-                    _verdicts = gate_mod.gate_map_by_horizon(_by_tag)
-                    for _k, _v in _verdicts.items():
-                        log.info("GATE %s n=%d pf=%s exp=%s enabled=%s - %s",
-                                 _k, _v.n, _v.pf, _v.expectancy_r, _v.enabled, _v.reason)
-                    _disabled = [_k for _k, _v in _verdicts.items() if not _v.enabled]
-                    if _disabled:
-                        await notify_mod.send("GATE mesure->verdict - briques retrogradees (shadow): "
-                                              + ", ".join(_disabled))
-                except Exception as e:  # noqa: BLE001 - la gate ne doit jamais tuer la boucle
-                    log.warning("gate mesure->verdict: %s", type(e).__name__)
-                try:
-                    # AUDIT DES STOPS (LOT 5, outil recommandé par les cours) : combien de stops
-                    # touchés étaient du BRUIT (le prix repartait chercher l'objectif) vs de
-                    # VRAIES INVALIDATIONS. Publié pour la vue « Modules en mesure » du bot. Aucun
-                    # chiffre fabriqué : sans mesure post-stop, la ligne compte en « inconnu ».
-                    _rows = await storage.stop_audit_rows(90)
-                    _audit = sl_audit_mod.build_payload(_rows, days=90, now_ts=time.time())
-                    sl_audit_mod.write_audit(bd, _audit)
-                    log.info("AUDIT STOPS 90j : %d stops - bruit=%d invalidation=%d inconnu=%d",
-                             _audit["n_stops"], _audit["bruit"], _audit["invalidation"],
-                             _audit["inconnu"])
-                except Exception as e:  # noqa: BLE001 - l'audit ne doit jamais tuer la boucle
-                    log.warning("audit des stops: %s", type(e).__name__)
+        # ═══ JUGE DE MESURE (T1) : SA PROPRE HEURE, plus celle du digest ═══════════════════════
+        # Constat corrigé : le juge, l'audit des stops ET le bilan des régimes étaient conditionnés
+        # à strategy_digest_hour_utc (-1, jamais défini sur le VPS) — ils n'ont donc JAMAIS tourné.
+        # Ils repartent ici ensemble, sur strategy_gate_hour_utc (défaut 6 = actif), plus un
+        # déclenchement À LA DEMANDE quand le bot pose GATE_NOW.flag (contrat G2).
+        _gs = _gate_settings()
+        _now_utc = dt.datetime.now(dt.timezone.utc)
+        _on_demand = gate_state_mod.consume_flag(bd)        # drapeau lu ET supprimé : joue 1× seulement
+        _due = (_gs["hour"] >= 0 and _now_utc.hour == _gs["hour"] and last_gate_day != _now_utc.date())
+        if _due or _on_demand:
+            if _due:
+                last_gate_day = _now_utc.date()
+            await _run_gate(storage, bd, _gs["min_n"], on_demand=_on_demand)
         if now - last_health >= 30:
             feeds_mod._atomic_write(
                 os.path.join(bd, "STRATEGY_HEALTH.txt"),

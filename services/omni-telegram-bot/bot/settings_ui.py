@@ -32,6 +32,7 @@ class Spec:
     code: str = ""        # code COURT pour les callbacks Telegram (budget 64 octets)
     short: str = ""       # libellé COMPACT des boutons (un bouton trop long est tronqué)
     unit: str = ""        # suffixe d'affichage ("%", …)
+    bounds_hint: str = ""     # précision ajoutée aux bornes (ex. sens d'une valeur sentinelle)
     example: str = ""     # exemple de saisie valide, montré dans l'invite
     settings_attr: str = ""   # défaut lu à chaud dans la config du bot, si applicable
     presets: tuple = field(default_factory=tuple)   # raccourcis proposés en boutons
@@ -88,6 +89,23 @@ SPECS: dict[str, Spec] = {
         example="0", presets=("0", "1"),
         preset_labels=("🔔 Envoyer les signaux", "🔕 Silence (mesure seule)")),
 
+    # --- ⚖️ Le juge de la mesure (contrat cerveau G3) -----------------------------------
+    "strategy_gate_hour_utc": Spec(
+        key="strategy_gate_hour_utc", code="ghour", store="brain",
+        kind="hour_utc", default=6, short="Heure du juge",
+        bounds_hint="-1 = le juge ne passe jamais tout seul, seulement à la demande",
+        label="Heure du passage du juge (UTC)",
+        effect="l'heure à laquelle le juge relit toutes les mesures et rend ses verdicts.",
+        example="6", presets=("6", "12", "22", "-1"),
+        preset_labels=("Juge à 06:20 UTC (matin)", "Juge à 12:20 UTC", "Juge à 22:20 UTC",
+                       "Jamais tout seul (à la demande)")),
+    "strategy_gate_min_n": Spec(
+        key="strategy_gate_min_n", code="gmin", store="brain",
+        kind="int", default=30, short="Seuil du juge",
+        label="Trades exigés avant un verdict",
+        effect="tant qu'un panier n'a pas ce nombre de trades résolus, il reste EN MESURE.",
+        example="30", presets=("20", "30", "50", "100")),
+
     # --- 🎙️ Briefs & rappels -----------------------------------------------------------
     "voice_brief_hours": Spec(
         key="voice_brief_hours", code="vhours", store="bot", kind="hours",
@@ -129,6 +147,14 @@ GROUPS: dict[str, Group] = {
                "mesuré, même ce qui n'est pas envoyé."),
         keys=("strategy_signal_windows", "strategy_signal_max_per_window",
               "strategy_signal_min_score", "strategy_signal_quiet")),
+    "gate": Group(
+        name="gate", title="⚖️ <b>Le juge de la mesure</b>",
+        intro=("Le juge relit les trades RÉSOLUS de chaque panier (brique + horizon) et dit "
+               "lesquels gardent le droit de piloter un ordre. Sous le seuil, aucun retrait "
+               "a priori : le panier reste <b>en mesure</b>. Au-dessus, un panier perdant est "
+               "<b>rétrogradé</b> — il continue d'être mesuré, il ne décide plus. "
+               "Les verdicts se lisent dans 🧪 Modules."),
+        keys=("strategy_gate_hour_utc", "strategy_gate_min_n")),
     "voice": Group(
         name="voice", title="🎙️ <b>Briefs &amp; voix</b>",
         intro="Appliqué immédiatement, sans redémarrage.",
@@ -182,7 +208,8 @@ def bounds_label(key: str) -> str:
         return "0 (envoyer les signaux) ou 1 (silence)"
     lo, hi = rule
     what = "nombre entier" if key in overrides.INT_KEYS else "nombre"
-    return f"un {what} entre {overrides._num(lo)} et {overrides._num(hi)}"
+    txt = f"un {what} entre {overrides._num(lo)} et {overrides._num(hi)}"
+    return f"{txt} ({spec.bounds_hint})" if spec.bounds_hint else txt
 
 
 # --- valeurs actuelles -------------------------------------------------------------------
@@ -220,6 +247,12 @@ def format_value(key: str) -> str:
     val = current(key)
     if spec.kind == "switch01":
         return "1 — 🔕 silence" if int(val) == 1 else "0 — 🔔 envoi normal"
+    if spec.kind == "hour_utc":
+        # Une heure brute (« 6 ») ne dit pas quand ça tombe : on montre l'heure réelle du
+        # passage, et le sens de la sentinelle -1 plutôt qu'un chiffre muet.
+        hour = int(val)
+        return ("-1 — jamais tout seul (à la demande)" if hour < 0
+                else f"{hour} — passage à {hour:02d}:20 UTC")
     return f"{val}{spec.unit}"
 
 
