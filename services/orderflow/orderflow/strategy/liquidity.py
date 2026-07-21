@@ -64,14 +64,17 @@ def sweep_conforme(bars: list[Bar], levels: list[float], direction: int,
     liquidité fournis (equal highs/lows, plus-bas de session…). Le terme (3) est évalué par
     l'appelant, qui seul dispose de la structure.
 
-    Retourne {ok, niveau, depassement, bougies_depuis} — `ok=False` et `niveau=None` si aucun
-    niveau n'a été balayé. Ne renvoie JAMAIS un booléen seul : c'est le niveau balayé qui donne
-    son sens à la mesure.
+    Retourne {ok, niveau, depassement, bougies_depuis, bar_index} — `ok=False` et `niveau=None`
+    si aucun niveau n'a été balayé. `bar_index` = index ABSOLU de la bougie de sweep dans `bars`
+    (le terme 3 exige une cassure POSTÉRIEURE : sans cet index, l'appelant ne peut pas ordonner).
+    Ne renvoie JAMAIS un booléen seul : c'est le niveau balayé qui donne son sens à la mesure.
     """
-    vide = {"ok": False, "niveau": None, "depassement": 0.0, "bougies_depuis": None}
+    vide = {"ok": False, "niveau": None, "depassement": 0.0, "bougies_depuis": None,
+            "bar_index": None}
     if not bars or not levels:
         return vide
     recent = bars[-lookback:]
+    base = len(bars) - len(recent)                  # offset absolu du début de la fenêtre
     meilleur = None
     for lvl in levels:
         for i, b in enumerate(recent):
@@ -84,5 +87,6 @@ def sweep_conforme(bars: list[Bar], levels: list[float], direction: int,
             # on retient le balayage le plus PROFOND : c'est celui qui a ramassé le plus de stops
             if meilleur is None or depassement > meilleur["depassement"]:
                 meilleur = {"ok": True, "niveau": round(float(lvl), 8),
-                            "depassement": round(float(depassement), 8), "bougies_depuis": depuis}
+                            "depassement": round(float(depassement), 8), "bougies_depuis": depuis,
+                            "bar_index": base + i}
     return meilleur or vide

@@ -241,6 +241,23 @@ def _dealing_range(swings, h4):
     return lo, hi
 
 
+def _annoter_terme3(sweep: dict, bars, swings, direction: int, lookback_pivots: int = 1) -> dict:
+    """TERME 3 des cours sur un sweep DÉJÀ constaté (OBSERVATION pure — annote, ne décide rien).
+
+    « Le prix doit ramasser la liquidité PUIS casser la structure avec le corps » : le « PUIS »
+    est une exigence de SÉQUENCE (corrigé le 21/07 — un BOS ANTÉRIEUR au balayage validait le
+    terme 3). Strictement POSTÉRIEUR (>) : une même bougie peut porter les deux événements mais
+    l'OHLC ne dit pas leur ordre intra-bougie — être strict ne coûte que des 3_termes=False
+    mesurés. `lookback_pivots` = même fenêtre de pivots que le reste de la carte (k=1 manquait
+    95 % des BOS, mesure du 20/07). bos_idx et bar_index restent exposés côte à côte pour
+    pouvoir re-trancher >/>= sur données."""
+    bos_idx = detect_bos(bars, swings, direction, lookback_pivots=lookback_pivots)
+    sweep["bos_idx"] = bos_idx
+    sweep["cassure_apres"] = bos_idx is not None and bos_idx > sweep["bar_index"]
+    sweep["3_termes"] = bool(sweep["cassure_apres"])
+    return sweep
+
+
 def _liquidity_ctx(direction: int, entry: float, tp: float, eq_highs: list, eq_lows: list,
                    sl: float | None = None) -> dict:
     """Draw-on-liquidity (cours) : pour un ACHAT, les equal highs AU-DESSUS de l'entrée sont des cibles de
@@ -393,8 +410,7 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             # C'est donc une cassure DANS LE SENS DU SETUP (detect_bos avec `direction`), pas un
             # CHoCH : après un balayage des creux, la fin de manipulation d'un ACHAT est une
             # cassure HAUSSIÈRE. (Première version fausse : elle cherchait l'inverse.)
-            sweep_vrai["cassure_apres"] = detect_bos(h4, swings, direction) is not None
-            sweep_vrai["3_termes"] = bool(sweep_vrai["cassure_apres"])
+            _annoter_terme3(sweep_vrai, h4, swings, direction, bos_lookback_pivots)
         z.sweep_cours = sweep_vrai
         # ÉTIQUETTE HONNÊTE (21/07) : « breaker » désignait toute zone avec z.swept, sans jamais
         # vérifier la cassure de structure que les cours exigent. Le nom promettait plus que le

@@ -14,7 +14,8 @@ Rien de tout cela ne bloque quoi que ce soit : `swept` historique est inchangé,
 `strategy_fvg_needs_sweep` reste OFF (la mesure penche à l'inverse : swept=False fait mieux).
 """
 from orderflow.strategy.liquidity import sweep_conforme, swept_before_zone
-from orderflow.strategy.types import Bar
+from orderflow.strategy.types import Bar, Swing
+from orderflow.strategy.zone_registry import _annoter_terme3
 
 
 def _b(ts, o, h, l, c):
@@ -59,8 +60,66 @@ def test_sweep_conforme_ne_rend_jamais_un_booleen_nu():
     """Le niveau balayé donne son sens à la mesure : sans lui, « swept=True » ne veut rien dire —
     c'est exactement l'erreur qu'on répare."""
     r = sweep_conforme([], [100.0], 1)
-    assert set(r) >= {"ok", "niveau", "depassement", "bougies_depuis"}
+    assert set(r) >= {"ok", "niveau", "depassement", "bougies_depuis", "bar_index"}
     assert r["niveau"] is None
+
+
+def test_sweep_conforme_donne_l_index_absolu_de_la_bougie_de_sweep():
+    """`bar_index` = index dans `bars` COMPLET (pas dans la fenêtre lookback) : c'est lui qui
+    permet d'ordonner sweep et BOS. Ici 8 bougies, fenêtre de 5, sweep sur l'avant-dernière."""
+    calmes = [_b(i, 101, 102, 100.5, 101.0) for i in range(6)]
+    bars = calmes + [_b(6, 101, 102, 98.0, 101.0), _b(7, 101, 102, 100.5, 101.0)]
+    r = sweep_conforme(bars, [100.0], 1)
+    assert r["ok"] is True
+    assert r["bar_index"] == 6 and r["bougies_depuis"] == 1
+    # série plus courte que la fenêtre : l'index reste absolu
+    r2 = sweep_conforme(bars[5:], [100.0], 1, lookback=5)
+    assert r2["bar_index"] == 1
+
+
+# --- 1bis. TERME 3 : « ramasser la liquidité PUIS casser la structure » — le PUIS est un ordre ---
+
+def _uptrend_avec(sweep_a, bos_a, swing_price=105.0, swing_idx=None):
+    """Série de 8 bougies calmes ; une bougie de SWEEP (mèche sous 95, clôture au-dessus) à
+    l'index `sweep_a` et une bougie de BOS (corps > swing_price, displacement fort) à `bos_a`."""
+    bars = [_b(i, 101, 104, 100.5, 101.0) for i in range(8)]
+    if sweep_a is not None:
+        bars[sweep_a] = _b(sweep_a, 101, 104, 93.0, 96.0)          # traverse 95 puis réintègre
+    if bos_a is not None:
+        bars[bos_a] = _b(bos_a, 104, 111, 103.0, 110.0)            # corps casse 105, ratio 0.71
+    return bars
+
+
+def test_terme3_un_bos_anterieur_au_sweep_ne_compte_pas():
+    """LE CAS RÉGRESSION : cassure haussière à l'index 2, balayage du pool à l'index 6, aucune
+    cassure ENSUITE. L'ancien test (`detect_bos is not None`) disait « 3 termes réunis » ; la
+    séquence des cours dit non — la manipulation n'a jamais été confirmée finie."""
+    bars = _uptrend_avec(sweep_a=6, bos_a=2)
+    sw = [Swing(idx=1, ts=1, price=105.0, kind="high")]
+    r = _annoter_terme3(sweep_conforme(bars, [95.0], 1), bars, sw, 1)
+    assert r["ok"] is True and r["bar_index"] == 6
+    assert r["bos_idx"] == 2                                       # le BOS existe bien…
+    assert r["cassure_apres"] is False and r["3_termes"] is False  # …mais AVANT le sweep
+
+
+def test_terme3_sweep_puis_cassure_est_reconnu():
+    """Le cas nominal des cours : balayage (index 3) PUIS cassure par le corps (index 5)."""
+    bars = _uptrend_avec(sweep_a=3, bos_a=5)
+    sw = [Swing(idx=1, ts=1, price=105.0, kind="high")]
+    r = _annoter_terme3(sweep_conforme(bars, [95.0], 1), bars, sw, 1)
+    assert r["bar_index"] == 3 and r["bos_idx"] == 5
+    assert r["cassure_apres"] is True and r["3_termes"] is True
+
+
+def test_terme3_meme_bougie_ne_suffit_pas():
+    """Une seule bougie englobante qui balaie ET clôture au-delà du swing : l'OHLC ne prouve pas
+    l'ordre intra-bougie (le prix a pu casser PUIS balayer) → strictement postérieur exigé."""
+    bars = [_b(i, 101, 104, 100.5, 101.0) for i in range(8)]
+    bars[6] = _b(6, 101, 118.0, 93.0, 118.0)   # sweep du pool 95 + corps casse 105 (ratio 0.52)
+    sw = [Swing(idx=1, ts=1, price=105.0, kind="high")]
+    r = _annoter_terme3(sweep_conforme(bars, [95.0], 1), bars, sw, 1)
+    assert r["bar_index"] == 6 and r["bos_idx"] == 6
+    assert r["3_termes"] is False
 
 
 # --- 2. Largeur de zone : la cause racine du SL standard ----------------------------------------
