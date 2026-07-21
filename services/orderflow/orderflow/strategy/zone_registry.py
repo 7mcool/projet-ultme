@@ -9,8 +9,6 @@ armées (l'EA pose les ordres limites sur la démo). zone_id déterministe = ded
 """
 from __future__ import annotations
 
-import time
-
 from . import bias as bias_mod
 from . import fusion as fusion_mod
 from . import ichimoku as ichimoku_mod
@@ -22,6 +20,7 @@ from .confirm import direct as confirm_direct
 from .confirm import orderflow as confirm_of
 from .confirm import price_action as confirm_pa
 from .confirm.base import Confirmation
+from .bars import close_ts_ms, tf_seconds
 from .entry import adr, atr, build_breakout, build_entry
 from .instruments import Instrument
 from .premium_discount import zone_pd_ok
@@ -239,6 +238,29 @@ def _dealing_range(swings, h4):
         hi = max((b.high for b in h4), default=hi)
         lo = min((b.low for b in h4), default=lo)
     return lo, hi
+
+
+def _decision_ts_ms(carto_bars: list, ltf_bars, tf: str) -> int:
+    """Ts (ms) de la CLÔTURE la plus fraîche disponible — l'« heure de la décision » DÉRIVÉE DES
+    DONNÉES, jamais de l'horloge (contrat test_determinism : deux runs sur les mêmes bougies →
+    même mesure shadow ; l'horloge murale datait la killzone de l'heure d'exécution du cerveau).
+
+    En vif, la dernière bougie LTF close est à ≤ 1 bougie LTF du présent ; en backtest/replay,
+    c'est la seule heure qui EXISTE. Détails qui comptent :
+    - durée de l'UT de carto CONNUE (`tf` → bars.close_ts_ms), pas inférée par delta — le gap de
+      week-end rend le delta faux ;
+    - pour le LTF (UT inconnue ici), delta borné par la durée de l'UT de carto : au retour du
+      week-end on retombe sur l'ouverture, jamais sur une clôture inventée ~50 h plus loin ;
+    - `max()` des deux : un LTF périmé peut être plus VIEUX que la carto (bar_health ne bloque
+      que D1/H4), et D1-shadow/backtest ne passent pas de LTF du tout."""
+    cands = []
+    if carto_bars:
+        cands.append(close_ts_ms(carto_bars[-1], tf) or int(carto_bars[-1].ts))
+    if ltf_bars:
+        step = int(ltf_bars[-1].ts - ltf_bars[-2].ts) if len(ltf_bars) >= 2 else 0
+        cap = (tf_seconds(tf) or 14_400) * 1000
+        cands.append(int(ltf_bars[-1].ts) + (step if 0 < step <= cap else 0))
+    return max(cands) if cands else 0
 
 
 def _annoter_terme3(sweep: dict, bars, swings, direction: int, lookback_pivots: int = 1) -> dict:
@@ -459,13 +481,15 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         if e is None:
             continue
         zid = make_zone_id(z, ins.digits)
-        # HEURE DE LA DÉCISION (corrigé le 21/07). On utilisait l'heure d'OUVERTURE de la dernière
-        # bougie de cartographie : sur une UT H4, elle peut dater de près de 4 h. Toute la mesure
-        # shadow des killzones — « la manipulation a-t-elle des heures ? » — était donc faite sur
-        # une heure inexacte, donc inexploitable. On prend l'heure RÉELLE du moment où la décision
-        # est prise. L'ancienne valeur reste exposée pour ne pas casser la comparaison historique.
+        # HEURE DE LA DÉCISION (corrigé le 21/07, DEUX fois). D'abord : l'heure d'OUVERTURE de la
+        # dernière bougie de carto pouvait dater de 4 h → killzones inexploitables. Ensuite : la
+        # correction par time.gmtime() cassait le contrat « aucune horloge » de map_symbol
+        # (test_determinism) — deux runs sur les MÊMES bougies dataient la manipulation de l'heure
+        # d'exécution du cerveau, mesure non reproductible. Désormais : clôture la plus fraîche
+        # DÉRIVÉE DES DONNÉES (LTF si dispo, sinon carto — voir _decision_ts_ms). L'ancienne
+        # valeur d'ouverture reste exposée pour la comparaison historique.
         hour_bougie = int((h4[-1].ts // 3_600_000) % 24) if h4 else 0
-        hour_utc = int(time.gmtime().tm_hour)
+        hour_utc = int((_decision_ts_ms(h4, ltf_bars, tf) // 3_600_000) % 24)
         dirn = 1 if e["direction"] == "long" else -1
         rng = (range_hi - range_lo)
         pd_range_fib = round((z.mid - range_lo) / rng, 3) if rng > 0 else 0.5
