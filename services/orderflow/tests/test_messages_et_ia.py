@@ -46,8 +46,10 @@ def test_ligne_du_silence_des_autres_symboles():
               "USDJPYm": {"d1": "long", "h4": "short", "veto": True},
               "BTCUSDm": {"d1": "long", "h4": "long", "veto": False}}
     ligne = notify.format_others_line(autres, "BTCUSDm")
-    assert "2 en range sur le Jour" in ligne
-    assert "1 avec 4h contraire au Jour (veto)" in ligne
+    # 21/07 : la ligne NOMME les actifs muets (un compteur seul n'apprend rien).
+    assert "Jour en range : EURUSD, GBPUSD" in ligne
+    assert "4h contraire au Jour : USDJPY" in ligne
+    assert "jamais contre le 4h" in ligne
     # le symbole du signal ne se compte pas lui-même ; rien à dire = rien d'écrit
     assert notify.format_others_line({"BTCUSDm": {"d1": "range"}}, "BTCUSDm") == ""
     assert notify.format_others_line(None) == ""
@@ -60,14 +62,14 @@ def test_photo_de_biais_perimee_est_ignoree():
     vieux = {"EURUSDm": {"d1": "range", "veto": False, "ts": _t.time() - 7200}}
     frais = {"EURUSDm": {"d1": "range", "veto": False, "ts": _t.time() - 60}}
     assert notify.format_others_line(vieux) == ""
-    assert "1 en range sur le Jour" in notify.format_others_line(frais)
+    assert "Jour en range : EURUSD" in notify.format_others_line(frais)
 
 
 def test_le_detail_affiche_la_ligne_du_silence():
     autres = {"EURUSDm": {"d1": "range", "veto": False}}
     m = notify.format_signal_detail(_setup(), others=autres)
-    assert "🔇 Ailleurs : 1 en range sur le Jour" in m
-    assert "🔇 Ailleurs" not in notify.format_signal_detail(_setup())     # rien à dire → silence
+    assert "🔇 Actifs muets" in m and "Jour en range : EURUSD" in m
+    assert "🔇 Actifs muets" not in notify.format_signal_detail(_setup())   # rien à dire → silence
 
 
 # --- seuil d'appel de l'IA (contrat L4) ---------------------------------------------------------

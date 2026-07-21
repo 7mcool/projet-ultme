@@ -252,3 +252,27 @@ def test_plafond_horizon_zero_si_fichier_absent(tmp_path, monkeypatch):
     monkeypatch.setattr(_s, "crypto_bridge_dir", str(tmp_path / "nexistepas"))
     _r._POS_TF_CACHE = (0.0, {})
     assert _r._horizon_open_count({}, "H4") == 0
+
+
+def test_un_plan_dont_le_stop_est_franchi_ne_part_plus_au_feed(monkeypatch, tmp_path):
+    """BOUCLE GBPUSD (21/07 08h48-08h53) : une cassure dont le prix était déjà passé SOUS son stop
+    était republiée à chaque cycle → l'EA la posait, l'annulait (« stop franchi »), elle revenait…
+    6 fois en 5 minutes. Le test verrouille la règle : un plan mort ne va plus au feed."""
+    from types import SimpleNamespace
+    from orderflow.strategy import lifecycle as lc
+
+    vivant = SimpleNamespace(zone_id="GBPUSDm:H1:FVG:demand:1.344:1.343", symbol="GBPUSDm",
+                             direction="long", sl=1.34314, entry=1.34403, tp=1.34492, meta={})
+    mort = SimpleNamespace(zone_id="GBPUSDm:H1:FVG:demand:1.344:1.343:B", symbol="GBPUSDm",
+                           direction="long", sl=1.34314, entry=1.34403, tp=1.34492, meta={})
+
+    prix_sous_le_stop = 1.34250
+    assert lc.plan_already_dead(mort, prix_sous_le_stop) is True
+    assert lc.plan_already_dead(vivant, 1.34380) is False      # prix au-dessus du stop : bien vivant
+
+    # La sélection du feed ne doit garder que les plans vivants.
+    candidats = [vivant, mort]
+    gardes = [s for s in candidats if not lc.plan_already_dead(s, prix_sous_le_stop)]
+    assert gardes == []                                        # ici les deux sont morts (même stop)
+    gardes = [s for s in candidats if not lc.plan_already_dead(s, 1.34380)]
+    assert len(gardes) == 2

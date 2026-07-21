@@ -1646,9 +1646,14 @@ void TG_ExportPositions()
       StringReplace(typ,"ORDER_TYPE_","");
       ulong om=(ulong)OrderGetInteger(ORDER_MAGIC);
       string oorg=ZX_IsZoneMagic(om)?"AUTO":((om>=4000000000&&om<4100000000)?"MANUEL":"LEGACY");
-      FileWriteString(h,StringFormat("O;%I64u;%s;%s;%.2f;%s;%s;%s;%s\n",tk,sym,typ,
+      // Le COMMENTAIRE ("ZL:<UT>:<hash>") est ajoute en FIN de ligne : c'est lui qui identifie la
+      // ZONE. Sans lui, le rapprochement appariait un ordre a un plan par PROXIMITE DE PRIX et
+      // confondait deux horizons (21/07 : ordre USOIL M15 compare au plan H4, 3,5 cents d'ecart).
+      string ocmt=OrderGetString(ORDER_COMMENT);
+      StringReplace(ocmt,";","/");
+      FileWriteString(h,StringFormat("O;%I64u;%s;%s;%.2f;%s;%s;%s;%s;%s\n",tk,sym,typ,
          OrderGetDouble(ORDER_VOLUME_CURRENT),DoubleToString(OrderGetDouble(ORDER_PRICE_OPEN),d),
-         DoubleToString(OrderGetDouble(ORDER_SL),d),DoubleToString(OrderGetDouble(ORDER_TP),d),oorg));
+         DoubleToString(OrderGetDouble(ORDER_SL),d),DoubleToString(OrderGetDouble(ORDER_TP),d),oorg,ocmt));
    }
    // TOTAUX en fin de fichier. Le flottant est la SOMME des profits des lignes P ci-dessus
    // (donc sans swap/commission) : coherent avec ce que le bot affiche ligne par ligne.

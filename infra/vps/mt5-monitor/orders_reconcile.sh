@@ -109,7 +109,9 @@ for line in read(os.path.join(COMMON, "TG_POS.txt")).splitlines():
         elif p[0] == "O" and len(p) >= 8:
             pendings.append({"ticket": p[1], "symbol": p[2], "type": p[3], "lot": p[4],
                              "price": fnum(p[5]), "sl": fnum(p[6]), "tp": fnum(p[7]),
-                             "origin": p[8] if len(p) > 8 else "?"})
+                             "origin": p[8] if len(p) > 8 else "?",
+                             # commentaire "ZL:<UT>:<hash>" = IDENTITE de la zone (ajout EA 21/07)
+                             "cmt": p[9] if len(p) > 9 else ""})
     except (IndexError, ValueError):
         continue
 
@@ -171,8 +173,37 @@ for sid, s in (index_signals.items() if isinstance(index_signals, dict) else [])
                   "dir": s.get("dir", ""), "ts": fnum(s.get("created_ts"))})
 
 
-def matching_plan(symbol, price):
-    for pl in plans:
+def djb2(sid):
+    """Empreinte d'un setup_id, IDENTIQUE a ZX_HashOf de l'EA (djb2 sur 32 bits, hexa majuscule).
+    C'est ce qui permet de relier un ordre (commentaire « ZL:<UT>:<HASH> ») a SON plan exact."""
+    h = 5381
+    for ch in str(sid or ""):
+        h = ((h << 5) + h + ord(ch)) & 0xFFFFFFFFFFFFFFFF
+    return "%08X" % (h & 0xFFFFFFFF)
+
+
+def zone_hash(txt):
+    """Empreinte de la zone : « ZL:<UT>:<HASH> » cote ordre, ou l'identifiant complet cote plan.
+    C'est la SEULE identite fiable : apparier par proximite de prix confondait deux horizons
+    (21/07 : ordre USOIL M15 a 79.265 compare au plan H4 a 79.230, 3,5 cents d'ecart)."""
+    t = str(txt or "")
+    if t.startswith("ZL:"):
+        bits = t.split(":")
+        return bits[-1].strip().upper() if bits else ""
+    return ""
+
+
+def matching_plan(symbol, price, cmt=""):
+    h = zone_hash(cmt)
+    if h:
+        for pl in plans:
+            if pl["symbol"] == symbol and djb2(pl.get("id", "")) == h:
+                return pl
+        # L'ordre porte une zone identifiee mais AUCUN plan ne la revendique : c'est une vraie
+        # divergence (zone retiree du feed), pas un probleme d'appariement. On ne retombe donc
+        # PAS sur le prix, qui pourrait accrocher le plan d'un autre horizon.
+        return None
+    for pl in plans:                       # ordre sans commentaire (ancien EA) : secours par prix
         if pl["symbol"] == symbol and close(pl["entry"], price, PRICE_TOL):
             return pl
     return None
@@ -212,7 +243,7 @@ findings = 0
 for o in pendings:
     if (o.get("origin") or "").upper() not in ("AUTO", "?", ""):
         continue          # ordre manuel de l'utilisateur : ce n'est pas au robot de le juger
-    if matching_plan(o["symbol"], o["price"]) is None:
+    if matching_plan(o["symbol"], o["price"], o.get("cmt", "")) is None:
         findings += 1
         emit(f"reconcile_orphan_{o['ticket']}",
              "🧩 <b>OMNI — ordre orphelin</b>\n"
@@ -247,7 +278,7 @@ for pl in plans:
 
 # 3) SL/TP HORS PLAN : l'ordre existe mais ne protege plus ce qui avait ete decide.
 for o in pendings:
-    pl = matching_plan(o["symbol"], o["price"])
+    pl = matching_plan(o["symbol"], o["price"], o.get("cmt", ""))
     if pl is None:
         continue
     bad = []

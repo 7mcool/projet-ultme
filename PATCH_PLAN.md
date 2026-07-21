@@ -1,5 +1,27 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-21 (~11h00 UTC) : BOUCLE D'ORDRES GBPUSD TUÉE + FAUSSE ALERTE USOIL COMPRISE + LES ACTIFS MUETS SONT ENFIN NOMMÉS.** (411 tests verts, EA 0 erreur, vérifié en direct)
+> Tes 5 remarques, causes trouvées et corrigées :
+> - **🔴 « Il y a encore une boucle, regarde GBPUSD » — VRAI.** Plus dans les messages, mais dans les
+>   **ordres** : la même cassure posée puis annulée **6 fois en 5 minutes** (08h48-08h53). Un plan
+>   dont le prix a déjà franchi le stop est refusé par l'EA (à raison) mais le cerveau **continuait
+>   de le publier**. J'avais corrigé ce test pour les annonces, pas pour le feed. Fait — vérifié :
+>   plus aucune valse sur GBPUSD.
+> - **🔴 « SL/TP différent du plan » sur USOIL — FAUSSE ALERTE.** Le rapprochement appariait ordre et
+>   plan **par proximité de prix** : l'ordre **M15** (79,265) a été comparé au plan **H4** (79,230),
+>   3,5 centimes d'écart. Deux horizons, donc SL/TP forcément différents. L'ordre était **exactement
+>   conforme à son plan**. → Appariement désormais par **identité de zone** (l'EA exporte le
+>   commentaire `ZL:<UT>:<hash>` sur les ordres en attente ; l'empreinte est recalculée à l'identique
+>   côté surveillance — vérifié sur le cas réel : `893E9DB5`). Résultat immédiat :
+>   **17 ordres et 2 positions conformes aux 24 zones armées, zéro anomalie**.
+> - **« anomalie résolue, c'est quoi ça ? »** : c'était le retour à la normale de cette fausse alerte.
+>   Le fond est réglé.
+> - **« Je ne vois jamais les autres actifs » / « il y a une limite d'ordres ? »** : **aucune limite
+>   ne bride** (aucun plafond déclenché en 24 h). C'est le **veto Jour→4h** des cours qui écarte la
+>   moitié des instruments à tout moment. → Le résumé de tes signaux **nomme désormais les actifs
+>   muets et la raison** (« Jour en range : EURUSD, XAUUSD… · 4h contraire : GBPUSD… »).
+
+
 > **>>> 2026-07-21 (~09h20 UTC) : LE JUGE DE LA MESURE EST RÉVEILLÉ — « la mesure gouverne » n'était pas tenu, il l'est maintenant.** (410 + 231 tests verts, vérifié en direct sur tes données)
 > Ta question « t'as pas l'historique des trades, tu sais pas ce qui marche ? » a mis le doigt sur le
 > cœur de la charte. Vérification faite : **le juge était mort à trois niveaux**.

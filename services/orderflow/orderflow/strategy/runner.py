@@ -783,8 +783,34 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     # (elle ne pilotera aucun ordre) mais reste dans poi_setups — donc toujours persistée, indexée,
     # affichée et mesurée. Retirer le perdant AVANT la sélection laisse en plus la place à une
     # brique saine du même sens : on ne perd pas l'opportunité, on change seulement de porteur.
+    # IMPORTANT : le prix pour la clôture/TP1 doit être à la MÊME ÉCHELLE que entry/sl/tp (barres MT5 démo).
+    # Le prix order-flow (of_state, Binance) est une AUTRE échelle → l'utiliser fermait le signal instantanément.
+    # Le prix de suivi vient de la bougie la PLUS FINE disponible et fraîche (même échelle broker) :
+    # un signal intraday M15 suivi au dernier close H4 réagirait avec jusqu'à 4 h de retard sur son
+    # propre stop. On reste sur les barres MT5 — jamais le prix Binance, qui est une autre échelle.
+    cur_px = None
+    for _tf, _bars in (("M15", ltf), ("H1", map_bars.get("H1")), ("H4", h4)):
+        if _bars and bar_health.get(_tf, {}).get("status") == "OK":
+            cur_px = _bars[-1].close
+            break
+    if cur_px is None and h4:
+        cur_px = h4[-1].close
+    if cur_px is not None:
+        _price_cache[symbol] = cur_px          # prix MT5 (échelle du setup) pour l'évaluation de clôture
+
     armable = _gate_armable(poi_setups, _verdicts(), _gate_settings()["min_n"])
-    feed_setups = _select_feed_setups(armable, state, now_ts)
+    # PLAN DÉJÀ MORT : le prix a franchi le stop → l'EA refuse de le poser (à juste titre). Si on
+    # continue de le publier, il le repose et l'annule en boucle : constaté sur GBPUSDm le 21/07,
+    # 6 poses/annulations en 5 minutes sur la MÊME cassure. Le même test protège déjà les messages
+    # (lifecycle.plan_already_dead) ; il manquait ici, à l'autre bout de la chaîne.
+    # Le setup n'est PAS supprimé : il reste dans poi_setups, donc cartographié, persisté et mesuré.
+    dead = [s for s in armable if lifecycle_mod.plan_already_dead(s, cur_px)]
+    if dead:
+        for s in dead:
+            s.meta["feed_skip"] = "PLAN_DEJA_MORT"
+        log.info("feed : %d plan(s) écarté(s) sur %s (stop déjà franchi, prix=%s)",
+                 len(dead), symbol, cur_px)
+    feed_setups = _select_feed_setups([s for s in armable if s not in dead], state, now_ts)
     # LOT 2 : dire au feed si un ordre EXISTE déjà sur cette zone (événement ZONE_PENDING_* reçu).
     # C'est ce qui permet de distinguer « ne pas poser un NOUVEL ordre » (rien à annuler → blocage
     # dur) de « ne pas annuler l'ordre déjà posé » (blocage souple). Source : les poses réellement
@@ -827,20 +853,6 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             "status": z.status, "created_ts": z.created_ts, "expiry_ts": expiry_ts,
         })
 
-    # IMPORTANT : le prix pour la clôture/TP1 doit être à la MÊME ÉCHELLE que entry/sl/tp (barres MT5 démo).
-    # Le prix order-flow (of_state, Binance) est une AUTRE échelle → l'utiliser fermait le signal instantanément.
-    # Le prix de suivi vient de la bougie la PLUS FINE disponible et fraîche (même échelle broker) :
-    # un signal intraday M15 suivi au dernier close H4 réagirait avec jusqu'à 4 h de retard sur son
-    # propre stop. On reste sur les barres MT5 — jamais le prix Binance, qui est une autre échelle.
-    cur_px = None
-    for _tf, _bars in (("M15", ltf), ("H1", map_bars.get("H1")), ("H4", h4)):
-        if _bars and bar_health.get(_tf, {}).get("status") == "OK":
-            cur_px = _bars[-1].close
-            break
-    if cur_px is None and h4:
-        cur_px = h4[-1].close
-    if cur_px is not None:
-        _price_cache[symbol] = cur_px          # prix MT5 (échelle du setup) pour l'évaluation de clôture
     for s in setups:
         # CYCLE DE VIE : un setup = UNE opportunité. NOUVEAU → on l'envoie 1× ; sinon silencieux, sauf MISE À JOUR.
         # Un plan dont le stop est DÉJÀ franchi n'est pas une opportunité : ne pas l'annoncer

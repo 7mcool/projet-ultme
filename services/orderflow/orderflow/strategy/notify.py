@@ -371,8 +371,10 @@ def format_others_line(others: dict | None, current_symbol: str = "",
     taire que d'affirmer un état qu'on n'observe plus.
     """
     now = time.time()
-    ranges = vetos = 0
-    for sym, st in (others or {}).items():
+    # On NOMME les symboles muets (demande du 21/07 : « je ne vois jamais les autres actifs,
+    # pourquoi ? »). Un compte tout seul n'apprend rien ; la liste, si.
+    ranges, vetos = [], []
+    for sym, st in sorted((others or {}).items()):
         if not isinstance(st, dict) or sym == current_symbol:
             continue
         ts = st.get("ts")
@@ -382,18 +384,27 @@ def format_others_line(others: dict | None, current_symbol: str = "",
                     continue
             except (TypeError, ValueError):
                 continue
+        court = str(sym)[:-1] if str(sym).endswith("m") else str(sym)   # « EURUSDm » → « EURUSD »
         if st.get("veto"):
-            vetos += 1
+            vetos.append(court)
         elif st.get("d1") == "range":
-            ranges += 1
+            ranges.append(court)
     if not ranges and not vetos:
         return ""
+
+    def _liste(noms: list[str], maxi: int = 6) -> str:
+        if len(noms) <= maxi:
+            return ", ".join(noms)
+        return ", ".join(noms[:maxi]) + f" (+{len(noms) - maxi})"
+
     bits = []
     if ranges:
-        bits.append(f"{ranges} en range sur le Jour")
+        bits.append(f"Jour en range : {_liste(ranges)}")
     if vetos:
-        bits.append(f"{vetos} avec 4h contraire au Jour (veto)")
-    return "🔇 Ailleurs : " + " · ".join(bits) + " — aucune zone valide à proposer."
+        bits.append(f"4h contraire au Jour : {_liste(vetos)}")
+    return ("🔇 Actifs muets — " + " · ".join(bits)
+            + "\n   Règle des cours : jamais contre le 4h."
+              " Ils reviendront dès que leur biais se réaligne.")
 
 
 def format_signal_court(s: Setup, when_ts: float | None = None) -> str:

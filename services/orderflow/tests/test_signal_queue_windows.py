@@ -364,9 +364,9 @@ def test_le_resume_nomme_les_symboles_muets_sans_rien_inventer():
     others = {"EURUSDm": {"d1": "range", "veto": False, "ts": _t.time()},
               "XAUUSDm": {"d1": "long", "veto": True, "ts": _t.time()}}
     m = notify.format_window_summary({"minor": 1}, others=others)
-    assert "1 en range sur le Jour" in m and "1 avec 4h contraire" in m
+    assert "Jour en range :" in m and "4h contraire au Jour :" in m
     # aucune ligne « muets » quand la photo de biais est vide : on ne raconte pas ce qu'on ignore
-    assert "Ailleurs" not in notify.format_window_summary({"minor": 1})
+    assert "Actifs muets" not in notify.format_window_summary({"minor": 1})
 
 
 def test_le_resume_nest_solde_que_sil_est_livre(monkeypatch):
