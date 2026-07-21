@@ -172,6 +172,19 @@ def test_database_fallback_query_is_the_corrected_one():
     assert "ORDER BY created_at DESC" in query                     # les plus RÉCENTS, pas A→Z
 
 
+def test_day_realized_compare_dt_en_texte_pas_en_timestamp():
+    """Garde-fou anti-régression : `dt` est du TEXTE (journal EA « YYYY.MM.DD HH:MM »).
+
+    `dt >= date_trunc('day', now())` levait 42883 (text vs timestamptz), avalé par
+    l'except → « Réalisé du jour » n'apparaissait JAMAIS. Le filtre doit rester TEXTE,
+    même convention que `dt LIKE '$today%'` (date -u) dans monitor.sh."""
+    src = (pathlib.Path(__file__).resolve().parents[1] / "bot" / "trading.py").read_text(
+        encoding="utf-8")
+    query = src.split("async def day_realized", 1)[1].split("async def", 1)[0]
+    assert "date_trunc" not in query                               # le comparateur qui levait 42883
+    assert "dt LIKE to_char(now() AT TIME ZONE 'UTC','YYYY.MM.DD') || '%'" in query
+
+
 # ---------------------------------------------------------------- drapeau TC (K3)
 
 def test_tc_refresh_writes_the_flag(tmp_path, monkeypatch):

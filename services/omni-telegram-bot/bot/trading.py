@@ -130,7 +130,12 @@ async def day_realized() -> dict | None:
     """Réalisé du JOUR (journal forward_trades) : trades fermés + somme des P&L.
 
     Sert le rappel matinal « tes trades + ton compte ». Base absente/lente/en retard → None,
-    et le message se contente alors de ce que l'EA sait dire (mieux qu'un chiffre inventé)."""
+    et le message se contente alors de ce que l'EA sait dire (mieux qu'un chiffre inventé).
+
+    `dt` est du TEXTE brut du journal EA (format MT5 « YYYY.MM.DD HH:MM », heure broker) — le
+    comparer à un timestamptz levait 42883 en silence et cette fonction rendait TOUJOURS None.
+    Filtre texte sur le jour UTC, même convention (et même dérive broker↔UTC acceptée) que
+    `dt LIKE '$today%'` avec `date -u` dans monitor.sh."""
     if not available():
         return None
     try:
@@ -138,7 +143,7 @@ async def day_realized() -> dict | None:
             "SELECT count(*) AS n, "
             "coalesce(round(sum(profit)::numeric,2),0) AS pnl "
             "FROM forward_trades "
-            "WHERE reason='CLOSE' AND dt >= date_trunc('day', now())"
+            "WHERE reason='CLOSE' AND dt LIKE to_char(now() AT TIME ZONE 'UTC','YYYY.MM.DD') || '%'"
         )
     except Exception:
         return None

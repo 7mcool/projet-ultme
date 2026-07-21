@@ -41,6 +41,15 @@ def dxy_state(bridge_dir: str, max_age_hours: float = 8.0, tf: str = "H4") -> di
     if not bars:
         return {"dir": 0, "strength": 0.0, "price": None, "ema": None,
                 "status": "MISSING", "age_h": None}
+    # L'âge se mesure depuis la CLÔTURE de la bougie, pas son ouverture : bars[-1].ts est l'heure
+    # d'OUVERTURE, donc une H4 fraîchement close a DÉJÀ 4 h d'« âge », et jusqu'à 8 h juste avant que
+    # la suivante ne close. Sans cette correction, avec le seuil appelant de 6 h, une bougie H4
+    # LÉGITIME était déclarée périmée ~2 h par cycle de 4 h → la confluence macro DXY était
+    # neutralisée ~50 % du temps malgré un feed parfaitement à jour.
+    # (Même règle que bars.file_status, qui ajoute déjà tf_seconds à son seuil.)
+    # FUSION 21/07 : deux branches avaient corrigé ce même bug. On garde la version GÉNÉRIQUE
+    # (close_ts_ms déduit la durée de l'UT passée en paramètre) plutôt qu'un « 4 h » codé en dur,
+    # qui redeviendrait faux le jour où ce feed serait lu dans une autre unité de temps.
     close_ms = close_ts_ms(bars[-1], tf)
     if close_ms is None:                       # UT inconnue : on ne devine pas une durée
         close_ms = bars[-1].ts

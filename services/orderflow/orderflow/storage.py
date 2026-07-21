@@ -426,7 +426,11 @@ class Storage:
             return {"schema_error": True}
         async with self.pool.acquire() as con:
             row = await con.fetchrow(
-                "SELECT count(*) n, count(*) FILTER (WHERE result_r>0) wins, "
+                # n = trades CLÔTURÉS (activité) ; n_measured = ceux dont le R est MESURABLE (result_r non NULL).
+                # Le chemin auto-heal de update_trade_close insère des CLOSED avec result_r NULL : les compter au
+                # dénominateur du win% (alors que wins/avg_r/PF les excluent) sous-estimait le win% et faussait le PF.
+                # Ancrage honnête : on publie les deux, et le win% se calcule sur l'échantillon mesurable.
+                "SELECT count(*) n, count(result_r) n_measured, count(*) FILTER (WHERE result_r>0) wins, "
                 " avg(result_r) avg_r, sum(result_r) total_r, "
                 " coalesce(sum(result_r) FILTER (WHERE result_r>0),0) gross_win, "
                 " coalesce(-sum(result_r) FILTER (WHERE result_r<0),0) gross_loss, "

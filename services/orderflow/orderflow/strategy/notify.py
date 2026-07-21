@@ -708,7 +708,12 @@ def format_digest(st: dict, days: int) -> str:
                 f"Aucun trade zone clôturé sur la période — les ordres attendent que le prix vienne à leur zone. "
                 f"(Pas d'activité ≠ problème : la méthode est patiente.)")
     wins = int(st.get("wins") or 0)
-    win_pct = round(100 * wins / n, 1)
+    # Le win% porte sur l'échantillon MESURABLE (result_r non NULL), pas sur tous les CLOSED : le chemin
+    # auto-heal insère des trades clôturés sans entry/sl donc sans R. Les compter au dénominateur (alors que
+    # wins/avg_r/PF les excluent) sous-estimait le win%. Repli sur n si le champ n'est pas encore publié.
+    n_measured = int(st.get("n_measured") or 0) or n
+    unmeasured = max(0, n - n_measured)
+    win_pct = round(100 * wins / n_measured, 1) if n_measured else 0.0
     avg_r = float(st.get("avg_r") or 0.0)
     total_r = float(st.get("total_r") or 0.0)
     gl = float(st.get("gross_loss") or 0.0)
@@ -731,7 +736,12 @@ def format_digest(st: dict, days: int) -> str:
             bloc_idee += (f"     <i>({multi} position(s) de plus que d'idées : une idée jouée en deux "
                           f"jambes risque la moitié sur chacune — la compter deux fois gonfle le R.)</i>\n")
     return (f"📊 <b>Digest OMNI v2 ({days}j) — mesure honnête</b>\n"
-            f"   • Trades clôturés : <b>{n}</b> · gagnés {wins} (<b>{win_pct}%</b>)\n"
+            # FUSION 21/07 : les deux branches amélioraient cette ligne pour la même raison — dire
+            # la vérité sur ce qui est mesuré. On garde LES DEUX apports : le dénominateur honnête
+            # (trades non mesurables signalés) ET le R par idée (une idée à deux jambes ne compte
+            # pas double). Les retirer l'un ou l'autre rendrait un chiffre de nouveau trompeur.
+            f"   • Trades clôturés : <b>{n}</b> · gagnés {wins}/{n_measured} (<b>{win_pct}%</b>)"
+            f"{f' · {unmeasured} non mesurable(s)' if unmeasured else ''}\n"
             + bloc_idee +
             f"   • Par ligne : {avg_r:+.3f}R/trade · cumul {total_r:+.2f}R · PF {pf}\n"
             f"   • P&L démo : <b>{profit:+.2f}$</b>\n"
