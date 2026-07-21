@@ -128,6 +128,29 @@ def test_l_heure_de_decision_vient_des_bougies_pas_de_l_horloge(monkeypatch):
     assert s1[0].meta["heure_bougie_utc"] == 14 % 24    # l'ancienne valeur d'ouverture, préservée
 
 
+def test_les_pivots_recoivent_le_maintenant_des_donnees(monkeypatch):
+    """2e horloge du même jour (21/07) : `datetime.now()` dans pivots.aggregate excluait « la
+    période en cours » selon la date d'EXÉCUTION — pivots/tp_scenarios différents entre deux runs
+    sur les mêmes bougies dès que les données sont historiques ou périmées. map_symbol doit
+    transmettre un now_utc dérivé des bougies (la période en cours est celle de la dernière
+    clôture CONNUE)."""
+    from orderflow.strategy import zone_registry as zr
+    from tests._bars import UPTREND_OB
+
+    seen = {}
+    orig = zr.pivots_mod.for_horizon
+
+    def spy(tf, d1, now_utc=None):
+        seen["now_utc"] = now_utc
+        return orig(tf, d1, now_utc=now_utc)
+
+    monkeypatch.setattr(zr.pivots_mod, "for_horizon", spy)
+    map_symbol(get("BTCUSDm"), UPTREND_OB, UPTREND_OB, tf="H4",
+               of_state={"score": 45, "absorption_buy": 2, "absorption_sell": 0})
+    assert seen["now_utc"] is not None, "pivots retomberait sur datetime.now() → non reproductible"
+    assert seen["now_utc"].timestamp() == (14 + 4) * 3600   # clôture de la dernière bougie H4
+
+
 def test_decision_ts_prend_la_cloture_la_plus_fraiche_et_borne_le_gap():
     from orderflow.strategy.types import Bar
     from orderflow.strategy.zone_registry import _decision_ts_ms

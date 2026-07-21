@@ -9,6 +9,8 @@ armées (l'EA pose les ordres limites sur la démo). zone_id déterministe = ded
 """
 from __future__ import annotations
 
+import datetime as dt
+
 from . import bias as bias_mod
 from . import fusion as fusion_mod
 from . import ichimoku as ichimoku_mod
@@ -364,10 +366,19 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
     adr_val = adr(d1, period=14)                   # amplitude quotidienne moyenne (réalisme TP / contexte)
     # bougie H4 anormale (spike = piège) : amplitude de la dernière close >> k·ATR (garde-fou FUSION)
     abnormal = bool(h4 and atr_val > 0 and h4[-1].amplitude > abnormal_atr_k * atr_val)
+    # « MAINTENANT » DÉRIVÉ DES DONNÉES (21/07) : clôture la plus fraîche disponible — sert aux
+    # pivots ET à l'heure de décision plus bas. Contrat map_symbol : AUCUNE horloge.
+    decision_ts = _decision_ts_ms(h4, ltf_bars, tf)
     # PIVOTS PAR HORIZON (correction 20/07) : journaliers pour intraday/day, HEBDOMADAIRES pour le
     # swing H4, MENSUELS pour le D1 shadow. Un pivot du jour comme objectif d'un plan valable 48 h
     # était franchi avant même le remplissage de l'ordre limite.
-    pivots, pivots_period = pivots_mod.for_horizon(tf, d1)
+    # `now_utc` dérivé des bougies (2e horloge corrigée le 21/07) : datetime.now() dans pivots
+    # excluait « la période en cours » selon la date d'EXÉCUTION — sur des données historiques ou
+    # périmées, deux runs donnaient des pivots différents. La période en cours est celle de la
+    # DERNIÈRE CLÔTURE connue ; les pivots n'orientent aucun ordre (annotation/tp_scenarios).
+    _now_utc = (dt.datetime.fromtimestamp(decision_ts / 1000, dt.timezone.utc)
+                if decision_ts > 0 else None)
+    pivots, pivots_period = pivots_mod.for_horizon(tf, d1, now_utc=_now_utc)
     ichi = ichimoku_mod.state(h4)                  # contexte : état Ichimoku H4
     # PÉREMPTION PAR CHoCH (cours) : la structure OPPOSÉE au biais a-t-elle été cassée par le CORPS ? Si oui
     # APRÈS la formation d'une zone → le postulat de la zone est brisé → on l'invalide (ne fait que RETIRER).
@@ -489,7 +500,7 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         # DÉRIVÉE DES DONNÉES (LTF si dispo, sinon carto — voir _decision_ts_ms). L'ancienne
         # valeur d'ouverture reste exposée pour la comparaison historique.
         hour_bougie = int((h4[-1].ts // 3_600_000) % 24) if h4 else 0
-        hour_utc = int((_decision_ts_ms(h4, ltf_bars, tf) // 3_600_000) % 24)
+        hour_utc = int((decision_ts // 3_600_000) % 24)
         dirn = 1 if e["direction"] == "long" else -1
         rng = (range_hi - range_lo)
         pd_range_fib = round((z.mid - range_lo) / rng, 3) if rng > 0 else 0.5
