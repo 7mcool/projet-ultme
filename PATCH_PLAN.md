@@ -1,5 +1,46 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-21 (~16h40 UTC) : LE RANGE SELON LES COURS — la méthode DESCEND, elle ne monte pas. Et 3 bugs de carte corrigés.** (488 tests verts, aucun ordre perdu)
+> - **Ta méthode existe dans les cours — mais pas dans le sens que tu pensais.**
+>   « Un range D1 veut dire que quelque chose se prépare » → **OUI**, enseigné (`ICT:558-562` AMD ;
+>   `SMC:146` « les ranges = la liquidité **PARFAITE** pour les institutions »).
+>   « On peut le savoir en consultant weekly ou monthly » → **NON**. Le W1 est bien une source de
+>   biais, mais **aucun passage ne dit de remonter quand le D1 est illisible** — et `SMC:202`
+>   prévient : « le concept devient récursif, **embrouille au point de ne rien trader** ».
+>   « Et surtout toutes les unités inférieures » → **OUI, c'est LA réponse du corpus** :
+>   `SMC:174` « descendre en TF inférieur pour trouver la **manipulation locale** » ;
+>   `ICT:634-639` « on descend progressivement H4 → H1 → M30 → M15 ».
+>   La méthode, en 8 étapes : **borner le range** → **renoncer au biais** (`SMC:129`, section
+>   « Trader SANS biais ») → attendre le prix **à une borne** → **descendre d'UT** → **sweep de la
+>   borne PUIS CHoCH avec displacement** → SL au-delà du sweep, TP à l'equilibrium → **risque très
+>   faible, PAS de breakeven, arrêt à ~3 pertes**. Aujourd'hui **aucune** de ces 8 étapes ne tourne.
+> - **« Si le prix n'est pas revenu, il faut tout retracer » — tu as raison, et la carte EST bien
+>   redessinée** (`zones = []` à chaque passe, cadence mesurée 301 s / 6 s crypto). **Le défaut est
+>   en aval** : le plan déjà publié n'était pas relu contre le nouveau tracé. **Corrigé.**
+> - **🔧 3 bugs de carte corrigés et déployés :**
+>   1. **Un plan repris du cache repartait avec son statut de zone d'origine.** Cas réel : ordre
+>      2987460826 vivant ~30 min sur une zone abandonnée. Correction **volontairement étroite** :
+>      on ne retire que sur statut **DUR** ; l'**absence** du tour ne retire **rien** (c'est
+>      l'anti-churn, et ta règle sur les ordres en attente). La jambe B suit désormais sa zone.
+>   2. **Un redémarrage offrait 30 min de grâce neuves à tous les suivis.** On **décale** désormais
+>      de la seule durée d'indisponibilité : la fraîcheur relative est conservée. Le supprimer aurait
+>      clôturé tous les signaux vivants après une coupure — d'où le décalage, pas la suppression.
+>   3. **L'expiration était gelée à vie** : `USTECm:H4` vivait **96,00 h** pour un plafond configuré
+>      à 48. Replafonnée. N'annule aucun ordre : seule l'échéance change.
+> - **🤝 Fusion de ta session parallèle** (`fix/audit-independant-bugs`). Deux conflits, tous deux sur
+>   des lignes que **les deux branches amélioraient pour la même raison** — les deux apports gardés.
+>   Elle apporte notamment la conversion d'expiration **UTC → heure serveur** : Exness étant en
+>   GMT+2/+3, les expirations partaient **2 à 3 h trop tôt**.
+> - **📏 La fraîcheur mesurée au sens des cours, et une surprise.** Sur **3 724 FVG réelles** :
+>   `mit>1` → **97 % entièrement comblées** (donc les 88 % écartés **ne sont pas des faux
+>   négatifs** — le filtre est justifié) ; mais **`mit=1` → 33 % sont DÉJÀ entièrement comblées**,
+>   **et nous les armons**. Notre tolérance à une touche laisse passer des zones mortes au sens de
+>   `SMC:288`. `imbalance_restante` est désormais calculée et annotée. **Aucun filtre posé.**
+> - **Reste à faire** : le moteur RANGE fidèle aux 8 étapes, en observation, avec ses trois bras
+>   comparés (bornes / obstacle sans biais / substitution H4). C'est la pièce qui répondra à
+>   « le veto D1-range coûte-t-il ou rapporte-t-il ? ».
+
+
 > **>>> 2026-07-21 (~16h00 UTC) : LE STOP N'EST JAMAIS STRUCTUREL — 8 setups sur 8. La géométrie des zones ne pilote RIEN.** (469 tests verts, 20 setups et 16 ordres identiques avant/après)
 > Les lots d'observation du plan sont posés. Ils ne changent **aucune décision** — et ils viennent
 > de produire la mesure la plus dure de la journée.
