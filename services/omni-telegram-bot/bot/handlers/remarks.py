@@ -33,8 +33,11 @@ PROMPT = (
     "\n"
     "Écris ta remarque… — ce qui ne va pas, ce qui manque, ce que tu veux changer.\n"
     "\n"
-    "Elle part directement à l'assistant : les remarques sont <b>assemblées</b> et traitées "
-    "d'un coup, dans l'heure quand il est en session.\n"
+    "🎙️ Tu peux aussi <b>l'enregistrer en vocal</b> : je te montre ce que j'ai compris et tu "
+    "confirmes avant que ce soit enregistré.\n"
+    "\n"
+    "Elle part directement à l'assistant. <b>Chaque remarque a son propre statut et sa propre "
+    "réponse</b> — aucune ne peut être classée en lot.\n"
     "\n"
     "<i>S'il n'est pas en session à ce moment-là, ta remarque n'est PAS perdue : elle "
     "s'accumule avec les autres et sera traitée au passage suivant.</i>"
@@ -47,6 +50,8 @@ USAGE = (
     "Exemple : <code>/remarque le message de signal est trop collé, aère-le</code>\n"
     "\n"
     "Ou touche « 📝 Mes remarques » dans le menu pour l'écrire en deux temps.\n"
+    "Ou envoie simplement un <b>message vocal</b> : il est transcrit sur la machine et tu "
+    "valides le texte avant enregistrement.\n"
     "\n"
     "<code>/remarques</code> (avec un s) liste ce que tu as déjà envoyé et où ça en est."
 )
@@ -83,8 +88,9 @@ def _ok_text(when: str) -> str:
     return (
         "✅ <b>Remarque enregistrée</b>" + texts.esc(quand) + " — elle sera traitée dans l'heure.\n"
         "\n"
-        "Elle rejoint la liste envoyée à l'assistant : les remarques sont assemblées et "
-        "corrigées d'un coup.\n"
+        "Elle rejoint la liste envoyée à l'assistant. Elle recevra <b>son propre statut</b> "
+        "(corrigée, expliquée, refusée, en mesure) et <b>sa propre réponse</b> : plus de "
+        "classement en lot.\n"
         "\n"
         "<i>Honnêtement : si l'assistant n'est pas en session, elle n'est pas perdue — elle "
         "s'accumule et passe au tour suivant.</i>\n"
@@ -93,8 +99,12 @@ def _ok_text(when: str) -> str:
     )
 
 
-async def _save(target: Message, uid: int, texte: str) -> None:
-    """Écrit la remarque et répond franchement (succès comme échec). Ne lève jamais."""
+async def save_remark(target: Message, uid: int, texte: str) -> None:
+    """Écrit la remarque et répond franchement (succès comme échec). Ne lève jamais.
+
+    Point d'entrée UNIQUE : le texte écrit et le texte dicté (vocal transcrit) passent tous
+    les deux par ici — mêmes contrôles, même fichier, même réponse.
+    """
     ok = remarks.record(uid, texte)
     if not ok:
         await target.answer(FAIL, reply_markup=keyboards.back_menu())
@@ -118,7 +128,7 @@ async def cmd_remarque(message: Message, command: CommandObject, state: FSMConte
         await message.answer(PROMPT, reply_markup=_abort_kb())
         return
     await state.clear()
-    await _save(message, message.from_user.id, texte)
+    await save_remark(message, message.from_user.id, texte)
 
 
 @router.callback_query(F.data == "menu:remarks")
@@ -143,7 +153,7 @@ async def msg_remark_text(message: Message, state: FSMContext) -> None:
                              "ou touche « 🚫 Annuler ».", reply_markup=_abort_kb())
         return
     await state.clear()
-    await _save(message, message.from_user.id, texte)
+    await save_remark(message, message.from_user.id, texte)
 
 
 # --- Relire ses remarques ------------------------------------------------------------------

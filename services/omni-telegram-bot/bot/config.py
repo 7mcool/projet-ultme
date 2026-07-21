@@ -61,6 +61,22 @@ class Settings(BaseSettings):
     trades_report_enabled: bool = True
     trades_report_hours: str = "07:00"
 
+    # --- 🎙️ VOCAUX REÇUS (transcription LOCALE, cf. bot/transcribe.py) ---
+    # Machine mesurée : 2 cœurs, ~3 Go de RAM libre, 18 Go de disque, PAS de binaire ffmpeg
+    # (inutile : faster-whisper décode via PyAV, dont la roue embarque son propre FFmpeg).
+    voice_input_enabled: bool = True
+    voice_input_max_seconds: int = 120          # au-delà : refus expliqué, jamais un silence
+    voice_input_max_mb: float = 20.0            # plafond de téléchargement Telegram de toute façon
+    # Modèle : base = 148 Mo sur disque, le bon compromis pour 2 cœurs (tiny=78 Mo, small=486 Mo).
+    stt_model: str = "base"
+    stt_device: str = "cpu"
+    stt_compute_type: str = "int8"              # quantifié : moitié moins de RAM
+    stt_cpu_threads: int = 1                    # 2 cœurs partagés avec le reste du bot
+    stt_language: str = "fr"
+    # Cache du modèle DANS le volume persistant (./data:/app/data) : téléchargé UNE fois.
+    stt_cache_dir: str = "data/models"
+    stt_idle_release_s: int = 600               # modèle relâché après 10 min sans vocal
+
     @property
     def admin_ids(self) -> set[int]:
         return _parse_ids(self.telegram_admin_ids)

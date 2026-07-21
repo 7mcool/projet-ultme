@@ -173,24 +173,25 @@ def test_render_list_is_aerated_and_shows_statuses():
     rows = [
         {"ts": TS + 120, "uid": UID, "texte": "aère les signaux", "statut": "NOUVELLE"},
         {"ts": TS, "uid": UID, "texte": "renomme le bouton", "statut": "EN COURS"},
-        {"ts": TS - 3600, "uid": UID, "texte": "corrigé hier", "statut": "TRAITEE"},
+        {"ts": TS - 3600, "uid": UID, "texte": "corrigé hier", "statut": "CORRIGEE",
+         "reponse": "fait, déployé ce matin"},
     ]
     out = remarks.render_list(rows)
     for morceau in ("aère les signaux", "renomme le bouton", "corrigé hier",
-                    "🆕", "🔧", "✅", "20/07 à 16:08"):
+                    "🆕", "🔧", "✅", "20/07 à 16:08", "fait, déployé ce matin"):
         assert morceau in out, morceau
     assert "\n\n" in out                                   # lignes vides entre les remarques
     # une ligne vide sépare bien CHAQUE remarque (3 remarques = 3 séparations minimum)
     assert out.count("\n\n") >= 3
-    assert "en attente" in out and "traitée" in out
+    assert "en attente" in out and "corrigée" in out
 
 
 def test_render_resume_agrees_in_number():
     une = remarks.render_list([{"ts": TS, "uid": UID, "texte": "a", "statut": "NOUVELLE"}])
     assert "🆕 1 nouvelle" in une and "nouvelles" not in une
     deux = remarks.render_list([{"ts": TS, "uid": UID, "texte": "a", "statut": "NOUVELLE"},
-                                {"ts": TS, "uid": UID, "texte": "b", "statut": "TRAITEE"}])
-    assert "🆕 1 nouvelle" in deux and "✅ 1 traitée" in deux
+                                {"ts": TS, "uid": UID, "texte": "b", "statut": "CORRIGEE"}])
+    assert "🆕 1 nouvelle" in deux and "✅ 1 corrigée" in deux
 
 
 def test_render_escapes_html_from_the_user():

@@ -1,5 +1,24 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-21 (~11h20 UTC) : LES 3 DERNIÈRES REMARQUES ROUVERTES SONT TRAITÉES — pause par actif, messages vocaux, statuts individuels.** (439 tests cerveau + bot verts, déployé en fenêtre de maintenance)
+> - **PAUSE PAR ACTIF après une perte** (ta remarque « encore perdu sur USDCHF, c'est un problème
+>   profond ») : un stop touché met **cet instrument** en pause 60 min (4 h après 2 pertes d'affilée) ;
+>   un gain remet le compteur à zéro. Les autres actifs continuent normalement. Conforme aux cours
+>   (anti-revanche : « ne pas re-rentrer immédiatement après une position »).
+>   **⚠️ Piège évité avant déploiement** : la première version retirait l'actif du feed — l'EA aurait
+>   donc **annulé les ordres déjà posés** sur lui. Corrigé : la pause est un blocage **souple**
+>   (pas de nouvelle pose, l'ordre qui dormait garde sa place), et devient dure seulement quand il
+>   n'y a **rien** à annuler. C'est ta règle : un ordre en attente ne risque rien.
+> - **MESSAGES VOCAUX** : tu peux envoyer un vocal au bot (jusqu'à 2 min). Il est transcrit
+>   **localement sur le serveur** (aucune clé externe, rien ne sort de la machine), tu **vois le
+>   texte compris**, puis tu choisis : en faire une remarque, l'envoyer à l'IA, ou annuler. Rien
+>   n'est enregistré avant ton clic.
+> - **STATUTS INDIVIDUELS** : fini le fourre-tout « TRAITEE ». Chaque remarque porte désormais
+>   **CORRIGÉE / EXPLIQUÉE / REFUSÉE / EN MESURE / EN COURS** avec **sa** réponse, et le marquage
+>   groupé est **impossible par construction** (une remarque à la fois, réponse obligatoire).
+>   C'est la correction du défaut que tu as pointé : « mes remarques ont été triées, pas traitées ».
+
+
 > **>>> 2026-07-21 (~11h00 UTC) : BOUCLE D'ORDRES GBPUSD TUÉE + FAUSSE ALERTE USOIL COMPRISE + LES ACTIFS MUETS SONT ENFIN NOMMÉS.** (411 tests verts, EA 0 erreur, vérifié en direct)
 > Tes 5 remarques, causes trouvées et corrigées :
 > - **🔴 « Il y a encore une boucle, regarde GBPUSD » — VRAI.** Plus dans les messages, mais dans les

@@ -158,6 +158,19 @@ class Settings(BaseSettings):
     strategy_cluster_max_positions: int = 4    # positions + pending zone simultanés ; shadow continue à observer toutes les autres.
     strategy_max_aggregate_r: float = 4.0      # somme des risques en % (miroir ZoneMaxAggregateRiskPct).
 
+    # --- PAUSE PAR INSTRUMENT APRÈS UNE PERTE (anti revenge-trade) ---
+    # POURQUOI : le seul compteur de pertes existant est GLOBAL (zstreak, côté EA). Un actif pouvait
+    # donc être rejoué DANS LA MINUTE qui suit son stop touché (constaté sur USDCHFm le 21/07 : stop,
+    # re-pose immédiate, re-perte). Les cours l'interdisent explicitement — DEEP_ALTI_BOOT_CAMP.md:216
+    # « Ne pas re-rentrer immédiatement après une position (anti revenge-trade) » et l.636 « Après une
+    # sortie, attendre quelques minutes (cooldown) ». Ils n'interdisent PAS de retrader l'actif plus
+    # tard (DEEP_STRATEGIE_RENTABLE.md:208) : c'est donc une PAUSE, pas un bannissement.
+    # Les durées ci-dessous ne sont PAS mesurées — ce sont des bornes de prudence assumées. Le setup
+    # retenu reste cartographié et persisté (meta feed_skip=PAUSE_APRES_PERTE) pour qu'on puisse plus
+    # tard chiffrer ce que cette pause a coûté ou rapporté.
+    strategy_loss_pause_min: int = 60           # 1re perte sur l'actif : pause (min). 0 = pause désactivée.
+    strategy_loss_pause_repeat_min: int = 240   # 2e perte CONSÉCUTIVE sur le même actif : pause longue (min).
+
     # --- Digest Telegram v2 quotidien (émis par le runner lui-même : pas de cron externe requis) ---
     strategy_digest_hour_utc: int = -1         # heure UTC d'émission du digest quotidien (-1 = off).
     strategy_digest_days: int = 1              # fenêtre (jours) du digest.

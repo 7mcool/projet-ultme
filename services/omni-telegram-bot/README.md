@@ -29,9 +29,11 @@ services/omni-telegram-bot/
 │   ├── deepseek.py      # client DeepSeek (retry, timeout, jamais de clé loggée)
 │   ├── trading.py       # LECTURE SEULE de la base trading (forward_trades)
 │   ├── security.py      # liste blanche + rôles + anti-spam
+│   ├── remarks.py       # 📝 remarques : APPEND strict, UN statut + UNE réponse par remarque
+│   ├── transcribe.py    # 🎙️ transcription LOCALE des vocaux (faster-whisper, moteur injectable)
 │   ├── keyboards.py texts.py
-│   └── handlers/ (common, chat, dashboard, settings, admin)
-└── tests/ (config, texts, menus, deepseek)
+│   └── handlers/ (common, chat, dashboard, settings, admin, remarks, voice_in)
+└── tests/ (config, texts, menus, deepseek, remarks, remarks_statuts, transcribe)
 ```
 
 ## 1. Créer le bot Telegram (BotFather)
@@ -154,7 +156,66 @@ Menu principal : Discuter · Nouvelle conversation · Tableau de bord · Positio
 | « DeepSeek indisponible » | clé absente/invalide ou réseau | vérifie `DEEPSEEK_API_KEY`, teste via 🧪 |
 | Tableau de bord « non connecté » | `TRADING_DATABASE_URL` vide ou mauvais réseau | renseigne l'URL + même réseau Docker que Postgres |
 
-## 14. À venir (staged, après validation)
+## 14. 🎙️ Messages VOCAUX reçus (transcription locale)
+
+Tu peux **parler au bot** : message vocal Telegram (ou fichier audio court) pour une remarque
+**ou** pour discuter avec l'IA.
+
+- **Transcription LOCALE** (`bot/transcribe.py`, `faster-whisper`) : ta voix ne part chez aucun
+  tiers pour être convertie en texte.
+- **Tu valides avant enregistrement** : le bot affiche ce qu'il a compris, tu choisis
+  « enregistrer la remarque », « envoyer à l'IA » ou « annuler ». Rien n'est écrit avant le clic.
+- Le texte confirmé suit **exactement** le chemin d'une remarque écrite (même fichier, même
+  format de ligne, même statut de départ) ou d'un message `/chat`.
+
+**Pas besoin de `ffmpeg`** — vérifié : `faster-whisper` décode via `av` (PyAV), et la roue PyAV
+embarque son propre FFmpeg (`avcodec/avformat/avutil/swresample` + `libopus`). Un OGG/Opus (le
+format des vocaux Telegram) est encodé puis décodé sans aucun binaire externe.
+
+**Poids réels** (machine mesurée : 2 cœurs, ~3 Go de RAM libre, 18 Go de disque) :
+
+| Élément | Taille |
+|---|---|
+| Modèle `base` (défaut) | **148 Mo** (`model.bin` 145,2 Mo + tokenizer 2,2 Mo) |
+| Modèle `tiny` / `small` | 78 Mo / 486 Mo |
+| Dépendances Python ajoutées | ≈ 300 Mo installés (ctranslate2 40 Mo + onnxruntime 19 Mo + PyAV + numpy) |
+
+Le modèle est **téléchargé une seule fois** dans `data/models` (`STT_CACHE_DIR`), qui est le
+volume persistant `./data:/app/data` — il n'est **pas** re-téléchargé au redémarrage.
+
+**Garde-fous** (machine modeste, réglables dans `.env`) :
+
+| Réglage | Défaut | Ce qu'il protège |
+|---|---|---|
+| `VOICE_INPUT_MAX_SECONDS` | 120 | au-delà : refus **expliqué** (durée réelle + limite + quoi faire) |
+| `VOICE_INPUT_MAX_MB` | 20 | fichier trop lourd refusé avant tout calcul |
+| verrou interne | — | **une seule** transcription à la fois ; le 2ᵉ demandeur reçoit un message, il n'attend pas |
+| `STT_IDLE_RELEASE_S` | 600 | modèle chargé **à la demande** et **relâché** après 10 min sans vocal |
+| `STT_MODEL` / `STT_COMPUTE_TYPE` | `base` / `int8` | quantifié : moitié moins de RAM |
+
+Un échec (audio illisible, modèle absent, silence) donne toujours un **message clair** avec une
+porte de sortie (`/remarque` écrit) — jamais un silence.
+
+## 15. 📝 Statuts individuels des remarques
+
+Chaque remarque a **son** statut et **sa** réponse. Le marquage groupé est impossible :
+
+`NOUVELLE` · `EN COURS` · `CORRIGEE` (code déployé) · `EXPLIQUEE` (réponse, sans code) ·
+`REFUSEE` (avec citation des cours) · `EN MESURE` (partie en shadow).
+
+- L'ancien statut fourre-tout `TRAITEE` **n'est plus écrivable**. Les lignes existantes restent
+  lisibles et sont affichées « ancien statut groupé — à re-qualifier » : on ne les renomme pas
+  en douce.
+- `remarks.set_statut(rid, statut, reponse, source=…)` ne traite **qu'une** remarque : un seul
+  identifiant (une liste lève `ValueError`), une réponse **obligatoire non vide**, et une
+  **citation des cours obligatoire** pour un refus.
+- L'écriture reste en **APPEND strict** : un changement de statut ajoute une ligne d'événement
+  `{"ts":…,"type":"statut","rid":"a1b2c3d4","statut":"CORRIGEE","reponse":"…","source":"…"}`.
+  L'historique complet reste vérifiable, aucune remarque n'est réécrite.
+- `rid` = empreinte stable de la remarque (`ts` + auteur + texte), calculée à la lecture et
+  affichée dans `/remarques` (`#a1b2c3d4`) : les lignes de remarque gardent le contrat L3 exact.
+
+## 16. À venir (staged, après validation)
 
 - Pont de commande **bot → EA** (fichier de commande lu par l'EA) pour : fermer une position, passer au breakeven,
   suspendre les nouvelles entrées, ajuster le risque — **chaque action avec confirmation**, jamais d'activation réelle automatique.

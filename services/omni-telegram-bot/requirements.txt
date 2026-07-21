@@ -7,3 +7,8 @@ pydantic==2.9.2
 pydantic-settings==2.5.2
 python-dotenv==1.0.1
 edge-tts==7.2.8
+# Transcription LOCALE des vocaux (bot/transcribe.py). Tire ctranslate2, onnxruntime,
+# tokenizers, huggingface-hub et av (PyAV). PAS BESOIN de ffmpeg systeme : PyAV embarque
+# son propre FFmpeg dans la roue (verifie : round-trip OGG/Opus sans binaire externe).
+# Poids installe ~300 Mo ; le MODELE (base = 148 Mo) est telecharge a part dans data/models.
+faster-whisper==1.2.1

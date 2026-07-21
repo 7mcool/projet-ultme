@@ -59,6 +59,11 @@ _sources_obs: dict[str, dict] = {}    # symbole → {synergy, bars} : matière d
 _bias_obs: dict[str, dict] = {}       # symbole → {d1,h4,veto} : dit POURQUOI les autres symboles sont muets
 _news_hold: dict[str, tuple[float, str]] = {}   # symbole → (fin de fenêtre news, raison) : HYSTÉRÉSIS (LOT 2)
 _news_hold_logged: set[str] = set()   # symboles dont le maintien news est déjà journalisé (1 ligne/fenêtre)
+# MÉMOIRE PAR INSTRUMENT (anti revenge-trade) : symbole → {"last_loss_ts", "streak", "last_event"}.
+# Jusqu'ici le système n'avait AUCUNE mémoire par actif — seul un compteur global (zstreak, côté EA)
+# existait — donc un actif stoppé pouvait être rejoué dans la minute (USDCHFm, 21/07).
+_loss_pause: dict[str, dict] = {}
+_loss_pause_logged: set[str] = set()  # symboles dont la retenue est déjà journalisée (1 ligne/pause)
 
 # ───────────────────── SIGNAUX D'ÉTUDE : RENDEZ-VOUS FIXES (décision utilisateur 20/07) ─────────────────────
 # Un setup NOUVEAU est enregistré et mesuré tout de suite, mais il n'est ENVOYÉ qu'à la prochaine
@@ -142,6 +147,134 @@ def _save_placed(path: str, placed: set[str]) -> None:
         os.replace(tmp, path)
     except OSError:
         pass
+
+
+def _load_loss_pause(path: str) -> dict:
+    """Recharge la mémoire « pause après perte » (symbole → {last_loss_ts, streak, last_event}).
+
+    POURQUOI persister : une pause qui s'évapore au premier redémarrage du cerveau ne protège de
+    rien — c'est justement après un incident qu'on redémarre. Fichier absent/cassé → {} (fail-safe :
+    on ne retient jamais un ordre à cause d'un fichier illisible, on redevient simplement l'ancien
+    comportement)."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    out: dict[str, dict] = {}
+    for sym, rec in (raw or {}).items():
+        if not isinstance(rec, dict):
+            continue
+        try:
+            out[str(sym)] = {"last_loss_ts": float(rec.get("last_loss_ts") or 0.0),
+                             "streak": max(0, int(rec.get("streak") or 0)),
+                             "last_event": str(rec.get("last_event") or "")}
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _save_loss_pause(path: str, data: dict) -> None:
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except (OSError, TypeError):
+        pass
+
+
+def _loss_pause_settings() -> dict:
+    """Durées de pause, override du panneau ⚙️ PRIORITAIRE sur le défaut config (relu à chaud).
+
+    Volontairement calculées à la volée (et non figées au moment de la perte) : mettre le réglage à
+    0 doit lever la retenue TOUT DE SUITE, sans attendre l'expiration d'une pause déjà décidée."""
+    ov = _brain_overrides()
+    return {"first": int(ov.get("strategy_loss_pause_min", settings.strategy_loss_pause_min)),
+            "repeat": int(ov.get("strategy_loss_pause_repeat_min",
+                                 settings.strategy_loss_pause_repeat_min))}
+
+
+def _loss_pause_remaining(symbol: str, now_ts: float) -> float:
+    """Secondes de pause restantes sur CET instrument (0 = libre). Les autres actifs ne sont
+    jamais concernés : la mémoire est strictement par symbole."""
+    rec = _loss_pause.get(symbol)
+    if not rec:
+        return 0.0
+    streak = int(rec.get("streak") or 0)
+    if streak <= 0:
+        return 0.0
+    cfg = _loss_pause_settings()
+    minutes = cfg["repeat"] if streak >= 2 else cfg["first"]
+    if minutes <= 0:                       # 0 = pause désactivée → comportement d'avant, aucune retenue
+        return 0.0
+    return max(0.0, float(rec.get("last_loss_ts") or 0.0) + minutes * 60.0 - float(now_ts))
+
+
+def _note_trade_exit(symbol: str, reason: str, profit_raw, now_ts: float, event_id: str = "") -> None:
+    """Enregistre la sortie d'un trade dans la mémoire par instrument.
+
+    - stop touché (EXIT_SL) → l'actif entre en pause ; 2e perte CONSÉCUTIVE = pause longue.
+    - trade GAGNANT (profit > 0, quelle que soit la raison) → le compteur de cet actif repart à zéro :
+      les cours interdisent de re-rentrer sous le coup d'une perte, pas de retrader un actif qui va
+      bien (DEEP_STRATEGIE_RENTABLE.md:208).
+    - le reste (EXIT_OTHER à 0, clôture manuelle à l'équilibre) ne compte ni comme perte ni comme
+      gain : on ne pénalise que ce qu'on a vraiment mesuré comme une perte.
+    `event_id` rend l'opération IDEMPOTENTE : un même événement rejoué après un redémarrage ne doit
+    pas doubler le compteur de pertes."""
+    rec = _loss_pause.setdefault(symbol, {"last_loss_ts": 0.0, "streak": 0, "last_event": ""})
+    if event_id and rec.get("last_event") == event_id:
+        return                              # déjà comptabilisé (rejeu du journal) → on ne double rien
+    try:
+        profit = float(profit_raw)
+    except (TypeError, ValueError):
+        profit = 0.0
+    if str(reason).startswith("EXIT_SL"):
+        rec["streak"] = int(rec.get("streak") or 0) + 1
+        rec["last_loss_ts"] = float(now_ts)
+        _loss_pause_logged.discard(symbol)   # nouvelle pause → nouvelle ligne de journal autorisée
+        log.info("PAUSE APRÈS PERTE %s : stop touché (perte consécutive n°%d) → %.0f min sans nouvel ordre",
+                 symbol, rec["streak"], _loss_pause_remaining(symbol, now_ts) / 60.0)
+    elif profit > 0:
+        if int(rec.get("streak") or 0) > 0:
+            log.info("PAUSE APRÈS PERTE %s : levée (trade gagnant) — compteur remis à zéro", symbol)
+        rec["streak"] = 0
+        rec["last_loss_ts"] = 0.0
+        _loss_pause_logged.discard(symbol)
+    rec["last_event"] = event_id or rec.get("last_event") or ""
+
+
+def _apply_loss_pause(symbol: str, candidates: list, now_ts: float) -> list:
+    """Retire du FEED (et du feed seulement) les setups d'un instrument en pause après perte.
+
+    Renvoie la liste des setups encore posables. Les setups retenus ne sont PAS supprimés : ils
+    restent cartographiés, persistés, indexés et mesurés — on note simplement POURQUOI ils n'ont pas
+    été posés (meta['feed_skip']), afin de pouvoir chiffrer plus tard ce que cette pause a coûté ou
+    rapporté. Même point d'application et même philosophie que PLAN_DEJA_MORT."""
+    # CORRECTIF AVANT DEPLOIEMENT (21/07) : retirer les setups du feed aurait fait ANNULER par l'EA
+    # les ordres DEJA POSES sur cet actif — exactement ce que l'utilisateur a interdit (« un ordre en
+    # attente ne risque rien »). La pause est donc un blocage SOUPLE : elle empêche une NOUVELLE
+    # pose, elle ne touche pas à un ordre qui dormait déjà. Les setups restent dans le feed avec la
+    # raison écrite ; l'EA garde l'existant et s'abstient de poser du neuf.
+    left = _loss_pause_remaining(symbol, now_ts)
+    if left <= 0:
+        _loss_pause_logged.discard(symbol)
+        return list(candidates)
+    rec = _loss_pause.get(symbol) or {}
+    for s in candidates:
+        if getattr(s, "meta", None) is None:
+            s.meta = {}
+        s.meta["loss_pause"] = "PAUSE_APRES_PERTE"      # raison SOUPLE (cf. risk_guards.SOFT_BLOCKS)
+        s.meta["loss_pause_left_min"] = round(left / 60.0, 1)
+        s.meta["loss_pause_streak"] = int(rec.get("streak") or 0)
+    if candidates and symbol not in _loss_pause_logged:
+        _loss_pause_logged.add(symbol)       # une ligne par pause, pas par cycle (le cerveau boucle en 5 s)
+        log.info("feed : %d setup(s) RETENU(S) sur %s — pause après perte, encore %.0f min "
+                 "(pertes consécutives=%d). Les autres actifs continuent normalement.",
+                 len(candidates), symbol, left / 60.0, int(rec.get("streak") or 0))
+    # On rend TOUS les candidats : la retenue passe par le champ block du feed (souple),
+    # pas par un retrait — sinon l'EA annulerait les ordres déjà posés sur cet actif.
+    return list(candidates)
 
 
 def _load_cache(path: str) -> dict:
@@ -372,6 +505,13 @@ def _brain_overrides() -> dict:
         v = raw.get("strategy_gate_min_n")
         if isinstance(v, (int, float)) and not isinstance(v, bool) and 10 <= int(v) <= 200:
             data["strategy_gate_min_n"] = int(v)
+        # PAUSE APRÈS PERTE (par instrument). Bornes 0-1440 min : 0 = pause désactivée (retour au
+        # comportement d'avant, assumé et explicite), 1440 = 24 h maximum — au-delà ce ne serait plus
+        # une pause mais un bannissement, que les cours n'enseignent pas.
+        for key in ("strategy_loss_pause_min", "strategy_loss_pause_repeat_min"):
+            v = raw.get(key)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= int(v) <= 1440:
+                data[key] = int(v)
     except (OSError, ValueError, TypeError):
         pass
     if data != _brain_ov_cache["data"]:
@@ -745,13 +885,21 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             _news_hold.pop(symbol, None)                       # fenêtre passée → reprise normale
             _news_hold_logged.discard(symbol)
     zone_live = _zone_live_enabled(settings.crypto_bridge_dir)
+    # La pause après perte doit être ANNOTÉE AVANT le calcul dur/souple ci-dessous : c'est ce qui la
+    # fait sortir en `block_soft` dans le feed (donc « pas de nouvelle pose » sans annuler l'existant).
+    _apply_loss_pause(symbol, setups, now_ts)
     for s in setups:
         # Les portes COMPTE priment ; à défaut, le plafond propre à l'horizon peut retenir la pose.
-        s.guard_reason = block_reason or (s.meta or {}).get("horizon_guard", "")
+        # `guard_reason` est le CANAL UNIQUE lu par le feed (feeds.write_feeds y refait le tri
+        # dur/souple). La pause après perte doit donc passer par lui — sinon elle reste invisible
+        # côté EA et ne retient rien.
+        s.guard_reason = (block_reason
+                          or (s.meta or {}).get("loss_pause", "")
+                          or (s.meta or {}).get("horizon_guard", ""))
         # LOT 2 : on distingue « ce plan est mort » (dur → l'EA annule) de « le compte n'a pas la
         # place d'en ouvrir un de plus » (souple → l'ordre déjà posé SURVIT). La raison reste
         # visible dans les deux cas : rien n'est caché, seule la conséquence change.
-        hard, soft = risk_guards_mod.split_block(block_reason, (s.meta or {}).get("horizon_guard", ""))
+        hard, soft = risk_guards_mod.split_block(block_reason, s.guard_reason)
         s.meta["guard_reason"] = s.guard_reason
         s.meta["block_hard"] = hard
         s.meta["block_soft"] = soft
@@ -811,7 +959,10 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             s.meta["feed_skip"] = "PLAN_DEJA_MORT"
         log.info("feed : %d plan(s) écarté(s) sur %s (stop déjà franchi, prix=%s)",
                  len(dead), symbol, cur_px)
-    feed_setups = _select_feed_setups([s for s in armable if s not in dead], state, now_ts)
+    # PAUSE APRÈS PERTE (anti revenge-trade, par instrument) : même endroit, même philosophie que
+    # PLAN_DEJA_MORT — on retient la POSE, on ne supprime rien. Les autres actifs ne sont pas touchés.
+    posables = [s for s in armable if s not in dead]      # la pause est déjà annotée plus haut
+    feed_setups = _select_feed_setups(posables, state, now_ts)
     # LOT 2 : dire au feed si un ordre EXISTE déjà sur cette zone (événement ZONE_PENDING_* reçu).
     # C'est ce qui permet de distinguer « ne pas poser un NOUVEL ordre » (rien à annuler → blocage
     # dur) de « ne pas annuler l'ordre déjà posé » (blocage souple). Source : les poses réellement
@@ -1210,6 +1361,7 @@ async def main() -> None:
     cache_path = os.path.join(bd, "setup_cache.json")
     cursor_path = os.path.join(bd, "ev_cursor.json")
     pending_path = os.path.join(bd, "signal_pending.json")
+    loss_pause_path = os.path.join(bd, "loss_pause.json")
     state = lifecycle_mod.load(state_path)
     notify_mod.start_worker()                            # UNE file d'envoi : ordre d'arrivée garanti
     _placed_notified.update(_load_placed(placed_path))   # PERSISTÉ → pas de « ORDRE PLACÉ » en double au redémarrage
@@ -1218,6 +1370,9 @@ async def main() -> None:
     # File d'attente des signaux : un redémarrage entre la détection et le rendez-vous ne doit pas
     # faire disparaître une opportunité déjà mesurée.
     _pending_signals.update(lifecycle_mod.load(pending_path))
+    # Une pause après perte doit SURVIVRE au redémarrage : c'est justement après un incident qu'on
+    # relance le cerveau, et c'est le moment où le revenge-trade coûte le plus cher.
+    _loss_pause.update(_load_loss_pause(loss_pause_path))
     _signals_index.update(signals_index_mod.load_index(bd))  # les boutons envoyés avant un redémarrage restent cliquables
     lifecycle_mod.refresh_seen(state, time.time())   # au démarrage : pas de clôture en masse
     close_grace_s = settings.strategy_signal_close_grace_min * 60
@@ -1327,6 +1482,11 @@ async def main() -> None:
                             await notify_mod.send(notify_mod.format_trade_closed(
                                 res["symbol"], res["dir"], res.get("result_r"), e["lot"]))
                             log.info("TRADE CLÔTURÉ %s %s R=%s", e["symbol"], r, res.get("result_r"))
+                        # MÉMOIRE PAR INSTRUMENT : un stop touché met CET actif en pause, un gain
+                        # remet son compteur à zéro. Volontairement HORS du `if res` : la pause doit
+                        # tenir même si la base est indisponible — c'est un garde-fou, pas un rapport.
+                        _note_trade_exit(e["symbol"], r, e["lot"], now,
+                                         event_id=str(e.get("event_ms") or "") + "|" + str(e.get("setup_id") or ""))
                     elif r.startswith("ZONE_PENDING_FAIL"):
                         log.info("pose ordre ÉCHOUÉE %s %s entry=%s", e["symbol"], r, e["entry"])
                     elif r == "LOT_OR_MARGIN":
@@ -1422,6 +1582,7 @@ async def main() -> None:
         _save_cache(cache_path, _setup_cache)          # #1 : anti-churn survit au redémarrage
         _save_int(cursor_path, ev_cursor)              # #4 : curseur ZONE_EVENTS persisté
         lifecycle_mod.save(pending_path, _pending_signals)   # signaux qui attendent leur rendez-vous
+        _save_loss_pause(loss_pause_path, _loss_pause)       # pause par instrument : survit au redémarrage
         if do_refresh:
             last_refresh = now
             try:
