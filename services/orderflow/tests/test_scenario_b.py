@@ -140,3 +140,35 @@ def test_selection_du_feed_garde_a_et_b_du_meme_flux():
     gardes = _select_feed_setups(setups, {}, time.time())
     assert len(gardes) == 2
     assert {(s.meta or {}).get("scenario") for s in gardes} == {"A", "B"}
+
+
+def test_les_deux_scenarios_partagent_le_risque_et_se_connaissent():
+    """LEÇON USDCHF (21/07 04h13) : A et B de la MÊME zone se sont remplis à 11 min d'intervalle →
+    risque DOUBLÉ sur une seule idée (même stop, même invalidant). Les cours divisent le risque sur
+    DEUX ZONES, pas deux fois la même. Donc : risque partagé + chacun connaît son jumeau."""
+    ins = get("BTCUSDm")
+    of = {"score": 45, "absorption_buy": 2, "absorption_sell": 0}
+    bars = _bars_avec_repli()
+    _, _, setups = map_symbol(ins, bars, bars, of_state=of, scenario_b=True, bos_lookback_pivots=3)
+    scen = {(s.meta or {}).get("scenario"): s for s in setups}
+    a, b = scen["A"], scen["B"]
+    assert a.risk_pct + b.risk_pct <= 1.0 + 1e-9, "l'idée ne doit jamais risquer plus qu'un plan"
+    assert a.meta["twin"] == b.zone_id
+    assert b.meta["twin"] == a.zone_id
+
+
+def test_le_feed_transmet_le_jumeau():
+    from orderflow.strategy.feeds import poi_line
+    from orderflow.strategy.types import Setup
+    s = Setup(symbol="EURUSDm", instrument_class="forex", tf="H4", kind="OB", side="demand",
+              direction="long", zone_id="Z1", entry=1.1, sl=1.09, tp=1.11, rr=1.0, atr=0.01,
+              risk_pct=0.5, bias_d1="long", bias_h4="long", pd_side="discount", fib_pos=0.3,
+              swept=True, confirm_mode="price_action", confirm_score=0.8, guard_reason="",
+              meta={"twin": "Z1:B"})
+    assert "|twin=Z1:B|" in poi_line(s, 1, 2)
+
+    seul = Setup(symbol="EURUSDm", instrument_class="forex", tf="H4", kind="OB", side="demand",
+                 direction="long", zone_id="Z2", entry=1.1, sl=1.09, tp=1.11, rr=1.0, atr=0.01,
+                 risk_pct=1.0, bias_d1="long", bias_h4="long", pd_side="discount", fib_pos=0.3,
+                 swept=True, confirm_mode="price_action", confirm_score=0.8, guard_reason="", meta={})
+    assert "|twin=|" in poi_line(seul, 1, 2)

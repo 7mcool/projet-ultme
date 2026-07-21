@@ -104,15 +104,41 @@ double ZX_ZoneDayProfitPct()
    double pnl=ZX_ZoneDayPnL(), base=ZX_ZoneRiskBase();
    return (pnl>0.0 && base>0.0) ? (pnl/base*100.0) : 0.0;
 }
-int ZX_ZoneLossStreak()   // pertes ZONE consécutives (deals de SORTIE récents, du + récent au + ancien)
+// Pertes ZONE consécutives de la SÉANCE EN COURS (deals de sortie, du + récent au + ancien).
+//
+// IMPASSE DU 21/07 (corrigée ici) : le compteur regardait 7 JOURS et ne retombait à zéro que sur un
+// trade GAGNANT — or, une fois la garde armée, plus aucun trade ne pouvait avoir lieu : le système
+// est resté figé 3 h 22 avec 21 zones prêtes et 0 ordre, sans possibilité de repartir seul.
+// Les cours parlent d'un « arrêt de SÉANCE après 3 pertes consécutives » (anti-tilt), pas d'un arrêt
+// définitif : on ne compte donc que la séance en cours, et la séance suivante repart naturellement.
+// Reprise manuelle possible : le fichier Common SESSION_RESUME.txt porte l'heure GMT à partir de
+// laquelle on ignore les pertes antérieures (écrit depuis Telegram).
+datetime ZX_SessionStart()
 {
-   if(!HistorySelect(TimeCurrent()-7*24*3600,TimeCurrent()+60)) return 0;   // fenêtre bornée (perf) : 7 jours suffisent
+   datetime now=TimeGMT();
+   datetime day=now-(now%86400);                        // minuit GMT = début de séance
+   // Reprise explicite demandée depuis Telegram : elle prime si elle est plus récente.
+   int h=FileOpen("SESSION_RESUME.txt",FILE_READ|FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
+   if(h!=INVALID_HANDLE)
+   {
+      string s=FileReadString(h); FileClose(h);
+      datetime r=(datetime)StringToInteger(s);
+      if(r>day && r<=now) day=r;
+   }
+   return day;
+}
+
+int ZX_ZoneLossStreak()
+{
+   datetime from=ZX_SessionStart();
+   if(!HistorySelect(from,TimeCurrent()+60)) return 0;
    int streak=0;
    for(int i=HistoryDealsTotal()-1;i>=0;i--)
    {
       ulong tk=HistoryDealGetTicket(i); if(tk==0) continue;
       if(!ZX_IsZoneMagic((ulong)HistoryDealGetInteger(tk,DEAL_MAGIC))) continue;
       if(HistoryDealGetInteger(tk,DEAL_ENTRY)!=DEAL_ENTRY_OUT) continue;
+      if((datetime)HistoryDealGetInteger(tk,DEAL_TIME)<from) break;   // séance précédente : on s'arrête
       double p=HistoryDealGetDouble(tk,DEAL_PROFIT)+HistoryDealGetDouble(tk,DEAL_SWAP)+HistoryDealGetDouble(tk,DEAL_COMMISSION);
       if(p<0.0) streak++; else break;
    }
@@ -366,6 +392,7 @@ struct ZXPoi
    // Champs absents = 0 → qualité inconnue → aucune dérogation (comportement prudent).
    double q100;            // note de confluence /100 calculée par le cerveau
    int    stars;           // 0..5 (0 = signal standard)
+   string twin;            // setup_id du scénario JUMEAU (A↔B de la MÊME zone), vide si aucun
 };
 
 // LOT 4 — le plan est-il un STOP (scénario B, cassure) ? Tout ce qui n'est pas exactement "stop"
@@ -549,6 +576,7 @@ int ZX_ReadPoiFor(string sym,ZXPoi &out[])
       // QUALITÉ (dérogation au rythme). Absents = 0 = pas de dérogation.
       z.q100=StringToDouble(ZX_field(line,"q100"));
       z.stars=(int)StringToInteger(ZX_field(line,"stars"));
+      z.twin=ZX_field(line,"twin");        // scénario jumeau (vide si le plan est seul)
       if(!ZX_PoiDataValid(z)) continue;
       ArrayResize(out,n+1); out[n]=z; n++;
    }
@@ -621,6 +649,21 @@ void ZX_CancelZonePendingForSym(string sym)
       ulong tk=OrderGetTicket(i); if(tk==0) continue;
       if(OrderGetString(ORDER_SYMBOL)!=sym) continue;
       if(StringFind(OrderGetString(ORDER_COMMENT),"ZL:")==0) trade.OrderDelete(tk);
+   }
+}
+
+// Retire l'ordre en attente d'UNE zone precise (utilise pour le jumeau A/B : une idee = une position).
+void ZX_CancelPendingByKey(string sym,string key,string why)
+{
+   for(int i=OrdersTotal()-1;i>=0;i--)
+   {
+      ulong tk=OrderGetTicket(i); if(tk==0) continue;
+      if(OrderGetString(ORDER_SYMBOL)!=sym) continue;
+      string cmt=OrderGetString(ORDER_COMMENT);
+      if(!ZX_SameZone(cmt,key)) continue;
+      if(trade.OrderDelete(tk))
+         ZX_EventSym(sym,"ZONE_CANCEL_"+why,cmt,0,OrderGetDouble(ORDER_PRICE_OPEN),
+                     OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),0);
    }
 }
 
@@ -999,6 +1042,38 @@ void ZX_SyncOrdersForSym(string sym)
       }
       if(ZX_HasPendingSym(sym,z.key)) continue;
       if(ZX_HasZonePosKey(sym,z.key)) continue;          // #2 : DÉJÀ une position sur cette zone → ne PAS re-poser (anti N× risque)
+      // UNE IDÉE = UNE POSITION (21/07) : si le scénario JUMEAU (A↔B de la même zone) est déjà
+      // REMPLI, on ne pose pas l'autre — et on retire son ordre s'il dort encore. Sinon on double
+      // le risque sur une seule idée (même zone, même invalidant), ce qui a coûté 2 pertes USDCHF.
+      if(z.twin!="")
+      {
+         string tkey=ZX_key(z.twin,z.tf);
+         if(ZX_HasZonePosKey(sym,tkey))
+         {
+            ZX_CancelPendingByKey(sym,tkey,"TWIN_FILLED");
+            continue;
+         }
+      }
+      // VIABILITÉ FACE AU COÛT (21/07) : la nuit, un plan M15 forex visait 2,5 pips alors que le
+      // spread en mange une bonne part — on ne peut pas gagner contre son propre péage. Les cours :
+      // l'objectif doit être cohérent avec le range de l'actif (« SL 10 → TP 20 est plus atteignable
+      // que 40 → 80 »). On exige donc une cible d'au moins N× le spread du moment.
+      if(ZoneMinTpSpreadRatio>0.0)
+      {
+         double pt=SymbolInfoDouble(sym,SYMBOL_POINT);
+         double spread=(double)SymbolInfoInteger(sym,SYMBOL_SPREAD)*pt;
+         double target=MathAbs(z.tp-z.entry);
+         if(spread>0.0 && target < ZoneMinTpSpreadRatio*spread)
+         {
+            string ck="ZX.COST."+z.key;
+            if(!GlobalVariableCheck(ck))
+            {
+               GlobalVariableSet(ck,(double)TimeGMT());
+               ZX_EventSym(sym,"ZONE_SKIP_COST",z.setup_id,z.dir,z.entry,z.sl,z.tp,0,spread);
+            }
+            continue;
+         }
+      }
       // GARDE SOUPLE (rythme d'entrées) appliquée À LA POSE : elle n'annule rien, elle retient
       // seulement les NOUVEAUX ordres — et un setup bon/très bon y échappe (décision utilisateur).
       if(ZX_SoftGuardReason()!="")
@@ -1455,6 +1530,21 @@ void TG_DoSet(string id,string target,string valS)
    // fichier Common correspondant (même pattern que les bascules manuelles historiques).
    int v=(int)StringToInteger(valS);
    if(v!=0 && v!=1)              { TG_Result(id,"REFUSE","valeur invalide (0/1)"); return; }
+   // REPRISE DE SÉANCE (21/07) : après 3 pertes consécutives, la séance s'arrête (règle des cours).
+   // Elle repart d'elle-même à la séance suivante ; ce bouton permet de reprendre AVANT, en toute
+   // conscience. On écrit l'heure GMT de la reprise : les pertes antérieures ne comptent plus.
+   if(target=="SESSION_RESUME")
+   {
+      int hr=FileOpen("SESSION_RESUME.txt",FILE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
+      if(hr==INVALID_HANDLE)     { TG_Result(id,"ERR","ecriture impossible"); return; }
+      if(v==1) FileWriteString(hr,StringFormat("%d",(int)TimeGMT()));   // reprise maintenant
+      else     FileWriteString(hr,"0");                                 // annule la reprise
+      FileClose(hr);
+      PrintFormat("[TG_SET] SESSION_RESUME=%d",v);
+      TG_Result(id,"OK",v==1?"seance reprise (les pertes precedentes ne comptent plus)"
+                           :"reprise annulee (garde de seance reactivee)");
+      return;
+   }
    string f="";
    if(target=="ZONE_LIVE")       f="ZONE_LIVE.txt";
    else if(target=="LEGACY_OFF") f="LEGACY_OFF.txt";

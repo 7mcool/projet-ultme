@@ -34,7 +34,8 @@ ACTIONS = {"OPEN", "LIMIT", "CLOSE", "MODIFY", "CANCEL", "SET"}
 # Interrupteurs pilotables par l'action SET (liste blanche STRICTE, re-validée côté EA).
 # NB : couper TG_CMD_ON via le pont désactive le pont lui-même — la réactivation ne peut
 # alors se faire que côté serveur (choix assumé, l'UI prévient).
-SET_TARGETS = {"ZONE_LIVE", "LEGACY_OFF", "TG_CMD_ON", "CLOSE_ALL"}
+# SESSION_RESUME (21/07) : reprendre la séance arrêtée après 3 pertes consécutives.
+SET_TARGETS = {"ZONE_LIVE", "LEGACY_OFF", "TG_CMD_ON", "CLOSE_ALL", "SESSION_RESUME"}
 
 _submit_lock = asyncio.Lock()   # une seule soumission à la fois (anti double-tap, fix revue)
 

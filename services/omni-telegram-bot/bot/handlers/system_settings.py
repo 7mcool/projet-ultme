@@ -110,6 +110,9 @@ _SWITCH_FR = {
     "ZONE_LIVE": ("Exécution automatique", "l'EA pose les ordres des zones armées (démo)"),
     "LEGACY_OFF": ("Archivage v1", "1 = la v1 reste en observation pure (recommandé)"),
     "TG_CMD_ON": ("Pont manuel Telegram", "⚠️ le couper coupe AUSSI ce panneau — retour serveur obligatoire"),
+    # Les cours : « arrêter la séance après 3 pertes consécutives ». La séance repart d'elle-même
+    # le lendemain ; ce bouton permet de reprendre AVANT, en connaissance de cause.
+    "SESSION_RESUME": ("Reprendre la séance", "après 3 pertes d'affilée le moteur s'arrête — 1 = reprendre maintenant"),
 }
 
 

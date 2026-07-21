@@ -183,7 +183,8 @@ input bool            ZoneIncludeAllAccountExposure = true; // compte aussi posi
 input int             ZoneMaxPosPerSymbolAllAB = 6;    // LOT 4 : plafond GLOBAL positions/pending zone par symbole = 3 horizons (H4 swing + H1 day + M15 intraday) × 2 scénarios (A repli / B cassure)
 input int             ZoneMaxPosPerFluxAB = 2;         // LOT 4 : plafond par symbole ET par HORIZON = 2 (scénario A limite + scénario B stop du MÊME flux ; le zone_id du B porte le suffixe ":B", donc hash — et ordre — distincts)
 input int             ZoneMaxEntriesPerHour  = 2;         // rythme : après N fills zone dans l'heure, on ne POSE plus de nouveaux ordres — on n'annule PLUS les existants (20/07)
-input double          ZoneHighQualityScore   = 75.0;      // dérogation au rythme : un setup noté >= ce score /100 (ou >= 4 étoiles) peut quand même être posé
+input double          ZoneHighQualityScore   = 0.0;       // 21/07 : dérogation SUSPENDUE (0 = off) — mesuré : les setups les mieux notés ont PERDU (85/100 et 4★ = 2 pertes USDCHF). Se rallumera si la mesure le prouve
+input double          ZoneMinTpSpreadRatio   = 3.0;       // viabilité : la cible doit valoir au moins N× le spread du moment, sinon on ne pose pas (le péage mangeait le gain sur M15 forex nocturne)
 input int             ZoneFeedMaxAgeMinutes  = 15;        // feed POI trop ancien/invalide : annulation fail-closed
 input bool            ZoneLimitOrdersOnly    = true;      // méthode des cours : pas de conversion silencieuse d'une zone dépassée (scénario A) en breakout STOP. N'affecte PAS le scénario B (order_kind=stop du feed), qui est un plan de cassure EXPLICITE du cerveau, pas une conversion.
 input double          MeasureMaxDailyLossPct = 40.0;      // MODE MESURE (si ExecuteEverything) : gardes de risque ELARGIES pour ne pas couper la mesure (perte/jour large).

@@ -52,6 +52,9 @@ def poi_line(s: Setup, generated_ts: int, expiry_ts: int, block: str = "",
             f"|order_kind={order_kind}|trigger={trigger}"
             f"|block={block}|block_soft={block_soft}"
             f"|q100={q100}|stars={stars}"
+            # UNE IDÉE = UNE POSITION : identifiant du scénario JUMEAU (A↔B de la même zone).
+            # L'EA s'en sert pour ne jamais tenir les deux à la fois (leçon USDCHF du 21/07).
+            f"|twin={m.get('twin', '')}"
             f"|generated={generated_ts}|expiry={stable_expiry}")
 
 

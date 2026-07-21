@@ -501,10 +501,18 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                                                 news_flag, current_price=cur_price),
         })
         zid_b = f"{zid}:B"
+        # UNE IDÉE = UNE POSITION (leçon du 21/07 04h13 : les deux scénarios USDCHF de la MÊME zone
+        # se sont remplis à 11 min d'intervalle → risque DOUBLÉ sur une seule idée, même stop, même
+        # invalidant). Les cours enseignent de diviser le risque sur DEUX ZONES, pas sur deux fois la
+        # même. Deux garde-fous : chacun porte l'identifiant de son JUMEAU (l'EA retire l'autre dès
+        # qu'un est rempli) et les deux se PARTAGENT le risque de l'idée.
+        meta["twin"] = zid_b
+        meta_b["twin"] = zid
+        setups[-1].risk_pct = 0.5          # A : moitié du risque de l'idée
         setups.append(Setup(
             symbol=symbol, instrument_class=ins.klass, tf=tf, kind=z.kind, side=z.side,
             direction=b["direction"], zone_id=zid_b, entry=b["entry"], sl=b["sl"], tp=b["tp"],
-            rr=b["rr"], atr=round(atr_val, 8), risk_pct=1.0, bias_d1=bias.d1, bias_h4=bias.h4,
+            rr=b["rr"], atr=round(atr_val, 8), risk_pct=0.5, bias_d1=bias.d1, bias_h4=bias.h4,
             pd_side=z.pd_side, fib_pos=round(z.fib_pos, 4), swept=z.swept,
             confirm_mode=z.confirm_mode, confirm_score=z.confirm_score, fingerprint=zid_b,
             meta=meta_b,

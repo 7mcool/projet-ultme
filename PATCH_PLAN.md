@@ -1,5 +1,35 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-21 (~09h00 UTC) : TON SYSTÈME ÉTAIT BLOQUÉ DEPUIS 3 h 30 SANS POUVOIR REPARTIR — débloqué + 4 correctifs de fond.** (386 + 174 tests verts, EA 0 erreur, vérifié en direct)
+> Ta remarque (« pourquoi seulement ~10 ordres ? pourquoi 2 pertes sur USDCHF ? t'as pas
+> l'historique ? ») a déclenché un audit des 21 trades des 24 h. Résultats **mesurés** :
+> - **🔴 IMPASSE (le plus grave)** : 3 pertes d'affilée avaient armé la garde « série de pertes »
+>   (règle des cours). Mais le compteur regardait **7 jours** et ne se remettait à zéro **que sur un
+>   trade gagnant** — impossible, puisque tout était bloqué. **21 zones prêtes, 0 ordre, 3 h 30
+>   d'arrêt**, sans issue automatique. → La garde devient un **arrêt de SÉANCE** (repart le
+>   lendemain) + un bouton **« Reprendre la séance »** dans ⚙️ Réglages. Testé : `zstreak` 3 → 0,
+>   **3 ordres repartis**.
+> - **🔴 LES 2 PERTES USDCHF** : ce n'était pas une reprise après perte, c'était **la MÊME zone jouée
+>   par ses deux scénarios** (limite + cassure), remplis à 11 min d'intervalle → **risque doublé sur
+>   une seule idée**, même stop, même invalidant. Les cours divisent le risque sur **deux zones
+>   différentes**. → Les deux scénarios **partagent** désormais le risque et **s'excluent**
+>   (l'un rempli → l'autre retiré). Vérifié dans le feed (champ `twin`).
+> - **🔴 ZONE TROP PETITE POUR LE BRUIT** : 0,3 pip de large, cible 2,5 pips, spread qui mange le
+>   chemin. → Nouveau **filtre de viabilité** : cible ≥ **3 × le spread**, sinon on ne pose pas.
+> - **🔴 LE SCORE TRIE À L'ENVERS** (n=21) : perdants **63/100 et 3,3★**, gagnants **50/100 et 2,6★** ;
+>   le plus beau setup du jour (85/100, 4★) a perdu. → La **dérogation « bon score »** posée la veille
+>   est **suspendue** jusqu'à preuve.
+> - **✅ LE « ~10 ORDRES » N'EST PAS UNE BRIDE** : aucun plafond ne s'est déclenché en 24 h
+>   (exposition, cluster, marge, par symbole : **0**). Le vrai entonnoir : 48 créneaux → **21 tués
+>   par le veto Jour→4h** (règle n°1 des cours) → 1 109 zones → 66 fraîches → **21 setups armés**.
+>   Les 5 actifs « jamais servis » (USDJPY, XAU, XAG, AUS200, EURUSD) sont tous vetoés par ce biais.
+> - **✅ CE QUE TU AS AIMÉ EST CONFORME** : se repositionner après un gain quand la tendance continue
+>   est enseigné (chaque cassure dans le sens du biais = nouvelle opportunité) — à ne pas confondre
+>   avec le pyramidage sur position ouverte, lui mesuré perdant.
+> - **Reste à faire (prochaine étape)** : réveiller le juge (gate) — il est désactivé et ne juge qu'un
+>   seul godet global ; il doit trancher **par brique et par horizon**. C'est la vraie réponse à
+>   « tu sais pas ce qui marche ? ».
+
 > **>>> 2026-07-20 (~22h40 UTC) : petit correctif — l'alerte « USDSGD bougies périmées » était un faux positif de ma part.**
 > USDSGD ayant été retiré (remplacé par USOIL), ses anciens fichiers de bougies restaient sur le
 > disque : la surveillance les voyait vieillir et alertait sur un flux qu'on ne suit même plus.
