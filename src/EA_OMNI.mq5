@@ -296,6 +296,9 @@ void OnDeinit(const int reason)
    if(g_ema200H4!=INVALID_HANDLE) IndicatorRelease(g_ema200H4);
    if(g_alphaGoHandle!=INVALID_HANDLE) IndicatorRelease(g_alphaGoHandle);
    if(g_ichiHandle!=INVALID_HANDLE) IndicatorRelease(g_ichiHandle);
+   if(g_emaHandle!=INVALID_HANDLE) IndicatorRelease(g_emaHandle);
+   if(g_adxHandle!=INVALID_HANDLE) IndicatorRelease(g_adxHandle);
+   if(g_rsiHandle!=INVALID_HANDLE) IndicatorRelease(g_rsiHandle);
    Comment(""); Print("OMNI|DEINIT|reason=",reason," strat=",Strategy," trades=",g_totalTradesOpened);
 }
 double OnTester()
