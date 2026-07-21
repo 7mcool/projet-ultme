@@ -34,7 +34,10 @@ DEFAULT_PAIRS = {"XAU/USD":"XAUUSD","EUR/USD":"EURUSD","USD/JPY":"USDJPY","GBP/U
                  # BTC : asset_class crypto (si TC ne le couvre pas, le fetch loggue "fibi 404"
                  # et continue — echec par paire non bloquant).
                  "XAG/USD":"XAGUSD",
-                 "USD/SGD":"USDSGD",
+                 # 21/07 : USDSGD retire du live (remplace par le petrole WTI) ; USOIL prend sa
+                 # place. Route "recognia" comme les indices : TC publie une vue niveaux pour le
+                 # brut, sans R/R -> bareme plafonne (jamais GOOD/STRONG sans R/R).
+                 "Crude Oil":{"symbol":"USOIL","route":"recognia","ric":".CLc1","asset_class":"COMMODITY"},
                  # CRYPTO (14/07) : le stream fibi n'existe PAS pour la crypto (5 formats d'id
                  # testes = 404 ; verdict sonde tc_probe_btc : la vue est rendue SERVEUR par
                  # site.recognia.com/exness/serve.shtml?symbol=<ric>) -> route "recognia" :

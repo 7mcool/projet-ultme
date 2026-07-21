@@ -147,9 +147,13 @@ if [ -d "$COMMON_HOST" ]; then
       # Un symbole retire du live laisse son BARS_*.csv derriere lui : sans borne d'age, la
       # garde reclamerait un ticker pour un instrument abandonne, indefiniment. On ne regarde
       # donc que les fichiers ecrits dans les derniers jours (week-ends et feries compris).
-      for f in $(find "$COMMON_HOST" -maxdepth 1 -name 'BARS_*_H4.csv' -mtime "-$TV_UNIVERSE_MAX_AGE_D" 2>/dev/null); do
+      # AUTORITE : le CERVEAU dit qui est suivi (il publie BIAS_<SYM>.txt par instrument du
+      # registre). Un BARS_*.csv ne prouve rien : l'EA exporte aussi des symboles de test ou de
+      # contexte, et un instrument retire laisse ses fichiers derriere lui (21/07 : UKOILm a
+      # reclame un ticker TV apres un simple test de nom de symbole).
+      for f in $(find "$COMMON_HOST" -maxdepth 1 -name 'BIAS_*.txt' -mtime "-$TV_UNIVERSE_MAX_AGE_D" 2>/dev/null); do
         [ -e "$f" ] || continue
-        b="$(basename "$f")"; b="${b#BARS_}"; b="${b%_H4.csv}"
+        b="$(basename "$f")"; b="${b#BIAS_}"; b="${b%.txt}"
         printf '%s\n' "$b"
       done
       python3 - "$COMMON_HOST/SIGNALS_INDEX.json" <<'PYEOF' 2>/dev/null || true

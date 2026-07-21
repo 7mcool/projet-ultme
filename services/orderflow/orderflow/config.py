@@ -184,6 +184,12 @@ class Settings(BaseSettings):
     strategy_d1_shadow: bool = True            # zones D1 en MESURE SHADOW pure (tag D1_ZONE_SHADOW, jamais armé/notifié)
     strategy_v1_shadow: bool = True            # ancien edge v1 (CHoCH H4 + filtre sweep) remesuré en SHADOW pure
                                                # (tag V1_CHOCH_SHADOW, jamais armé/notifié/exécuté)
+    # MESURE « 4h SEUL » (tag H4_ONLY_SHADOW). POURQUOI : « jamais contre le 4h » est la règle des
+    # cours et elle reste intacte ; mais ÉCARTER un actif parce que le JOUR est en range n'est
+    # enseigné nulle part — c'est un choix de mise en œuvre de compute_bias, qui rendait muets
+    # 5 symboles sur 16 le jour de la mesure. On ne lève RIEN : on cartographie ces zones avec la
+    # direction du 4h et on les persiste en shadow pour pouvoir juger sur chiffres (règle d'or).
+    strategy_h4_only_shadow: bool = True       # zones « 4h seul » en MESURE SHADOW (jamais armé/notifié/exécuté)
 
     binance_api_key: str = ""
     binance_api_secret: str = ""

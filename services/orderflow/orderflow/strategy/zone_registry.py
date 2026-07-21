@@ -261,13 +261,20 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                bias_bars: list | None = None,
                bos_lookback_pivots: int = 1,
                sl_buffer_atr: float = 0.15,
-               scenario_b: bool = False) -> tuple[Bias, list[Zone], list[Setup]]:
+               scenario_b: bool = False,
+               bias_override: Bias | None = None) -> tuple[Bias, list[Zone], list[Setup]]:
     """`h4` = bougies de CARTOGRAPHIE (H4 swing, H1 day, M15 intraday — cf. contrat K5).
     `bias_bars` = bougies servant au BIAIS : le VETO reste D1→H4 pour les TROIS horizons (charte),
     donc les passes H1/M15 passent les vraies H4 ici. Absent = biais calculé sur `h4` (ancien
-    comportement, conservé pour les passes H4 et le shadow D1)."""
+    comportement, conservé pour les passes H4 et le shadow D1).
+
+    `bias_override` = biais IMPOSÉ, qui court-circuite compute_bias. UNIQUE usage prévu : les moteurs
+    de MESURE shadow (cf. bias.h4_only_shadow_bias) qui veulent cartographier les mêmes zones sous
+    une hypothèse de biais différente SANS dupliquer la séquence des cours. Absent = comportement
+    normal strictement inchangé — c'est le chemin de tout ce qui est réellement exécuté."""
     symbol = ins.symbol
-    bias = bias_mod.compute_bias(symbol, d1, bias_bars if bias_bars is not None else h4, lb)
+    bias = (bias_override if bias_override is not None
+            else bias_mod.compute_bias(symbol, d1, bias_bars if bias_bars is not None else h4, lb))
     if bias.veto or bias.direction == "none":
         return bias, [], []
 
@@ -304,6 +311,13 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
     _eq_tol = equal_tol_atr * atr_val if (equal_tol_atr > 0 and atr_val > 0) else 0.0
     eq_highs = equal_levels(swings, "high", _eq_tol) if _eq_tol > 0 else []
     eq_lows = equal_levels(swings, "low", _eq_tol) if _eq_tol > 0 else []
+    # LE JOUR COMME CONFIRMATION (jamais comme veto) — calculé UNE fois, porté par chaque setup.
+    # 1) qualité d'alignement : le Jour confirme-t-il le 4h, ou est-il neutre ? (cf. bias.day_alignment)
+    # 2) veille du Jour : un retournement se prépare-t-il sur les bougies D1 ? (CHoCH récent contre le
+    #    biais D1). Ces deux informations sont des ANNOTATIONS : elles n'altèrent ni l'entrée, ni le SL,
+    #    ni les étoiles, ni l'armement. Elles partent en base pour être jugées comme toute confluence.
+    day_align = bias_mod.day_alignment(bias.d1, bias.h4)
+    day_wch = bias_mod.day_watch(d1, lb)
     setups: list[Setup] = []
     kept: list[Zone] = []
 
@@ -441,6 +455,15 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             # déballer le sous-objet — c'est ce qui permettra de juger la règle PP à n>=30.
             "pp_side": pp_ctx["side"],
             "pp_aligned": pp_ctx["aligned"],
+            # LE JOUR EN CONFIRMATION (annotations, jamais des portes) : qualité d'alignement du
+            # couple Jour/4h + veille d'un retournement en formation sur le Jour. `None` quand il
+            # n'y a rien à dire — on n'invente pas une alerte pour remplir un champ.
+            "day_alignment": day_align,
+            "day_watch": day_wch or None,
+            # Mêmes données à plat (contrat de mesure) : requêtables sans déballer le sous-objet,
+            # c'est ce qui permettra de juger « le Jour aligné apporte-t-il vraiment quelque chose ? ».
+            "day_align_case": day_align.get("case"),
+            "day_watch_flag": bool(day_wch.get("flag")),
             # Paliers filtrés par le PRIX COURANT (pas par l'entrée) : un niveau déjà franchi n'est
             # pas un objectif et ne doit pas déclencher un « TP1 atteint » immédiat.
             "tp_scenarios": _tp_scenarios(e["entry"], e["tp"], e["sl"], dirn, pivots,

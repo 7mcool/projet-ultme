@@ -40,7 +40,7 @@ FLAG_SUBDIR = "tg_bridge"
 
 # Tags des moteurs mesurés en SHADOW PURE : ils ne sont jamais armés, donc leurs issues ne doivent
 # jamais entrer dans le panier du moteur principal (ni le sauver, ni le noircir).
-SHADOW_ENGINE_TAGS = ("RANGE_SHADOW", "D1_ZONE_SHADOW", "V1_CHOCH_SHADOW")
+SHADOW_ENGINE_TAGS = ("RANGE_SHADOW", "D1_ZONE_SHADOW", "V1_CHOCH_SHADOW", "H4_ONLY_SHADOW")
 
 _SCENARIO_FR = {"A": "repli", "B": "cassure"}
 

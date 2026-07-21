@@ -22,6 +22,7 @@ import os
 from ..config import settings
 from ..storage import Storage
 from . import bars as bars_mod
+from . import bias as bias_mod
 from . import dxy_synth as dxy_synth_mod
 from . import omni_setups_resolve as setups_resolve_mod
 from . import feeds as feeds_mod
@@ -959,6 +960,65 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                 })
         except Exception as e:  # noqa: BLE001 — la mesure shadow ne doit JAMAIS tuer la boucle ni notifier
             log.warning("v1 shadow %s: %s", symbol, type(e).__name__)
+
+    # MOTEUR « 4h SEUL » en SHADOW SILENCIEUX (tag=H4_ONLY_SHADOW). Ce que l'on mesure exactement :
+    # les symboles rendus MUETS par le seul fait que le JOUR est en range (5 sur 16 le jour de la
+    # mesure) — un choix de mise en œuvre, PAS une règle des cours. On recartographie donc les mêmes
+    # zones avec la direction du 4h, via map_symbol (aucune logique dupliquée), et on les persiste.
+    # La règle des cours reste entière : quand le 4h CONTREDIT le Jour, h4_only_shadow_bias renvoie
+    # None et rien n'est produit. JAMAIS armé, JAMAIS notifié, JAMAIS dans le feed POI.
+    if settings.strategy_h4_only_shadow:
+        try:
+            shadow_bias = bias_mod.h4_only_shadow_bias(bias)
+            if shadow_bias is not None:
+                _, _, h4_only = map_symbol(
+                    ins, d1, h4, ltf_bars=ltf, of_state=of_state, tf="H4",
+                    bias_override=shadow_bias,
+                    pilot_fvg_needs_sweep=settings.strategy_fvg_needs_sweep, synergy=synergy,
+                    abnormal_atr_k=settings.strategy_abnormal_atr_k,
+                    veto_abnormal=settings.strategy_veto_abnormal,
+                    multi_ob=settings.strategy_multi_ob,
+                    choch_perime=settings.strategy_choch_perime,
+                    pd_dealing_range=settings.strategy_pd_dealing_range,
+                    equal_tol_atr=settings.strategy_equal_tol_atr,
+                    synergy_veto=settings.strategy_synergy_veto_enabled,
+                    of_veto_enabled=settings.strategy_of_veto_enabled,
+                    of_arm_min=settings.strategy_of_arm_min,
+                    bos_lookback_pivots=settings.strategy_bos_lookback_pivots,
+                    sl_buffer_atr=settings.strategy_sl_buffer_atr)
+                for hs in h4_only:
+                    # IDENTITÉ PROPRE : la cartographie est la même qu'en H4 normal, donc le
+                    # zone_id le serait aussi. Or omni_setups dédoublonne par (fingerprint, jour) :
+                    # si le Jour sortait du range dans la même journée, la ligne SHADOW aurait
+                    # empêché l'enregistrement du VRAI setup. On suffixe donc la mesure — panier
+                    # distinct, aucune chance de masquer une ligne exécutée.
+                    hs.zone_id = f"{hs.zone_id}:H4ONLY"
+                    hs.fingerprint = hs.zone_id
+                    hs.meta = dict(hs.meta or {})
+                    # De quoi COMPRENDRE la ligne des mois plus tard, sans relire le code :
+                    # quel biais a servi, quel était le vrai biais du Jour, et que c'est de la mesure.
+                    hs.meta.update({
+                        "engine": "h4_only",
+                        "shadow_only": True,
+                        "bias_h4_used": shadow_bias.h4,
+                        "bias_d1_real": bias.d1,
+                        "note": ("mesure « 4h seul » : le Jour était en range (donc muet dans le "
+                                 "moteur normal), direction prise sur le 4h — aucune influence "
+                                 "sur l'exécution"),
+                    })
+                    await storage.insert_setup({
+                        "setup_id": hs.zone_id, "signal_dt": None, "symbol": hs.symbol,
+                        "instrument_class": hs.instrument_class, "zone_id": hs.zone_id, "tf": hs.tf,
+                        "kind": hs.kind, "side": hs.side, "dir": hs.direction, "bias_d1": hs.bias_d1,
+                        "bias_h4": hs.bias_h4, "pd_side": hs.pd_side, "fib_pos": hs.fib_pos,
+                        "swept": hs.swept, "entry": hs.entry, "sl": hs.sl, "tp": hs.tp, "rr": hs.rr,
+                        "atr": hs.atr, "risk_pct": hs.risk_pct, "confirm_mode": hs.confirm_mode,
+                        "confirm_score": hs.confirm_score, "guard_reason": hs.guard_reason,
+                        "fingerprint": hs.fingerprint, "tag": bias_mod.H4_ONLY_TAG,
+                        "shadow": json.dumps(hs.meta, ensure_ascii=False),
+                    })
+        except Exception as e:  # noqa: BLE001 — la mesure shadow ne doit JAMAIS tuer la boucle ni notifier
+            log.warning("h4-only shadow %s: %s", symbol, type(e).__name__)
 
 
 def close_needs_own_message(closure: dict, placed: set) -> bool:

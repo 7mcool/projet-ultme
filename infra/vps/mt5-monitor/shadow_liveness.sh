@@ -16,6 +16,14 @@ MAX_AGE_S="${SHADOW_LIVENESS_MAX_AGE_S:-600}"
 if type market_guard_should_run_global >/dev/null 2>&1; then
   if ! market_guard_should_run_global; then echo "[shadow_liveness] marche ferme -> skip"; exit 0; fi
 fi
+# MAINTENANCE / REDEMARRAGE (21/07) : un deploiement volontaire ne doit pas ressembler a une panne.
+. "$DIR/maintenance_lib.sh" 2>/dev/null || true
+if type maintenance_active >/dev/null 2>&1 && maintenance_active; then
+  echo "[shadow_liveness] maintenance en cours -> skip"; exit 0
+fi
+if type container_settling >/dev/null 2>&1 && container_settling metatrader-5-umed-mt5-1; then
+  echo "[shadow_liveness] conteneur en redemarrage -> on laisse revenir"; exit 0
+fi
 if ! docker ps --format '{{.Names}}' | grep -q '^metatrader-5-umed-mt5-1$'; then
   echo "[shadow_liveness] CRIT conteneur umed absent ou arrete"; exit 1
 fi

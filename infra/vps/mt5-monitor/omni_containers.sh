@@ -12,6 +12,7 @@
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$DIR/maintenance_lib.sh" 2>/dev/null || true
 # shellcheck source=/dev/null
 [ -f "$DIR/monitor.env" ] && . "$DIR/monitor.env" || true
 # shellcheck source=/dev/null
@@ -74,7 +75,16 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 0
 fi
 
+# MAINTENANCE (21/07) : pendant un deploiement, un conteneur qui redemarre n'est pas une panne.
+if type maintenance_active >/dev/null 2>&1 && maintenance_active; then
+  echo "[omni_containers] maintenance en cours -> surveillance suspendue (max 30 min)"; exit 0
+fi
+
 for c in $CONTAINERS; do
+  # Conteneur qui vient de demarrer : on lui laisse le temps de se poser avant de juger.
+  if type container_settling >/dev/null 2>&1 && container_settling "$c"; then
+    echo "[omni_containers] $c vient de redemarrer -> on laisse revenir"; continue
+  fi
   st="$(container_state "$c")"
   health="$(container_health "$c")"
   case "$st" in

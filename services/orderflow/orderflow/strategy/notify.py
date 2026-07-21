@@ -314,6 +314,27 @@ def _gate_line(m: dict) -> str:
     return str(m.get("gate_note") or "")
 
 
+def _day_line(m: dict) -> str:
+    """UNE ligne sur LE JOUR comme CONFIRMATION (jamais comme veto) — posée par zone_registry.
+
+    Deux informations fondues en une seule ligne, parce qu'elles se lisent ensemble :
+      - la QUALITÉ D'ALIGNEMENT du couple Jour/4h (aligné, 4h neutre, Jour en range…) ;
+      - la VEILLE DU JOUR : « on ne sait jamais, regardons si quelque chose se prépare » — un CHoCH
+        récent CONTRE le biais du Jour bascule la ligne en ⚠️.
+    Silencieuse si l'information manque (ancienne ligne persistée, moteur qui ne l'a pas posée) :
+    on n'affiche jamais un état inventé."""
+    al = (m or {}).get("day_alignment") or {}
+    watch = (m or {}).get("day_watch") or {}
+    label = str(al.get("label") or "")
+    if not label and not watch.get("flag"):
+        return ""
+    if watch.get("flag"):
+        note = str(watch.get("note") or "changement de caractère récent")
+        base = f"{label} — " if label else ""
+        return f"⚠️ Jour : {base}un retournement se prépare ({note})"
+    return f"🌍 Jour : {label}"
+
+
 def _horizon_txt(m: dict) -> str:
     """Libellé d'horizon HONNÊTE : celui recalculé sur la validité réelle si le runner l'a posé."""
     return str(m.get("horizon_label") or m.get("horizon") or "")
@@ -507,6 +528,9 @@ def format_signal_detail(s: Setup, auto_taken: bool = False, when_ts: float | No
         warn.append("⚠️ Objectif au-delà de l'amplitude quotidienne moyenne.")
     contexte = _section("LE CONTEXTE", [
         f"🌍 Biais : Jour {_fr_bias(s.bias_d1)}{d1_ok} · 4h {_fr_bias(s.bias_h4)}",
+        # Le 4h reste LA règle ; le Jour est dit ici en CONFIRMATION (aligné / neutre), et la veille
+        # signale un retournement en formation. Information seule — aucun setup n'est retiré.
+        _day_line(m),
         _sources_line(m.get("source_status")),
         _news_line(m.get("news")) if m.get("news") else "",
         f"🕐 Séance : {sess.get('label')}" if sess.get("label") else "",
