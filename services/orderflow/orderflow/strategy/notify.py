@@ -714,10 +714,27 @@ def format_digest(st: dict, days: int) -> str:
     gl = float(st.get("gross_loss") or 0.0)
     pf = round(float(st.get("gross_win") or 0.0) / gl, 2) if gl > 0 else "∞"
     profit = float(st.get("profit") or 0.0)
+    # LE CHIFFRE QUI COMPTE (21/07) : le R par IDÉE. Une idée jouée en deux jambes risque la moitié
+    # sur chacune mais produit deux lignes à ±1,00R — le cumul par ligne la compte donc DOUBLE.
+    # C'est ce qui a fait lire « −2R » là où une seule unité de risque avait été perdue. On affiche
+    # le R par idée en PREMIER, et le cumul par ligne juste à côté quand les deux diffèrent.
+    idees = int(st.get("idees") or 0)
+    multi = int(st.get("idees_multi_jambes") or 0)
+    r_idee = st.get("total_r_idee")
+    pf_idee = st.get("pf_idee")
+    bloc_idee = ""
+    if idees and r_idee is not None:
+        pf_i = f"{float(pf_idee):.2f}" if pf_idee is not None else "∞"
+        bloc_idee = (f"   • <b>Par idée</b> : {idees} idée(s) → cumul <b>{float(r_idee):+.2f}R</b> "
+                     f"· PF <b>{pf_i}</b>\n")
+        if multi > 0:
+            bloc_idee += (f"     <i>({multi} position(s) de plus que d'idées : une idée jouée en deux "
+                          f"jambes risque la moitié sur chacune — la compter deux fois gonfle le R.)</i>\n")
     return (f"📊 <b>Digest OMNI v2 ({days}j) — mesure honnête</b>\n"
             f"   • Trades clôturés : <b>{n}</b> · gagnés {wins} (<b>{win_pct}%</b>)\n"
-            f"   • Espérance : <b>{avg_r:+.3f}R</b>/trade · cumul <b>{total_r:+.2f}R</b>\n"
-            f"   • Profit factor : <b>{pf}</b> · P&L démo {profit:+.2f}$\n"
+            + bloc_idee +
+            f"   • Par ligne : {avg_r:+.3f}R/trade · cumul {total_r:+.2f}R · PF {pf}\n"
+            f"   • P&L démo : <b>{profit:+.2f}$</b>\n"
             f"🧪 Flux exécuté ZONE uniquement (indépendant du legacy).")
 
 

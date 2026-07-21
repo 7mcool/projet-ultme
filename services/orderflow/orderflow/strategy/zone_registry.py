@@ -491,11 +491,25 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             confirm_mode=z.confirm_mode, confirm_score=z.confirm_score, fingerprint=zid, meta=meta,
         ))
 
-        # ── SCÉNARIO B (contrat L1/L2) : la MÊME idée jouée en CASSURE CONFIRMÉE ──────────────
-        # Les cours enseignent DEUX entrées sur une zone : le repli (limite, ci-dessus) ET la
-        # cassure (stop). On produit donc un second plan, distinct (zone_id suffixé « :B »), avec
-        # sa propre géométrie (SL sous/au-dessus du NIVEAU CASSÉ + marge). Il n'est produit que si
-        # cette géométrie est saine — sinon rien : mieux vaut un plan de moins qu'un plan bancal.
+        # ── SCÉNARIO B : la MÊME idée jouée en CASSURE CONFIRMÉE (ordre STOP) ─────────────────
+        #
+        # ⚠️ RECTIFICATION DU 21/07 — CE COMMENTAIRE AFFIRMAIT UNE CHOSE FAUSSE.
+        # Il disait : « les cours enseignent DEUX entrées sur une zone : le repli ET la cassure ».
+        # Vérifié sur TOUT le corpus : c'est FAUX. Les entrées de zone SMC/ICT enseignées sont
+        # EXCLUSIVEMENT des ordres LIMITES (DEEP_STRATEGIE_RENTABLE.md:332,370 ;
+        # DEEP_SMART_MONEY_CONCEPTS.md:293,445). Le SEUL ordre stop d'entrée du corpus est le
+        # straddle news (DEEP_SMART_MONEY_CONCEPTS.md:561-563) — et là le cours ordonne d'ANNULER
+        # la jambe opposée, en nommant le double déclenchement « le danger ».
+        # Ce que les cours enseignent bel et bien, c'est DEUX ORDRES LIMITES sur une zone avec le
+        # risque RÉPARTI (§8.4, :389/:619/:632 — « 0,5R + 0,5R », « le MÊME SL »).
+        #
+        # Le scénario B reste produit — le retirer serait un CHOIX DE MÉTHODE, pas une correction,
+        # et il doit passer par la mesure comme tout le reste. Mais il est désormais TAGUÉ comme
+        # NON ENSEIGNÉ, pour qu'aucune lecture du code ne puisse plus le croire fidèle aux cours.
+        # (Écart connu et assumé : nos jumeaux ont des SL DIFFÉRENTS, là où §8.4 dit « même SL ».)
+        #
+        # Il n'est produit que si sa géométrie est saine — sinon rien : mieux vaut un plan de moins
+        # qu'un plan bancal.
         if not scenario_b:
             continue
         b = build_breakout(z, atr_val, cur_price, sl_buffer_atr=sl_buffer_atr)
@@ -506,6 +520,10 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         meta_b.update({
             "scenario": "B",
             "order_kind": "stop",
+            # Tag d'honnêteté (21/07) : cette jambe n'a AUCUNE source dans les cours. Elle est
+            # mesurée comme toutes les autres briques, mais elle ne doit jamais être présentée
+            # comme « conforme à la méthode » dans un message ou un rapport.
+            "source_cours": "NON_ENSEIGNE",
             "trigger": b["trigger"],
             "break_level": b["level"],
             "break_confirm_rule": "clôture de corps au-delà du niveau (UT du setup)",

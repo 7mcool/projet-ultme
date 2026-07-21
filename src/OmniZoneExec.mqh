@@ -1095,8 +1095,37 @@ void ZX_SyncOrdersForSym(string sym)
       //     sans qu'un horizon confisque la place des deux autres. Aucun autre garde-fou n'est
       //     touché (exposition agrégée, cluster, verrou démo, anti-churn restent identiques) :
       //     c'est l'exposition en % qui borne le risque, pas ce compteur.
-      if(ZoneMaxPosPerSymbolAllAB<=0 || ZX_CountZoneExposureSym(sym) >= ZoneMaxPosPerSymbolAllAB) continue;
-      if(ZoneMaxPosPerFluxAB<=0 || ZX_CountZoneExposureSymTF(sym,z.tf) >= ZoneMaxPosPerFluxAB) continue;
+      // 21/07 — CES DEUX PLAFONDS REFUSAIENT EN SILENCE. Un simple `continue;` : aucun evenement,
+      // aucune trace. Consequence mesuree : impossible de savoir combien de setups ils ecartent,
+      // donc impossible de juger s'ils aident ou s'ils coutent. Un garde-fou qu'on ne peut pas
+      // mesurer est un garde-fou qu'on ne peut pas defendre (charte : mesure avant tout poids).
+      // L'evenement est emis UNE fois par cle (latch), sinon il partirait a chaque tick.
+      // ATTENTION AU LECTEUR : sur ces deux evenements BLOCK_CAP_*, le 10e champ du CSV porte le
+      // COMPTEUR d'expositions au moment du refus, PAS un risque en %. (Deja deux analyses faussees
+      // aujourd'hui par un champ lu selon le mauvais type d'evenement — c'est ecrit ici pour que ca
+      // n'arrive plus.)
+      if(ZoneMaxPosPerSymbolAllAB<=0 || ZX_CountZoneExposureSym(sym) >= ZoneMaxPosPerSymbolAllAB)
+      {
+         string csk="ZX.CAPSYM."+z.key;
+         if(!GlobalVariableCheck(csk))
+         {
+            GlobalVariableSet(csk,(double)TimeGMT());
+            ZX_EventSym(sym,"BLOCK_CAP_SYMBOLE",z.setup_id,z.dir,z.entry,z.sl,z.tp,0,
+                        (double)ZX_CountZoneExposureSym(sym),z.key);
+         }
+         continue;
+      }
+      if(ZoneMaxPosPerFluxAB<=0 || ZX_CountZoneExposureSymTF(sym,z.tf) >= ZoneMaxPosPerFluxAB)
+      {
+         string cfk="ZX.CAPFLUX."+z.key;
+         if(!GlobalVariableCheck(cfk))
+         {
+            GlobalVariableSet(cfk,(double)TimeGMT());
+            ZX_EventSym(sym,"BLOCK_CAP_HORIZON",z.setup_id,z.dir,z.entry,z.sl,z.tp,0,
+                        (double)ZX_CountZoneExposureSymTF(sym,z.tf),z.key);
+         }
+         continue;
+      }
 
       double R=MathAbs(z.entry-z.sl); if(R<=0) continue;
       string flk="ZFL."+z.key;                           // latch d'échec : émission d'event 1× ET backoff de retry

@@ -135,3 +135,30 @@ def test_avis_ia_minimal_ne_produit_pas_de_sections_vides():
     m = ai.format_analysis(_setup(), result)
     assert "<b>LA THÈSE</b>" not in m and "<b>LES RISQUES</b>" not in m
     assert "données insuffisantes" in m
+
+
+# --- 21/07 : le digest doit montrer le R PAR IDÉE avant le R par ligne ------------------------
+
+def test_digest_affiche_le_r_par_idee_et_explique_l_ecart():
+    """Une idée jouée en deux jambes produit deux lignes à ±1R alors qu'elle n'a risqué qu'une
+    unité : le cumul par ligne la compte DOUBLE. C'est ce qui a fait lire « −2R » sur USDCHF là
+    où une seule unité avait été perdue."""
+    from orderflow.strategy import notify
+    st = {"n": 33, "wins": 16, "avg_r": 0.019, "total_r": 0.614,
+          "gross_win": 16.0, "gross_loss": 15.4, "profit": -0.54,
+          "idees": 28, "positions": 33, "idees_multi_jambes": 5,
+          "total_r_idee": -1.375, "pf_idee": 0.904}
+    txt = notify.format_digest(st, days=7)
+    assert "-1.38R" in txt or "-1.37R" in txt          # le R par idée est affiché
+    assert "28 idée(s)" in txt
+    assert "+0.61R" in txt                             # le R par ligne reste visible, pas caché
+    assert "5 position(s) de plus que d'idées" in txt  # l'écart est EXPLIQUÉ, pas subi
+
+
+def test_digest_sans_idee_multi_n_affiche_pas_l_avertissement():
+    from orderflow.strategy import notify
+    st = {"n": 4, "wins": 2, "avg_r": 0.0, "total_r": 0.0, "gross_win": 2.0, "gross_loss": 2.0,
+          "profit": 0.0, "idees": 4, "positions": 4, "idees_multi_jambes": 0,
+          "total_r_idee": 0.0, "pf_idee": 1.0}
+    txt = notify.format_digest(st, days=1)
+    assert "position(s) de plus" not in txt

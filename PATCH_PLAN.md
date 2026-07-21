@@ -1,5 +1,47 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-21 (~14h00 UTC) : TU AVAIS RAISON — MES DEUX CORRECTIFS AURAIENT TUÉ TES DEUX GAINS BTC. ABANDONNÉS.** (446 tests verts, EA 0 erreur, 16 ordres intacts)
+> - **Tes 2 gains BTC, produits par quoi exactement.** `65302` (+22,80 $) = une **réentrée** : rempli
+>   01h56 → objectif 02h05 → ordre reposé 31 s après → rempli 02h15 → objectif 02h54. **9 min 28 s
+>   entre la sortie et la réentrée, jamais deux positions ensemble**, 0,12 % à la fois = la dose
+>   normale. `66215` (+11,55 $) = **deux demi-jambes** à 0,06 % chacune, soit 0,12 % au total.
+>   **Aucun des deux n'a sur-risqué quoi que ce soit.**
+> - **Et les cours enseignent les deux.** Réentrée : `DEEP_ALTI_SUPPORTS.md:601` (Sortie 1 → Entrées
+>   2, 3, 4), condition unique « une nouvelle entrée valide » ; en range « répéter tant que le range
+>   tient ». Deux jambes à risque partagé : `DEEP_SMART_MONEY_CONCEPTS.md:389/619/632` (« DEUX ordres
+>   limites… on répartit le 1 % », « 0,5R + 0,5R »). Le seul « ne pas re-rentrer » du corpus est dans
+>   la section **anti-revanche**, avec pour délai « quelques minutes ».
+> - **Contrefactuel de mes correctifs, sur l'historique réel** : annuler le jumeau = **−39,84 $** pour
+>   −0,6 % de risque de pointe ; interdire la réentrée = **−50,60 $** pour **zéro** réduction de risque.
+>   **Les deux sont abandonnés.** Le second punissait une zone *parce qu'elle avait marché*.
+> - **✅ LE R EST ENFIN COMPTÉ PAR IDÉE.** Une idée jouée en deux jambes risque la moitié sur chacune
+>   mais produit deux lignes à ±1,00R : elle était comptée **double**. C'est ce qui t'a fait lire
+>   « −2R » sur USDCHF là où **une seule unité** avait été perdue, et je l'ai répété comme tel.
+>   Chiffre honnête maintenant affiché : **28 idées / 33 positions → −1,38R, PF 0,90, −0,54 $**,
+>   contre « +0,61R, PF 1,04 » au compteur par ligne. L'écart est **expliqué dans le message**, et le
+>   compteur par ligne reste visible : rien n'est caché.
+> - **🔴 UN COMMENTAIRE FAUX DANS LE CODE DE PRODUCTION, corrigé.** `zone_registry.py:494` affirmait
+>   « les cours enseignent DEUX entrées sur une zone : le repli ET la cassure ». **Faux**, vérifié sur
+>   tout le corpus : les entrées de zone SMC/ICT sont **exclusivement des limites**. Le seul ordre
+>   stop enseigné est le straddle news — et là le cours ordonne d'**annuler la jambe opposée**.
+>   Le scénario B « cassure » est donc **NON ENSEIGNÉ** : il est désormais tagué comme tel dans le
+>   code et les données. Je ne le retire pas de moi-même — c'est ton choix, pas une correction.
+> - **📏 LES PLAFONDS NE REFUSENT PLUS EN SILENCE.** `ZoneMaxPosPerSymbolAllAB` et
+>   `ZoneMaxPosPerFluxAB` écartaient des setups par un simple `continue;`, sans le moindre événement :
+>   impossible de savoir ce qu'ils coûtent, donc impossible de les défendre. Ils émettent maintenant
+>   `BLOCK_CAP_SYMBOLE` / `BLOCK_CAP_HORIZON`.
+>
+> **DEUX DÉCISIONS QUI T'APPARTIENNENT** (rien n'est fait sans ton accord) :
+> 1. **Le vrai empilement, que rien ne garde** : deux idées *différentes*, même actif, même sens,
+>    horizons différents, **chacune à taille pleine**. Vu en direct aujourd'hui : AUDUSD long M15
+>    (+28,22 $) **et** H1 (−41,89 $) ouverts **la même minute**, 0,2740 % + 0,4196 % = **0,6936 %**
+>    sur un seul actif, net **−13,67 $**. Les cours ne chiffrent aucun plafond de positions
+>    simultanées — ils disent seulement « préférer des actifs à corrélation nulle ». Règle proposée
+>    (à valider ou refuser) : **plafond 0,50 % par actif ET par sens**. Sur l'historique elle
+>    n'aurait touché **qu'un seul couple sur 33 positions**, et **aucune** des deux idées BTC.
+> 2. **Garder ou retirer le scénario B (cassure)**, qui n'a aucune source dans les cours.
+
+
 > **>>> 2026-07-21 (~13h30 UTC) : UN SURVEILLANT QUI MENTAIT DEPUIS 22 H, LE PÉTROLE SANS PROTECTION, ET LA PAUSE QUE J'AVAIS INVENTÉE — RÉPARÉS.** (444 tests verts, déployé en maintenance, 14 ordres avant / 14 après)
 > - **🔴 `monitor.sh` échouait en silence depuis le 20/07 14h20 — 257 cycles journalisés « OK ».**
 >   Une ligne abîmée du journal de l'EA (deux écritures entrelacées : `0.0000` collé à

@@ -434,6 +434,38 @@ class Storage:
                 "FROM omni_trades WHERE status='CLOSED' AND closed_at > now() - ($1||' days')::interval",
                 str(days))
             out = dict(row) if row else {}
+            # --- R PONDÉRÉ PAR IDÉE (21/07) -------------------------------------------------
+            # POURQUOI : une idée jouée en DEUX jambes (A repli + B cassure) risque la moitié sur
+            # chacune, mais chaque ligne est journalisée ±1,00R. Une idée qui perd UNE unité
+            # s'affichait donc « −2R ». C'est ce qui a fait croire à une catastrophe sur USDCHF le
+            # 21/07 — et je l'ai répété comme tel. Le compteur par LIGNE surestime les idées à
+            # plusieurs jambes, dans les deux sens.
+            # La pondération n'a besoin d'aucune donnée nouvelle : le risque réellement porté par
+            # une position vaut |profit / result_r| (en devise du compte). Le R d'une IDÉE est donc
+            # la somme de ses gains divisée par la somme de ses risques. Exact, et vérifiable.
+            irow = await con.fetchrow(
+                "WITH t AS ("
+                "  SELECT regexp_replace(setup_id, ':B$', '') AS idee, profit,"
+                "         abs(profit / nullif(result_r,0)) AS risque_usd"
+                "  FROM omni_trades"
+                "  WHERE status='CLOSED' AND setup_id IS NOT NULL"
+                "    AND closed_at > now() - ($1||' days')::interval"
+                "), i AS ("
+                "  SELECT idee, sum(profit) profit, sum(risque_usd) risque, count(*) jambes"
+                "  FROM t GROUP BY 1"
+                ") SELECT count(*) idees, coalesce(sum(jambes),0) positions,"
+                "  sum(profit/nullif(risque,0)) total_r_idee,"
+                "  coalesce(sum(profit/nullif(risque,0)) FILTER (WHERE profit>0),0) gross_win_idee,"
+                "  coalesce(-sum(profit/nullif(risque,0)) FILTER (WHERE profit<0),0) gross_loss_idee"
+                " FROM i", str(days))
+            if irow:
+                i = dict(irow)
+                gl = i.get("gross_loss_idee") or 0
+                i["pf_idee"] = round((i.get("gross_win_idee") or 0) / gl, 3) if gl else None
+                # Combien d'idées ont été jouées en plusieurs jambes : sans ce chiffre, l'écart
+                # entre le R par ligne et le R par idée reste inexplicable pour qui lit le rapport.
+                i["idees_multi_jambes"] = max(0, int(i.get("positions") or 0) - int(i.get("idees") or 0))
+                out.update(i)
             # Contexte de remplissage/résolution des SETUPS (omni_setups) sur la même fenêtre.
             srow = await con.fetchrow(
                 "SELECT count(*) setups_total, "
