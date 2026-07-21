@@ -560,6 +560,44 @@ class Storage:
                 row_id, status, result_r, fill_dt, mfe_r, mae_r, list(FINAL_STATUSES), post_sl_mfe_r)
             return written is not None
 
+    async def pending_stop_audits(self, limit: int = 500) -> list[dict]:
+        """Stops touchés dont l'APRÈS-STOP n'a jamais pu être mesuré (post_sl_mfe_r NULL).
+
+        POURQUOI CETTE MÉTHODE EXISTE (21/07) : `post_sl_mfe_r` était NULL sur 383 lignes sur 383 —
+        pas « pas encore rempli », mais STRUCTURELLEMENT inatteignable. Le résolveur ne peut le
+        calculer qu'au moment où il détecte le stop (omni_setups_resolve:85-92) ; or à cet instant
+        aucune bougie ne suit encore celle du stop. La ligne devient alors finale, et les deux gardes
+        anti-écrasement (résolveur + `resolve_setup_row`) interdisent définitivement d'y revenir.
+        Conséquence : la boucle d'auto-audit que les cours prescrivent — « ont-ils touché le Stop
+        Loss ? si oui, sont-ils bien placés ? » (DEEP_ALTI_PLANS_ACTION.md:262) — ne pouvait pas
+        exister. C'est elle qui répond à « notre stop a-t-il été chassé ? ».
+        """
+        if not self.pool:
+            return []
+        async with self.pool.acquire() as con:
+            rows = await con.fetch(
+                "SELECT id, setup_id, symbol, tf, dir, entry, sl, tp, "
+                "       coalesce(signal_dt, created_at) AS signal_dt "
+                "FROM omni_setups "
+                "WHERE status IN ('SL_HIT','BOTH_HIT_SAME_BAR') AND post_sl_mfe_r IS NULL "
+                "  AND entry IS NOT NULL AND sl IS NOT NULL AND tp IS NOT NULL "
+                "ORDER BY coalesce(signal_dt, created_at) DESC LIMIT $1", limit)
+            return [dict(r) for r in rows]
+
+    async def set_post_sl_mfe(self, row_id: int, value: float) -> bool:
+        """Écrit UNIQUEMENT `post_sl_mfe_r`, et seulement s'il est encore vide.
+
+        Volontairement séparée de `resolve_setup_row` : elle ne touche ni `status`, ni `result_r`,
+        ni `fill_dt`. Elle ne peut donc PAS corrompre une résolution fine du résolveur M1 — c'est
+        ce qui permet de rouvrir une ligne déjà finale sans rouvrir la garde anti-écrasement."""
+        if not self.pool or value is None:
+            return False
+        async with self.pool.acquire() as con:
+            written = await con.fetchval(
+                "UPDATE omni_setups SET post_sl_mfe_r=$2, updated_at=now() "
+                "WHERE id=$1 AND post_sl_mfe_r IS NULL RETURNING id", row_id, float(value))
+            return written is not None
+
     async def stop_audit_rows(self, days: int = 90) -> list[dict]:
         """Lignes des STOPS TOUCHÉS sur la fenêtre : {status, post_sl_mfe_r, symbol, tag, tf}.
 

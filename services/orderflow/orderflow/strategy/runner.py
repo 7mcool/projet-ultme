@@ -1692,6 +1692,16 @@ async def main() -> None:
                 await setups_resolve_mod.run(storage)
             except Exception as e:  # noqa: BLE001 — la mesure ne doit jamais tuer la boucle live
                 log.warning("setups_resolve: %s", type(e).__name__)
+            try:
+                # AUDIT DES STOPS (21/07) — passe SÉPARÉE, obligatoirement après la résolution.
+                # Le résolveur ne peut pas mesurer l'après-stop : quand il détecte le stop, aucune
+                # bougie ne le suit encore, et la ligne devient finale (donc verrouillée). Résultat
+                # constaté : post_sl_mfe_r NULL sur 383 lignes sur 383. Cette passe rouvre la seule
+                # colonne concernée, plus tard, quand les bougies existent. C'est la boucle des
+                # cours : « ont-ils touché le SL ? sont-ils bien placés ? ».
+                await setups_resolve_mod.audit_stops(storage)
+            except Exception as e:  # noqa: BLE001
+                log.warning("audit_stops: %s", type(e).__name__)
         # DIGEST v2 quotidien (mesure honnête) émis PAR LE RUNNER : 1×/jour à l'heure UTC choisie, sans cron externe.
         if settings.strategy_digest_hour_utc >= 0:
             _u = dt.datetime.now(dt.timezone.utc)

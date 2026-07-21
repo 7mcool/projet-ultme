@@ -27,7 +27,7 @@ DEFAULT_HORIZON = 24        # bougies H4 ≈ 4 jours (durée de vie « swing » 
 
 
 def resolve_on_bars(direction: str, entry: float, sl: float, tp: float, bars: list,
-                    horizon: int = DEFAULT_HORIZON) -> dict:
+                    horizon: int = DEFAULT_HORIZON, post_bars: int | None = None) -> dict:
     """Résout UN setup à ordre limite sur les bougies POSTÉRIEURES au signal.
 
     Retourne {status, result_r, fill_ts, mfe_r, mae_r, post_sl_mfe_r} :
@@ -86,7 +86,14 @@ def resolve_on_bars(direction: str, entry: float, sl: float, tp: float, bars: li
         # AUDIT DES STOPS (cours) : ce que le prix a fait APRÈS le stop. On mesure sur les bougies
         # qui SUIVENT celle du stop, dans le même horizon. Aucune bougie après → None (rien mesuré,
         # surtout pas 0 : un 0 se lirait « le prix n'est jamais reparti », ce qu'on ignore).
+        # FENÊTRE BORNÉE (corrigé le 21/07). Sans borne, on mesurait l'excursion maximale sur TOUTE
+        # la série restante — jusqu'à 5 jours — et on obtenait des « +13,93R après le stop » qui ne
+        # veulent rien dire. La question des cours est « le stop était-il mal placé ? », c'est-à-dire
+        # « le prix est-il revenu chercher notre objectif PEU APRÈS ». Au-delà de quelques heures,
+        # ce n'est plus notre trade, c'est un autre marché.
         after = window[stop_idx + 1:]
+        if post_bars is not None and post_bars > 0:
+            after = after[:post_bars]
         if after:
             best = max((b.high - entry) if long else (entry - b.low) for b in after)
             out["post_sl_mfe_r"] = round(best / risk, 4)
@@ -137,6 +144,98 @@ async def run(storage: Storage | None = None, limit: int = 500, horizon: int = D
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     if counts:
         log.info("setups résolus : %s", counts)
+    return counts
+
+
+#: Unités de temps de l'AUDIT, de la plus FINE à la plus grossière.
+#: MESURÉ le 21/07 : en H4, l'audit ne peut rien voir — un stop touché à 13h20 n'a pas de bougie H4
+#: suivante avant 16h00, donc 0 mesure sur 22 stops (13 « pas encore », 9 sans bougies). Profondeurs
+#: réelles des exports : M1 = 5 h (trop court pour l'historique), M15 = 123 h, H1 = 543 h, H4 = 2168 h.
+#: M15 est le bon compromis : assez fin pour voir l'après-stop, assez profond pour rattraper 5 jours.
+AUDIT_TFS = ("M15", "H1", "H4")
+
+#: FENÊTRE d'observation après le stop, en heures. « Le stop était-il mal placé ? » se juge sur les
+#: heures qui suivent, pas sur la semaine : sans borne, on mesurait des +13,93R qui ne disent rien.
+AUDIT_POST_HOURS = 4.0
+
+#: Durée d'une bougie, en minutes, par unité de temps (pour convertir la fenêtre en nombre de bougies).
+_TF_MINUTES = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 60, "H4": 240, "D1": 1440}
+
+#: Statuts pour lesquels une mesure d'après-stop a un sens (le stop a effectivement été touché).
+_STATUTS_STOP = ("SL_HIT", "BOTH_HIT_SAME_BAR")
+
+
+def post_bars_for(tf: str, hours: float = AUDIT_POST_HOURS) -> int:
+    """Nombre de bougies couvrant `hours` sur cette unité de temps (au moins 1). PURE."""
+    minutes = _TF_MINUTES.get(str(tf).upper(), 240)
+    return max(1, int(round(hours * 60.0 / minutes)))
+
+
+async def audit_stops(storage: Storage | None = None, limit: int = 500,
+                      tfs: tuple = AUDIT_TFS) -> dict:
+    """PASSE D'AUDIT DES STOPS — remplit `post_sl_mfe_r` sur les stops déjà résolus.
+
+    C'est la boucle des cours : « Observez le déroulement des trades. Ont-ils touché le Stop Loss ?
+    Si oui, sont-ils bien placés ? » (DEEP_ALTI_PLANS_ACTION.md:262). Elle répond à la question
+    « notre stop a-t-il été chassé, ou était-ce une vraie invalidation ? » :
+      - post_sl_mfe_r ÉLEVÉ  → le prix est reparti dans notre sens après nous avoir sortis ;
+      - post_sl_mfe_r FAIBLE → le stop a protégé d'une poursuite du mouvement.
+
+    Elle NE re-résout rien : elle rejoue les mêmes bougies avec la même fonction pure, et n'écrit
+    qu'une seule colonne (`Storage.set_post_sl_mfe`). Un stop dont aucune bougie ne suit encore
+    reste NULL et sera repris au passage suivant — l'absence de mesure n'est jamais écrite comme 0.
+    """
+    if storage is None:
+        storage = Storage()
+        await storage.connect()
+    if storage.pool is None:
+        return {}
+    rows = await storage.pending_stop_audits(limit)
+    if not rows:
+        return {"a_auditer": 0}
+    bars_cache: dict[tuple, list] = {}
+    counts = {"a_auditer": len(rows), "mesures": 0, "pas_encore": 0,
+              "sans_bougies": 0, "issue_differente": 0}
+    for row in rows:
+        sym = row.get("symbol")
+        if not sym:
+            continue
+        sig = row.get("signal_dt")
+        sig_ms = int(sig.timestamp() * 1000) if sig is not None else 0
+        mesure = None
+        vu_des_bougies = False
+        rejeu_divergent = False
+        for tf in tfs:                            # de la plus FINE à la plus grossière
+            cle = (sym, tf)
+            if cle not in bars_cache:
+                bars_cache[cle] = read_bars(settings.crypto_bridge_dir, sym, tf)
+            future = [b for b in bars_cache[cle] if b.ts > sig_ms]
+            if not future:
+                continue
+            vu_des_bougies = True
+            # Horizon = toute la série disponible : l'audit ne DÉCIDE rien, il mesure. Le tronquer
+            # reviendrait à s'interdire de voir l'après-stop, qui est précisément l'objet.
+            r = resolve_on_bars(row["dir"], float(row["entry"]), float(row["sl"]),
+                                float(row["tp"]), future, horizon=len(future),
+                                post_bars=post_bars_for(tf))
+            if r.get("status") not in _STATUTS_STOP:
+                # Le rejeu sur une UT plus fine ne retrouve pas le stop enregistré : on n'écrit
+                # RIEN. Mesurer l'après-stop d'un stop qui n'a pas eu lieu n'aurait aucun sens.
+                counts["issue_differente"] += 1
+                rejeu_divergent = True
+                break
+            if r.get("post_sl_mfe_r") is not None:
+                mesure = r["post_sl_mfe_r"]
+                break
+        if mesure is None:
+            # `rejeu_divergent` est DÉJÀ compté : sans ce garde-fou la même ligne était comptée
+            # deux fois (issue_differente ET pas_encore), et les totaux ne bouclaient plus.
+            if not rejeu_divergent:
+                counts["pas_encore" if vu_des_bougies else "sans_bougies"] += 1
+            continue
+        if await storage.set_post_sl_mfe(int(row["id"]), mesure):
+            counts["mesures"] += 1
+    log.info("audit des stops : %s", counts)
     return counts
 
 

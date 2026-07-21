@@ -1,5 +1,40 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-21 (~15h30 UTC) : LA MANIPULATION N'EST PAS CE QUI NOUS TUE — et l'auto-audit des stops, cassé depuis toujours, est réparé.** (460 tests verts, 16 ordres intacts)
+> - **Sur NZDUSD, notre stop n'a PAS été chassé.** Après le stop à 0,58331, le prix est descendu
+>   **11,2 pips plus bas** (0,58219 = 0,70 ATR), n'est **jamais** revenu au prix d'entrée, et le TP
+>   n'a jamais été approché. **Un stop plus large aurait coûté 0,26R de plus.** Le système le confirme
+>   désormais tout seul : `post_sl_mfe_r = −0,99` sur ce setup.
+> - **✅ L'AUTO-AUDIT DES STOPS EXISTE ENFIN** — la boucle que les cours prescrivent (« *ont-ils touché
+>   le SL ? sont-ils bien placés ?* », `DEEP_ALTI_PLANS_ACTION.md:262`). Elle était **structurellement
+>   impossible** : `post_sl_mfe_r` = **0 sur 383**. Le résolveur ne peut le calculer qu'à l'instant où
+>   il détecte le stop — or à cet instant aucune bougie ne suit encore — et la ligne devient alors
+>   finale, donc verrouillée par les deux gardes anti-écrasement. **Passe dédiée** qui n'écrit **que
+>   cette colonne** (impossible de corrompre une résolution) → **32 stops sur 35 mesurés**.
+> - **Deux erreurs que j'ai faites et corrigées en route** : (1) l'audit en **H4** ne voyait rien (un
+>   stop à 13h20 n'a pas de bougie H4 avant 16h00) → cascade **M15 → H1 → H4** ; (2) sans borne, il
+>   mesurait l'excursion max sur **5 jours** et sortait des « **+13,93R après le stop** » qui ne
+>   veulent rien dire → **fenêtre de 4 h**, adaptée à l'unité de temps.
+> - **CE QUE LA MESURE DIT MAINTENANT** : sur 32 stops — **11 chassés** (le prix revient chercher
+>   l'objectif dans les 4 h), **9 retours partiels**, **12 vraies invalidations**.
+>   **Et la répartition est frappante : M15 → 10 chassés sur 23 (retour moyen +1,62R) ; H1 → 0 sur 7
+>   (retour moyen −0,66R).** La chasse est un phénomène **M15**, absent en H1.
+> - **La cause racine trouvée, et elle est dans les cours** : notre SL vaut **exactement 1,0000 ATR**
+>   — une distance **standard**, que `DEEP_GESTION_DU_RISQUE.md:300` interdit explicitement (« *le SL
+>   doit toujours être défini par rapport à la structure, jamais standardisé* »). Pourquoi ? La FVG
+>   faisait **0,4 pip = 2,5 % de l'ATR** : `find_fvg` n'a **aucun filtre de taille minimale**. Une
+>   zone de 0,4 pip n'est pas une zone, c'est un point — et son R minuscule fait passer n'importe
+>   quel mouvement normal pour une « chasse ».
+> - **Deux autres écarts vérifiés** : `swept_before_zone` teste **le bord de la zone**, jamais un
+>   equal low / plus-bas de session (le `swept=true` de NZDUSD ne voulait rien dire) ; et
+>   `_liquidity_ctx` ne regarde, pour un achat, que les pools **au-dessus** (côté objectif) — **zéro
+>   information côté risque**.
+> - **CE QUE JE N'AI PAS FAIT, ET POURQUOI** : élargir les stops (mesuré : +0,05 ATR → +3,33R mais
+>   **+0,50 ATR → −2,73R**, tout le gain venant de 2 trades) ; activer `fvg_needs_sweep` (`swept=False`
+>   fait **mieux** que `swept=True`) ; supprimer Ichimoku (il est **net positif +1,03R** là où
+>   `price_action` perd −5,37R — l'intuition désignait le mauvais coupable).
+
+
 > **>>> 2026-07-21 (~14h30 UTC) : LE NZDUSD PERDANT ÉTAIT L'EMPILEMENT, EN VRAI, LE JOUR MÊME.**
 > - **« NZDUSD −28,62 $, qu'est-ce qui n'a pas marché ? »** — Le trade lui-même était **conforme** :
 >   biais D1 **et** H4 haussiers (alignés), zone en **discount** (fib 0,315), liquidité **balayée**,
