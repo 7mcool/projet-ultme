@@ -32,6 +32,7 @@ from . import notify as notify_mod
 from . import ai as ai_mod
 from . import news as news_mod
 from . import pivots as pivots_mod
+from . import range_cours as range_cours_mod
 from . import range_engine as range_engine_mod
 from . import risk_guards as risk_guards_mod
 from . import signals_index as signals_index_mod
@@ -1227,6 +1228,32 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                 })
         except Exception as e:  # noqa: BLE001 — la mesure shadow ne doit JAMAIS tuer la boucle ni notifier
             log.warning("range shadow %s: %s", symbol, type(e).__name__)
+
+    # MOTEUR RANGE **FIDÈLE AUX COURS** en shadow (21/07) — tag=RANGE_COURS_SHADOW.
+    # L'ancien moteur ci-dessus place deux ordres aux bords en permanence, quel que soit l'endroit
+    # où se trouve le prix : ce n'est PAS la méthode. Les cours décrivent une séquence — borner le
+    # range, RENONCER au biais, attendre le prix À UNE BORNE, DESCENDRE d'unité de temps, constater
+    # le sweep PUIS la cassure de structure, viser l'EQUILIBRIUM. Ce moteur-là l'exécute, en
+    # observation, avec DEUX bras comparables (séquence complète / « sans biais ») parce que le
+    # corpus se contredit sur les bornes (SMC:331 contre DTP:513) et qu'aucune autorité ne tranche.
+    # L'ancien est CONSERVÉ : il sert de référence pour mesurer si la fidélité apporte quelque chose.
+    if settings.strategy_regime_shadow:
+        try:
+            _ltf = ltf or trigger_bars.get("M15") or h4
+            for rc in range_cours_mod.setups_range_cours(ins, d1, d1, _ltf, ltf_tf="M15"):
+                await storage.insert_setup({
+                    "setup_id": rc.zone_id, "signal_dt": None, "symbol": rc.symbol,
+                    "instrument_class": rc.instrument_class, "zone_id": rc.zone_id, "tf": rc.tf,
+                    "kind": rc.kind, "side": rc.side, "dir": rc.direction, "bias_d1": rc.bias_d1,
+                    "bias_h4": rc.bias_h4, "pd_side": rc.pd_side, "fib_pos": rc.fib_pos,
+                    "swept": rc.swept, "entry": rc.entry, "sl": rc.sl, "tp": rc.tp, "rr": rc.rr,
+                    "atr": rc.atr, "risk_pct": rc.risk_pct, "confirm_mode": rc.confirm_mode,
+                    "confirm_score": rc.confirm_score, "guard_reason": rc.guard_reason,
+                    "fingerprint": rc.fingerprint, "tag": rc.tag,
+                    "shadow": json.dumps(rc.meta, ensure_ascii=False),
+                })
+        except Exception as e:  # noqa: BLE001 — observation : jamais fatale, jamais notifiée
+            log.warning("range cours shadow %s: %s", symbol, type(e).__name__)
 
     # ZONES D1 en SHADOW SILENCIEUX (option approuvée 20/07 — top-down étendu vers le HAUT,
     # fidèle aux cours + règle d'or) : cartographie sur bougies D1 (tag=D1_ZONE_SHADOW),
