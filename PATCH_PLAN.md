@@ -1,5 +1,26 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-22 (~15h50 UTC) : COUVERTURE — EURUSD & USDJPY armés (« on suit le 4h ») + Phase A/B/C déployée.**
+> - **Ta remarque « normalement 16×2 ou 16×3 ordres » → la vraie cause n'était PAS le cap.** 10 des 16
+>   actifs étaient muets faute de **biais directionnel D1→H4** : 5 en **conflit 4h/Jour** (règle des
+>   cours, edge mesuré CONTRA PF 0.705 — on NE touche PAS), 4 avec **Jour en range**, 1 (NZDUSD) qui
+>   attend juste une zone.
+> - **Corrigé : les 4 « Jour en range » ne sont plus muets par MON choix.** Le code l'avouait
+>   (`bias.py` : *« écarter un actif parce que le Jour est en range n'est enseigné nulle part »*). On
+>   **arme maintenant en suivant le 4h** (ta méthode : *« si D1 range, on suit les TF inférieures »*).
+>   → **EURUSD** (4h short) et **USDJPY** (4h long) tradent enfin. **US500 & AUS200 restent muets** :
+>   leur 4h est AUSSI en range, aucune direction à suivre (il faudrait le moteur range W1 — à part).
+>   Sur démo (Zone 1), marqué `engine=h4_only_armed` → mesuré. Réglable : `strategy_h4_only_arm=false`.
+> - **NZDUSD : pas un bug.** Il avait produit un setup valide bloqué par le halt « 3 pertes » (13h54) ;
+>   depuis la reprise, sa zone n'est plus valide et il attend. Rien à réparer — je te le dis franchement.
+> - **Phase A/B/C (session parallèle) déployée**, sur ta décision : Phase A (conformité ledger, caps
+>   charte, **veto OF ON** — tu l'as décidé explicitement), Phase B (4 filtres shadow, zéro blocage),
+>   Phase C (SL variable + CHoCH intrazone en shadow). Le preset `.set` (NewsSizing/AICanIncrease=false)
+>   est déployé mais **prend effet au prochain re-init de l'EA** (pas de rechargement à chaud = 0 ordre
+>   dérangé).
+> - **⚠️ Ta règle absolue tenue : 8 ordres avant = 8 survivants, + 2 nouveaux (EURUSD, USDJPY) = 10.**
+>   Le veto OF ne peut qu'empêcher une NOUVELLE pose (jamais annuler). Suite de tests **527 verte**.
+>
 > **>>> 2026-07-22 (~14h25 UTC) : CAP « 1 SEULE IDÉE PAR ACTIF+SENS » ACTIVÉ (ta décision : cap dur) — anti-empilement.**
 > - **Ce que ça fait, en clair** : sur un même actif, dans le même sens, on n'arme plus qu'**UNE
 >   seule idée**. Le **plus haut horizon gagne** (H4 avant H1 avant M15). Le jumeau A/B d'une même
