@@ -12,7 +12,9 @@ import tempfile
 PG_CONTAINER = os.environ.get("PG_CONTAINER", "trading-pg-db-1")
 MT5_CONTAINER = os.environ.get("TC_TARGET_CONTAINER", os.environ.get("MT5_CONTAINER", "metatrader-5-umed-mt5-1"))
 COMMON = os.environ.get(
-    "MT5_COMMON_DIR",
+    # 22/07 : ce script lit via `docker exec` (chemin vu du CONTENEUR) → MT5_COMMON_DIR_CONTAINER,
+    # distinct de MT5_COMMON_DIR_HOST utilisé par les scripts qui lisent le volume depuis l'hôte.
+    "MT5_COMMON_DIR_CONTAINER",
     "/config/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files",
 )
 

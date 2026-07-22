@@ -135,7 +135,7 @@ echo "[$(date -u +%FT%TZ)] $ok/$n symboles inseres (+${#TV_CTX[@]} contexte)" >>
 # cartographie ici ? Jusqu'a aujourd'hui, ajouter un symbole au live le laissait DEFINITIVEMENT
 # sans note TradingView, sans que rien ne le signale. On compare donc, a chaque passage, les
 # symboles reellement suivis (fichiers de bougies H4 + index des signaux) aux cles du mapping.
-COMMON_HOST="${MT5_COMMON_DIR:-/var/lib/docker/volumes/metatrader-5-umed_mt5-config/_data/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files}"
+COMMON_HOST="${MT5_COMMON_DIR_HOST:-/var/lib/docker/volumes/metatrader-5-umed_mt5-config/_data/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files}"
 TV_IGNORE_SYMBOLS="${TV_IGNORE_SYMBOLS:-DXY}"
 
 TV_UNIVERSE_MAX_AGE_D="${TV_UNIVERSE_MAX_AGE_D:-7}"

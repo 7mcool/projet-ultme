@@ -7,7 +7,9 @@ from tc_scoring import score_tc_record, score_fields, local_time_label
 
 
 COMMON = os.environ.get(
-    "MT5_COMMON_DIR",
+    # 22/07 : lit via docker exec / dans le conteneur (chemin CONTENEUR) → MT5_COMMON_DIR_CONTAINER,
+    # distinct de MT5_COMMON_DIR_HOST (scripts qui lisent le volume depuis l'hôte).
+    "MT5_COMMON_DIR_CONTAINER",
     "/config/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files",
 )
 MAX_PUBLISHED_HOURS = float(os.environ.get("TC_MAX_PUBLISHED_HOURS", "12"))

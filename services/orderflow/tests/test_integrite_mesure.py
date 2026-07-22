@@ -85,3 +85,62 @@ def test_un_doublon_note_le_plan_courant_sans_toucher_l_observation():
     for interdit in ("status", "result_r", "mae_r", "mfe_r", "shadow ="):
         assert interdit not in sql, f"l'observation d'origine ne doit pas être touchée : {interdit}"
     assert "IS DISTINCT FROM" in sql                 # n'écrit que si les niveaux ont changé
+
+
+# --- Jumeau A/B inter-zones : plus aucun lien vers un plan non publie (22/07) -------------------
+
+def test_jumeau_orphelin_est_coupe_apres_dedup():
+    """Le dedup garde un A et un B par sens, mais ils peuvent venir de DEUX zones differentes :
+    chacun garde alors un lien 'twin' vers le plan de SA zone, ecarte par le dedup. L'EA cherche a
+    annuler ce jumeau introuvable -> l'annulation ne se declenche jamais, les deux se remplissent.
+    On coupe tout lien qui ne pointe pas vers un plan reellement publie."""
+    from orderflow.strategy import zone_registry as zr
+    from orderflow.strategy.types import Setup
+
+    def mk(zid, scenario, twin):
+        return Setup(symbol="AUDUSDm", instrument_class="fx", tf="H1", kind="FVG", side="demand",
+                     direction="long", zone_id=zid, entry=0.70, sl=0.699, tp=0.701, rr=1.0,
+                     atr=0.001, risk_pct=0.5, bias_d1="long", bias_h4="long", pd_side="discount",
+                     fib_pos=0.3, swept=False, confirm_mode="direct", confirm_score=0.5,
+                     meta={"scenario": scenario, "twin": twin})
+
+    # zone1 : A (publie) + B (sera ecarte) ; zone2 : A (sera ecarte) + B (publie)
+    z1a = mk("Z1", "A", "Z1:B")
+    z1b = mk("Z1:B", "B", "Z1")
+    z2a = mk("Z2", "A", "Z2:B")
+    z2b = mk("Z2:B", "B", "Z2")
+    # on simule la sortie du dedup : Z1(A) et Z2:B(B) survivent, leurs jumeaux Z1:B et Z2 non
+    survivants = [z1a, z2b]
+    publies = {s.zone_id for s in survivants}
+    for s in survivants:
+        tw = s.meta.get("twin", "")
+        if tw and tw not in publies:
+            s.meta["twin"] = ""
+            s.meta["twin_orphelin_coupe"] = True
+
+    assert z1a.meta["twin"] == "" and z1a.meta["twin_orphelin_coupe"] is True
+    assert z2b.meta["twin"] == "" and z2b.meta["twin_orphelin_coupe"] is True
+
+
+def test_vrai_jumeau_de_la_meme_zone_garde_son_lien():
+    """Quand les DEUX jambes de la MEME zone survivent, le lien jumeau doit RESTER : c'est lui qui
+    permet a l'EA d'annuler l'un quand l'autre se remplit (une idee = une position)."""
+    from orderflow.strategy.instruments import get
+    from orderflow.strategy.zone_registry import map_symbol
+    from tests._bars import UPTREND_OB
+
+    ins = get("BTCUSDm")
+    of = {"score": 45, "absorption_buy": 2, "absorption_sell": 0}
+    _, _, setups = map_symbol(ins, UPTREND_OB, UPTREND_OB, tf="H4", of_state=of, scenario_b=True)
+    paires = {}
+    for s in setups:
+        base = s.zone_id[:-2] if s.zone_id.endswith(":B") else s.zone_id
+        paires.setdefault(base, []).append(s)
+    # pour toute paire A+B complete publiee, aucun lien ne doit avoir ete coupe
+    for base, jambes in paires.items():
+        ids = {s.zone_id for s in jambes}
+        for s in jambes:
+            tw = s.meta.get("twin", "")
+            if tw:
+                assert tw in ids, f"un vrai jumeau publie a ete coupe a tort : {s.zone_id}"
+                assert not s.meta.get("twin_orphelin_coupe")

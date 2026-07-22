@@ -80,7 +80,11 @@ _load_env_file(os.environ.get(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "monitor.env")))
 
 COMMON_DIR = os.environ.get(
-    "MT5_COMMON_DIR",
+    # 22/07 : nom DISTINCT par contexte. Ce script lit les fichiers depuis l'HÔTE (chemin du volume
+    # docker) → MT5_COMMON_DIR_HOST. Les scripts qui lisent via `docker exec` utilisent, eux,
+    # MT5_COMMON_DIR_CONTAINER. Une seule variable partagée était une mine : la définir globalement
+    # aurait donné à un des deux groupes un chemin inexistant, en silence.
+    "MT5_COMMON_DIR_HOST",
     "/var/lib/docker/volumes/metatrader-5-umed_mt5-config/_data/.wine/drive_c/users/abc"
     "/AppData/Roaming/MetaQuotes/Terminal/Common/Files",
 )

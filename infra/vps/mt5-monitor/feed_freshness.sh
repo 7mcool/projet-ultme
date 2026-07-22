@@ -29,7 +29,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=/dev/null
 . "$DIR/alert_lib.sh"
 
-COMMON="${MT5_COMMON_DIR:-/var/lib/docker/volumes/metatrader-5-umed_mt5-config/_data/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files}"
+COMMON="${MT5_COMMON_DIR_HOST:-/var/lib/docker/volumes/metatrader-5-umed_mt5-config/_data/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files}"
 NEWS_REFRESH_CMD="${NEWS_REFRESH_CMD:-/opt/orderflow/refresh_news_cal.sh}"
 
 # Seuils de peremption, en secondes (surchargeables dans monitor.env).

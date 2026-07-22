@@ -707,4 +707,22 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         seen_id.add(s.zone_id)
         seen_key.add(key)
         uniq.append(s)
+
+    # JUMEAUX ORPHELINS (22/07) — bug d'exécution corrigé.
+    # Le dedup garde UN A et UN B par sens, mais ils peuvent venir de DEUX ZONES DIFFÉRENTES :
+    # le A de la zone 1 (twin → zone1:B) survit, le B de la zone 2 (twin → zone2:A) survit, et
+    # leurs jumeaux respectifs (zone1:B, zone2:A) sont écartés par le dedup. Résultat : deux idées
+    # DIFFÉRENTES, chacune à demi-risque, portant un lien « jumeau » vers un plan JAMAIS publié.
+    # L'EA cherche à annuler ce jumeau quand l'autre se remplit (OmniZoneExec.mqh:1048), ne le
+    # trouve pas → l'annulation ne se déclenche jamais, et les deux peuvent se remplir.
+    # On COUPE tout lien jumeau qui ne pointe pas vers un plan RÉELLEMENT publié : un setup dont le
+    # jumeau a disparu redevient un plan autonome propre (twin vide), et l'EA ne court plus après un
+    # fantôme. Il garde son demi-risque — c'est CONSERVATEUR (sous-risqué, jamais sur-risqué) : on
+    # ne restaure pas le plein risque à chaud sur du code d'exécution, on sécurise d'abord.
+    publies = {s.zone_id for s in uniq}
+    for s in uniq:
+        tw = (s.meta or {}).get("twin", "")
+        if tw and tw not in publies:
+            s.meta["twin"] = ""
+            s.meta["twin_orphelin_coupe"] = True     # tracé pour la mesure : combien de fois ça arrive
     return bias, kept, uniq

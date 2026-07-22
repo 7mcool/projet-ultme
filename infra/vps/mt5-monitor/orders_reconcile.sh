@@ -23,7 +23,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=/dev/null
 . "$DIR/alert_lib.sh"
 
-COMMON="${MT5_COMMON_DIR:-/var/lib/docker/volumes/metatrader-5-umed_mt5-config/_data/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files}"
+COMMON="${MT5_COMMON_DIR_HOST:-/var/lib/docker/volumes/metatrader-5-umed_mt5-config/_data/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files}"
 POS_MAX_AGE_S="${RECONCILE_POS_MAX_AGE_S:-300}"
 GRACE_S="${RECONCILE_GRACE_S:-600}"          # une zone toute fraiche a le droit de n'avoir pas encore d'ordre
 PRICE_TOL="${RECONCILE_PRICE_TOL:-0.0005}"   # tolerance relative sur le prix d'entree

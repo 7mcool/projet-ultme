@@ -11,7 +11,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRAPER_CONTAINER="${TC_SCRAPER_CONTAINER:-tc-scraper}"
 SCRAPER_SCRIPT="${TC_SCRAPER_SCRIPT:-/data/tc_signals.py}"
 TARGET_CONTAINER="${TC_TARGET_CONTAINER:-metatrader-5-umed-mt5-1}"
-TARGET_COMMON_DIR="${MT5_COMMON_DIR:-/config/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files}"
+TARGET_COMMON_DIR="${MT5_COMMON_DIR_CONTAINER:-/config/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files}"
 TC_OUT_DIR="${TC_OUT_DIR:-/data/out}"
 docker exec \
   -e TC_PROFILE="${TC_PROFILE:-/data/tc_profile}" \

@@ -17,7 +17,7 @@ esac
 
 PG_CONTAINER="${PG_CONTAINER:-trading-pg-db-1}"
 MT5_CONTAINER="${TC_TARGET_CONTAINER:-metatrader-5-umed-mt5-1}"
-COMMON="${MT5_COMMON_DIR:-/config/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files}"
+COMMON="${MT5_COMMON_DIR_CONTAINER:-/config/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files}"
 EVENT_LOG="${CRON_EVENT_LOG:-/var/log/mt5-cron-events.log}"
 DATE="$(date -u '+%Y-%m-%d %H:%M UTC')"
 NOW="$(date +%s)"
