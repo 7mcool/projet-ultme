@@ -927,9 +927,16 @@ def _annoter_plafond_shadow(symbol: str, setups: list) -> None:
         s.meta["cap_ss_seuil_pct"] = seuil
         s.meta["cap_ss_deja_ouvert_pct"] = round(deja.get(sens, 0.0), 4)
         s.meta["cap_ss_cumul_pct"] = round(cumul[sens], 4)
-        # « Ce setup aurait-il été refusé par un plafond 0,50 % par actif+sens ? » — observation pure.
-        s.meta["cap_ss_aurait_refuse"] = bool(avant + risque > seuil)
+        # « Ce setup dépasse-t-il le plafond 0,50 % par actif+sens ? »
+        depasse = bool(avant + risque > seuil)
+        s.meta["cap_ss_aurait_refuse"] = depasse
         s.meta["cap_ss_depassement_pct"] = round(max(0.0, avant + risque - seuil), 4)
+        # ACTIVÉ (22/07) : quand l'utilisateur a demandé « fais ce que les cours disent », le cap
+        # passe de l'annotation au BLOCAGE. `cap_ss_block` est lu par _appliquer_gardes → guard_reason
+        # SOUPLE : retient la NOUVELLE pose au-delà du seuil, n'annule jamais un ordre déjà posé.
+        # Si le flag est OFF, on reste en simple observation (rien n'est retenu).
+        s.meta["cap_ss_block"] = bool(
+            depasse and getattr(settings, "strategy_cap_symbole_sens_enforce", False))
 
 
 def _symbols() -> list[str]:
@@ -1160,7 +1167,11 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             # DEEP_STRATEGIE_RENTABLE.md:208). Je l'avais inventée après l'incident USDCHF.
             # Elle reste ANNOTÉE (meta['loss_pause']) pour rester MESURABLE — la charte impose
             # l'observation avant toute porte dure — mais elle ne passe plus par `guard_reason`.
+            # CAP ACTIF+SENS (22/07) : blocage SOUPLE ajouté au canal unique. Un ordre déjà posé
+            # survit (feeds le classe en block_soft) ; seule une NOUVELLE pose corrélée est retenue.
+            cap = "CAP_ACTIF_SENS" if (s.meta or {}).get("cap_ss_block") else ""
             s.guard_reason = (block_reason
+                              or cap
                               or (s.meta or {}).get("horizon_guard", ""))
             # LOT 2 : on distingue « ce plan est mort » (dur → l'EA annule) de « le compte n'a pas la
             # place d'en ouvrir un de plus » (souple → l'ordre déjà posé SURVIT). La raison reste
@@ -1177,9 +1188,6 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             )
 
     _appliquer_gardes(setups)
-    # Observation du plafond « risque par actif ET par sens » — annote, ne retient rien (cf. sa
-    # docstring : décision utilisateur du 21/07 = mesurer avant d'envisager une porte).
-    _annoter_plafond_shadow(symbol, setups)
     # STABILITÉ DES ORDRES (anti-churn) : on met en cache chaque setup armé, et on écrit le POI depuis l'UNION
     # = setups du tour + setups cachés encore ACTIFS dans le cycle de vie (dans `state`) mais absents ce tour
     # (confirmation order-flow qui clignote). Ainsi l'ordre reste posé tant que le signal vit → plus de re-pose.
@@ -1228,10 +1236,14 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         # RIEN — c'est précisément ce que l'anti-churn protège (confirmation qui clignote), et un
         # ordre en attente ne doit jamais être annulé sans raison dure.
         and not _zone_morte(statut_zone, zid)]
+    # CAP « risque cumulé par actif ET par sens » sur l'ENSEMBLE PUBLIÉ (tour + cache) : c'est ici,
+    # sur poi_setups, qu'il faut le calculer — sinon un setup du cache pourrait s'empiler avec un
+    # setup du tour sans être vu. Il annote, et pose cap_ss_block quand le flag d'enforce est actif.
+    _annoter_plafond_shadow(symbol, poi_setups)
     # Les setups repris du CACHE n'ont pas traversé le calcul ci-dessus : sans cette ligne, ils
     # partent au feed avec la raison de blocage qu'ils portaient au moment de leur mise en cache
     # (potentiellement d'il y a des heures, voire d'avant un redémarrage — le cache est persisté).
-    # Le feed doit décrire MAINTENANT.
+    # Le feed doit décrire MAINTENANT. (Vient APRÈS le cap pour lire cap_ss_block.)
     _appliquer_gardes(poi_setups)
     # ARMEMENT : le juge passe AVANT la sélection du feed. Une brique rétrogradée sort des candidats
     # (elle ne pilotera aucun ordre) mais reste dans poi_setups — donc toujours persistée, indexée,

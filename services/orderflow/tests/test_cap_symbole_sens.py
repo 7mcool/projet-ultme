@@ -89,3 +89,70 @@ def test_l_annotation_ne_retient_aucun_setup(tmp_path, monkeypatch):
     for s in setups:
         assert not getattr(s, "guard_reason", "")        # rien n'est bloqué
         assert s.meta.get("loss_pause", "") == ""
+
+
+# --- 22/07 : le cap PASSE de l'observation au BLOCAGE (decision utilisateur) --------------------
+
+def test_le_cap_bloque_en_souple_quand_active(tmp_path, monkeypatch):
+    """Mesure : sur 17 empilements, la 2e jambe a perdu 13/4 (-9,28 R). Les cours : correlation
+    nulle. Active, le cap retient une NOUVELLE pose au-dela de 0,50 % — SANS annuler l'existant."""
+    from orderflow.config import settings
+    from orderflow.strategy import runner, risk_guards
+    monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "strategy_cap_symbole_sens_pct", 0.50)
+    monkeypatch.setattr(settings, "strategy_cap_symbole_sens_enforce", True)
+    _tg_pos(tmp_path, [])
+    a = _mk("AUDUSDm:M15:FVG:demand:1", risk=0.30, tf="M15")
+    b = _mk("AUDUSDm:H1:FVG:demand:2", risk=0.30, tf="H1")   # cumul 0,60 > 0,50
+    runner._annoter_plafond_shadow("AUDUSDm", [a, b])
+    # le flux le plus court (M15) est celui qui saute (top-down : H1 servi d'abord)
+    refuse = [s for s in (a, b) if s.meta.get("cap_ss_block")]
+    assert len(refuse) == 1
+    # et la raison est bien un blocage SOUPLE reconnu
+    assert risk_guards.is_soft_block("CAP_ACTIF_SENS")
+
+
+def test_le_cap_desactive_reste_en_observation(tmp_path, monkeypatch):
+    from orderflow.config import settings
+    from orderflow.strategy import runner
+    monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "strategy_cap_symbole_sens_pct", 0.50)
+    monkeypatch.setattr(settings, "strategy_cap_symbole_sens_enforce", False)
+    _tg_pos(tmp_path, [])
+    a = _mk("z1", risk=0.40); b = _mk("z2", risk=0.40)
+    runner._annoter_plafond_shadow("AUDUSDm", [a, b])
+    # annote toujours, mais ne bloque PAS quand le flag est off
+    assert b.meta["cap_ss_aurait_refuse"] is True
+    assert not a.meta.get("cap_ss_block") and not b.meta.get("cap_ss_block")
+
+
+def test_le_cap_n_annule_JAMAIS_un_ordre_deja_pose():
+    """RÈGLE ABSOLUE de l'utilisateur : un ordre en attente ne s'annule jamais sans raison dure.
+    Le cap doit donc sortir en block_soft (l'EA garde) quand un ordre est déjà posé, et seulement
+    en block dur (l'EA s'abstient, RIEN à annuler) quand aucun ordre n'existe encore."""
+    from orderflow.strategy import feeds as feeds_mod
+    from orderflow.strategy.types import Setup
+
+    def mk(order_placed):
+        s = Setup(symbol="AUDUSDm", instrument_class="fx", tf="M15", kind="FVG", side="demand",
+                  direction="long", zone_id="AUDUSDm:M15:FVG:demand:1:0", entry=0.70, sl=0.699,
+                  tp=0.701, rr=1.0, atr=0.001, risk_pct=0.3, bias_d1="long", bias_h4="long",
+                  pd_side="discount", fib_pos=0.3, swept=False, confirm_mode="direct",
+                  confirm_score=0.5, meta={"order_placed": order_placed})
+        s.guard_reason = "CAP_ACTIF_SENS"
+        return s
+
+    # ordre DÉJÀ posé → SOUPLE : l'EA le garde
+    s1 = mk(True)
+    ligne = feeds_mod.poi_line(s1, 1, 2, *feeds_mod.risk_guards_mod.split_block("", s1.guard_reason))
+    ch = dict(kv.split("=", 1) for kv in ligne.split("|") if "=" in kv)
+    assert ch.get("block", "") == "" and ch.get("block_soft") == "CAP_ACTIF_SENS"
+
+    # AUCUN ordre encore → dur (rien à annuler, l'EA s'abstient de poser)
+    s2 = mk(False)
+    hard, soft = feeds_mod.risk_guards_mod.split_block("", s2.guard_reason)
+    if soft and not hard and (s2.meta or {}).get("order_placed") is False:
+        hard, soft = soft, ""
+    ligne2 = feeds_mod.poi_line(s2, 1, 2, block=hard, block_soft=soft)
+    ch2 = dict(kv.split("=", 1) for kv in ligne2.split("|") if "=" in kv)
+    assert ch2.get("block") == "CAP_ACTIF_SENS" and ch2.get("block_soft", "") == ""

@@ -169,6 +169,16 @@ class Settings(BaseSettings):
     # Décision utilisateur du 21/07 : MESURER D'ABORD. Ce seuil ne sert qu'à annoter ce qu'un
     # plafond AURAIT refusé — aucun setup n'est retenu, aucun ordre n'est touché.
     strategy_cap_symbole_sens_pct: float = 0.50   # % d'équité ; 0 = pas d'annotation.
+    # ACTIVÉ le 22/07 sur décision utilisateur (« fait ce que les cours disent »). Mesuré : sur 17
+    # empilements réels, la 2e jambe a perdu 13 fois / gagné 4 (−9,28 R évités), et 10/17 étaient
+    # CORRÉLÉS (gagnent/perdent ensemble = un seul pari doublé). Les cours : « préférer des positions
+    # à CORRÉLATION NULLE », jamais deux fois le même pari (DEEP_SMART_MONEY_CONCEPTS.md:540-542).
+    # Blocage SOUPLE : retient une NOUVELLE pose au-delà du seuil, n'annule JAMAIS un ordre déjà posé.
+    # ⚠️ 22/07 : remis à False après découverte d'un conflit — à 0,50 %, il bloque un simple setup H4
+    # (1,0 % à lui seul) et TUE les 3 horizons (H1+M15 refusés dès le H4 armé sur un actif trendant).
+    # « Ne jamais le même pari » = max 1 ordre par actif+sens, ce qui contredit les 3 horizons voulus.
+    # Décision de méthode à trancher par l'utilisateur avant activation (cf. PATCH_PLAN).
+    strategy_cap_symbole_sens_enforce: bool = False
 
     # --- FENÊTRE D'OBSERVATION « juste après une perte » (par instrument) — AUCUNE RETENUE ---
     # HISTOIRE (21/07) : j'en avais fait une PORTE (60 min, 4 h après 2 pertes) après l'incident

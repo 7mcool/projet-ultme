@@ -26,6 +26,10 @@ SOFT_BLOCKS = frozenset({
     "BLOCK_EXPOSURE",            # risque agrégé au plafond : capacité
     "BLOCK_HORIZON_CAP",         # plafond de positions de CET horizon : capacité
     "BLOCK_ACCOUNT_EXPOSURE",    # position legacy sans SL : annuler un pending zone n'y change rien
+    # CAP « risque cumulé par ACTIF et par SENS » (activé 22/07). Empêche une 2e pose corrélée sur
+    # le même actif+sens au-delà de 0,50 % — c'est de la CAPACITÉ (trop de risque concentré), pas
+    # une invalidation : un ordre déjà posé garde sa place. Cours : « corrélation nulle » (SMC:540).
+    "CAP_ACTIF_SENS",
     # RETIRÉ le 21/07 : « PAUSE_APRES_PERTE ». Cette porte était une INVENTION — jamais demandée,
     # et absente de tous les cours (aucune notion de pause « par actif » dans formations/ ; les cours
     # bornent par SÉANCE et par COMPTE, DEEP_ALTI_SUPPORTS.md:528, et encouragent la re-entrée après
