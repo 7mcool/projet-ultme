@@ -896,47 +896,58 @@ def _zone_morte(statut_zone: dict, zone_id: str) -> bool:
     return statut_zone.get(base, "") in ZONE_STATUTS_MORTS
 
 
-def _annoter_plafond_shadow(symbol: str, setups: list) -> None:
-    """OBSERVATION du plafond « risque cumulé par actif ET par sens » — NE BLOQUE RIEN.
+def _base_idee(zone_id: str) -> str:
+    """Base d'IDÉE d'un setup : le zone_id sans le suffixe ':B'. Le jumeau A (repli) et B (cassure)
+    d'une MÊME zone partagent donc la même base → ils comptent pour UNE seule idée, jamais deux."""
+    z = str(zone_id or "")
+    return z[:-2] if z.endswith(":B") else z
 
-    POURQUOI (21/07) : le vrai empilement n'est pas le jumeau A/B (qui partage son risque), c'est
-    DEUX IDÉES DIFFÉRENTES sur le même actif, même sens, horizons différents, chacune à taille
-    pleine. Vu en direct : AUDUSD long M15 (0,2740 %) + H1 (0,4196 %) ouverts la MÊME MINUTE =
-    0,6936 % sur un seul actif, net −13,67 $.
-    Les cours ne chiffrent AUCUN plafond de positions simultanées — ils disent seulement de
-    « préférer des actifs à corrélation nulle » (DEEP_SMART_MONEY_CONCEPTS.md:540-542). Poser une
-    porte serait donc inventer une règle : décision de l'utilisateur = MESURER D'ABORD.
-    On annote donc ce que le plafond AURAIT changé, sans rien empêcher, pour pouvoir trancher
-    sur des chiffres dans quelques semaines."""
-    seuil = float(getattr(settings, "strategy_cap_symbole_sens_pct", 0.50) or 0.0)
-    if seuil <= 0 or not setups:
+
+def _annoter_plafond_shadow(symbol: str, setups: list) -> None:
+    """CAP « UNE seule idée par ACTIF et par SENS » — décision utilisateur du 22/07 (les cours d'abord).
+
+    POURQUOI : le vrai empilement, ce sont DEUX IDÉES DIFFÉRENTES (zones/horizons distincts) sur le
+    même actif dans le même sens, qui se remplissent ensemble et gagnent/perdent ENSEMBLE — un seul
+    pari doublé. Mesuré : sur 17 empilements, la 2e jambe a perdu 13 fois / gagné 4 (−9,28 R), et
+    10/17 étaient corrélés. Les cours : « jamais deux fois le même pari, préférer la corrélation
+    nulle » (DEEP_SMART_MONEY_CONCEPTS.md:540-542) ; « même risque par position » (GESTION:431).
+
+    RÈGLE, appliquée en top-down (l'horizon le PLUS HAUT est servi le premier, jamais l'inverse) :
+    on n'ARME qu'UNE idée par (actif, sens). S'il y a déjà une POSITION ouverte sur ce sens, ou une
+    AUTRE idée déjà armée ce tour, le setup est retenu (`cap_ss_block`). Le jumeau A/B d'une même
+    zone = une seule idée (même base) → il n'est jamais bloqué par lui-même.
+
+    Un seuil de % ne convient PAS ici : un simple setup H4 vaut déjà 1,0 %, il sauterait un cap à
+    0,50 %. Le bon critère est un COMPTE d'idées, pas un montant.
+
+    Blocage SOUPLE (via guard_reason → CAP_ACTIF_SENS) : retient une NOUVELLE pose, n'annule JAMAIS
+    un ordre déjà posé. Le risque cumulé reste annoté à titre de mesure. `enforce=False` → simple
+    observation, rien n'est retenu (les 3 horizons continuent d'armer)."""
+    if not setups:
         return
-    deja = _risque_ouvert_par_sens(symbol)
+    enforce = bool(getattr(settings, "strategy_cap_symbole_sens_enforce", False))
+    deja = _risque_ouvert_par_sens(symbol)                 # risque des POSITIONS ouvertes, par sens
     cumul = dict(deja)
-    # ORDRE DE PRIORITÉ = celui des cours : top-down. L'unité de temps SUPÉRIEURE sert la première,
-    # donc c'est le flux le plus court qui serait refusé en cas de dépassement — jamais l'inverse.
-    # (Second critère : le zone_id, pour que la mesure soit strictement reproductible.)
+    idees_armees: dict[str, set[str]] = {"long": set(), "short": set()}
     rang = {"H4": 0, "H1": 1, "M15": 2}
     for s in sorted(setups, key=lambda x: (rang.get(str(x.tf).upper(), 9), str(x.zone_id))):
         sens = "long" if str(s.direction) == "long" else "short"
-        avant = cumul.get(sens, 0.0)
-        risque = float(getattr(s, "risk_pct", 0.0) or 0.0)
-        cumul[sens] = avant + risque
+        base = _base_idee(s.zone_id)
         if getattr(s, "meta", None) is None:
             s.meta = {}
-        s.meta["cap_ss_seuil_pct"] = seuil
+        # --- annotation de mesure (risque cumulé), inchangée ---
+        risque = float(getattr(s, "risk_pct", 0.0) or 0.0)
+        cumul[sens] = cumul.get(sens, 0.0) + risque
         s.meta["cap_ss_deja_ouvert_pct"] = round(deja.get(sens, 0.0), 4)
         s.meta["cap_ss_cumul_pct"] = round(cumul[sens], 4)
-        # « Ce setup dépasse-t-il le plafond 0,50 % par actif+sens ? »
-        depasse = bool(avant + risque > seuil)
-        s.meta["cap_ss_aurait_refuse"] = depasse
-        s.meta["cap_ss_depassement_pct"] = round(max(0.0, avant + risque - seuil), 4)
-        # ACTIVÉ (22/07) : quand l'utilisateur a demandé « fais ce que les cours disent », le cap
-        # passe de l'annotation au BLOCAGE. `cap_ss_block` est lu par _appliquer_gardes → guard_reason
-        # SOUPLE : retient la NOUVELLE pose au-delà du seuil, n'annule jamais un ordre déjà posé.
-        # Si le flag est OFF, on reste en simple observation (rien n'est retenu).
-        s.meta["cap_ss_block"] = bool(
-            depasse and getattr(settings, "strategy_cap_symbole_sens_enforce", False))
+        # --- règle « une idée par actif+sens » ---
+        deja_position = deja.get(sens, 0.0) > 1e-9         # une position est déjà ouverte sur ce sens
+        autre_idee = bool(idees_armees[sens] and base not in idees_armees[sens])
+        refuse = deja_position or autre_idee
+        s.meta["cap_ss_aurait_refuse"] = bool(refuse)
+        s.meta["cap_ss_block"] = bool(enforce and refuse)
+        if not refuse:
+            idees_armees[sens].add(base)                   # cette idée occupe désormais la place
 
 
 def _symbols() -> list[str]:

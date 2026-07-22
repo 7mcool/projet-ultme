@@ -77,10 +77,13 @@ def test_apres_une_perte_les_setups_sont_annotes_mais_jamais_retenus(monkeypatch
 
 
 def test_le_feed_ne_porte_plus_aucun_blocage_apres_une_perte(tmp_path, monkeypatch):
-    """Bout en bout : après un stop touché, l'actif repart normalement au feed, sans blocage."""
+    """Bout en bout : après un stop touché, l'actif repart normalement au feed, sans blocage.
+    (Cap actif+sens désactivé ici pour ISOLER le comportement pause-après-perte : sinon le cap
+    « une idée par actif+sens » bloque légitimement les horizons courts et masquerait le test.)"""
     _reset(monkeypatch)
     now = time.time()
     monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "strategy_cap_symbole_sens_enforce", False)
     for tf in ("D1", "H4", "H1", "M15"):
         _write_bars(tmp_path, "BTCUSDm", tf, now)
     runner._setup_cache.clear()
