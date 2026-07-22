@@ -474,7 +474,7 @@ class Storage:
             srow = await con.fetchrow(
                 "SELECT count(*) setups_total, "
                 " count(*) FILTER (WHERE status IN ('PENDING_FILL','PENDING_MORE_BARS')) setups_unresolved, "
-                " count(*) FILTER (WHERE status IN ('TP_HIT','SL_HIT','EXPIRED')) setups_resolved, "
+                " count(*) FILTER (WHERE status IN ('TP_HIT','SL_HIT','EXPIRED','BOTH_HIT_SAME_BAR')) setups_resolved, "
                 " count(*) FILTER (WHERE status='CANCELLED') setups_unfilled "
                 "FROM omni_setups WHERE coalesce(signal_dt, created_at) > now() - ($1||' days')::interval",
                 str(days))
@@ -488,12 +488,18 @@ class Storage:
 
     async def regime_shadow_stats(self, hours: int = 48) -> dict | None:
         """Bilan TREND vs RANGE (shadow) sur N heures : agrège les omni_setups RÉSOLUS par 'engine'
-        (tag='RANGE_SHADOW' → range ; sinon → trend). n/wins/win%/avg_r/total_r/PF par moteur.
-        Ne compte que les setups avec result_r non NULL (donc réellement remplis+résolus par le cron)."""
+        (tag='RANGE_SHADOW' → range ; moteur principal → trend). n/wins/win%/avg_r/total_r/PF.
+        Ne compte que les setups avec result_r non NULL (donc réellement remplis+résolus par le cron).
+
+        Les AUTRES moteurs shadow purs (V1_CHOCH/D1_ZONE/H4_ONLY) sont EXCLUS des deux paniers
+        (corrigé 21/07) : ils tombaient dans « trend », et le bilan comparait le moteur range à un
+        mélange trend+CHoCH+D1+H4-seul — exactement le fourre-tout que le juge par brique sépare.
+        Ils restent mesurés, dans leurs paniers à eux (resolved_outcomes_by_brick)."""
         if not self.pool:
             return None
         if not self.schema_ok:
             return {"schema_error": True}
+        _autres_shadow = "('V1_CHOCH_SHADOW','D1_ZONE_SHADOW','H4_ONLY_SHADOW')"
         async with self.pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT CASE WHEN tag='RANGE_SHADOW' THEN 'range' ELSE 'trend' END AS engine, "
@@ -503,6 +509,7 @@ class Storage:
                 " coalesce(-sum(result_r) FILTER (WHERE result_r<0),0) gross_loss "
                 "FROM omni_setups "
                 "WHERE result_r IS NOT NULL AND coalesce(resolved_at, updated_at) > now() - ($1||' hours')::interval "
+                f"AND coalesce(tag,'') NOT IN {_autres_shadow} "
                 "GROUP BY 1", str(hours))
             out = {"hours": hours, "engines": {}}
             for r in rows:
@@ -517,7 +524,8 @@ class Storage:
             pend = await con.fetchrow(
                 "SELECT count(*) FILTER (WHERE tag='RANGE_SHADOW') range_pending, "
                 " count(*) FILTER (WHERE tag<>'RANGE_SHADOW') trend_pending "
-                "FROM omni_setups WHERE status='PENDING_FILL'")
+                "FROM omni_setups WHERE status='PENDING_FILL' "
+                f"AND coalesce(tag,'') NOT IN {_autres_shadow}")
             out["pending"] = dict(pend) if pend else {}
             return out
 
@@ -530,7 +538,10 @@ class Storage:
         async with self.pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT id, setup_id, symbol, dir, entry, sl, tp, status, result_r, "
-                "       coalesce(signal_dt, created_at) AS signal_dt, tag, confirm_mode "
+                "       coalesce(signal_dt, created_at) AS signal_dt, tag, confirm_mode, "
+                # order_kind : sans lui le résolveur simulait un STOP comme une LIMITE (fill fantôme
+                # instantané) ; lifecycle_closed_at : la promesse « pas de fill après annulation ».
+                "       shadow->>'order_kind' AS order_kind, lifecycle_closed_at "
                 "FROM omni_setups WHERE status IN ('PENDING_FILL','PENDING_MORE_BARS') AND entry IS NOT NULL AND sl IS NOT NULL "
                 "ORDER BY coalesce(signal_dt, created_at) LIMIT $1", limit)
             return [dict(r) for r in rows]
@@ -581,7 +592,8 @@ class Storage:
         async with self.pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT id, setup_id, symbol, tf, dir, entry, sl, tp, "
-                "       coalesce(signal_dt, created_at) AS signal_dt "
+                "       coalesce(signal_dt, created_at) AS signal_dt, "
+                "       shadow->>'order_kind' AS order_kind "
                 "FROM omni_setups "
                 "WHERE status IN ('SL_HIT','BOTH_HIT_SAME_BAR') AND post_sl_mfe_r IS NULL "
                 "  AND entry IS NOT NULL AND sl IS NOT NULL AND tp IS NOT NULL "
@@ -671,7 +683,9 @@ class Storage:
         async with self.pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT coalesce(tag,'?') tag, result_r FROM omni_setups "
-                "WHERE status IN ('TP_HIT','SL_HIT','EXPIRED') AND result_r IS NOT NULL "
+                # BOTH_HIT_SAME_BAR = perte tranchée −1R par le résolveur : l'exclure, c'était juger
+                # chaque brique SANS ses pertes ambiguës (biais systématiquement optimiste).
+                "WHERE status IN ('TP_HIT','SL_HIT','EXPIRED','BOTH_HIT_SAME_BAR') AND result_r IS NOT NULL "
                 "AND coalesce(resolved_at, updated_at) > now() - ($1||' days')::interval", str(days))
         out: dict[str, list[float]] = {}
         for r in rows:
@@ -700,7 +714,9 @@ class Storage:
                 "       coalesce(shadow->>'scenario','') scenario, coalesce(zone_id,'') zone_id, "
                 "       result_r "
                 "FROM omni_setups "
-                "WHERE status IN ('TP_HIT','SL_HIT','EXPIRED') AND result_r IS NOT NULL "
+                # BOTH_HIT_SAME_BAR = perte tranchée −1R par le résolveur : l'exclure, c'était juger
+                # chaque brique SANS ses pertes ambiguës (biais systématiquement optimiste).
+                "WHERE status IN ('TP_HIT','SL_HIT','EXPIRED','BOTH_HIT_SAME_BAR') AND result_r IS NOT NULL "
                 "AND coalesce(resolved_at, updated_at) > now() - ($1||' days')::interval", str(days))
         return gate_state_mod.group_by_brick([dict(r) for r in rows])
 

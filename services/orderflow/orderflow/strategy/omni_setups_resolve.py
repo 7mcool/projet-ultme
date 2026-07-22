@@ -5,10 +5,11 @@ Constat : `omni_setups` était write-only. `storage.load_pending_setups()` / `re
 décider qu'une brique reste active ou passe en shadow — mais AUCUN module ne résolvait les setups.
 Résultat : la mesure ne gouvernait jamais. Ce module fournit la pièce manquante.
 
-Méthode (honnête, conservatrice) : on rejoue les bougies H4 exportées par l'EA POSTÉRIEURES au signal.
-Ordre LIMITE → on attend que le prix vienne toucher l'entrée (fill), puis on regarde qui est touché en
-premier, SL ou TP. Si les DEUX sont touchés dans la même bougie, on tranche en SL (pessimiste : on ne
-peut pas savoir l'ordre intra-bougie). Jamais rempli avant l'horizon → EXPIRED (0R : aucun trade pris).
+Méthode (honnête, conservatrice) : on rejoue les bougies H4 exportées par l'EA POSTÉRIEURES au signal,
+SELON LE TYPE D'ORDRE (limit = le prix vient à l'entrée ; stop = le prix casse le déclencheur), en
+honorant l'annulation de l'ordre (lifecycle_closed_at). Si SL et TP sont touchés dans la même bougie,
+on tranche en SL (pessimiste : l'ordre intra-bougie est inconnu). Jamais rempli → CANCELLED, result_r
+NULL (aucun trade : même convention que le résolveur M1 du VPS — un non-trade n'entre pas chez le juge).
 
 Fonctions PURES (`resolve_on_bars`) → testables ; l'I/O (DB + lecture BARS) est isolé dans `run()`.
 """
@@ -27,14 +28,32 @@ DEFAULT_HORIZON = 24        # bougies H4 ≈ 4 jours (durée de vie « swing » 
 
 
 def resolve_on_bars(direction: str, entry: float, sl: float, tp: float, bars: list,
-                    horizon: int = DEFAULT_HORIZON, post_bars: int | None = None) -> dict:
-    """Résout UN setup à ordre limite sur les bougies POSTÉRIEURES au signal.
+                    horizon: int = DEFAULT_HORIZON, post_bars: int | None = None,
+                    order_kind: str = "limit", cancel_ms: int | None = None) -> dict:
+    """Résout UN setup sur les bougies POSTÉRIEURES au signal, SELON SON TYPE D'ORDRE.
+
+    `order_kind` (corrigé le 21/07) : « limit » = on attend que le prix VIENNE à l'entrée ;
+    « stop » (scénario B, cassure) = on attend que le prix TRAVERSE le déclencheur dans le sens du
+    trade. Avant cette correction, TOUT était simulé en limite : un BUY-stop posé AU-DESSUS du prix
+    était « rempli » par la toute première bougie (son low est mécaniquement sous le déclencheur),
+    puis un simple repli écrivait SL_HIT −1R pour un trade qui n'a jamais pu exister.
+
+    `cancel_ms` = lifecycle_closed_at (l'EA a ANNULÉ l'ordre à cet instant) : un remplissage ne
+    peut être crédité que sur une bougie OUVERTE avant l'annulation — c'est la promesse écrite
+    dans storage.mark_setup_lifecycle_closed, qui n'était pas honorée ici.
 
     Retourne {status, result_r, fill_ts, mfe_r, mae_r, post_sl_mfe_r} :
-      - EXPIRED            : jamais rempli dans l'horizon → result_r 0.0 (aucun trade pris, pas une perte)
+      - CANCELLED          : jamais rempli (horizon écoulé ou ordre annulé) → result_r None :
+                             AUCUN trade n'a eu lieu — même mot que le résolveur M1 du VPS.
+                             (Avant : EXPIRED 0R ici, CANCELLED là-bas — le même statut avait deux
+                             sens opposés dans la même table, et le juge comptait des non-trades.)
       - TP_HIT / SL_HIT    : ±R réel (result_r = (sortie−entrée)/risque, signe-correct long ET short)
       - BOTH_HIT_SAME_BAR  : SL et TP dans la même bougie → tranché en perte (conservateur)
       - PENDING_MORE_BARS  : rempli mais pas encore sorti (on re-résoudra avec plus de bougies)
+    Sur la BOUGIE DE REMPLISSAGE, une sortie du CÔTÉ D'OÙ VIENT LE PRIX est indémontrable (l'ordre
+    intra-bougie est inconnu : le TP d'une limite a pu être touché AVANT que l'entrée ne soit
+    remplie ; le SL d'un stop a pu l'être AVANT la cassure) → on ne la crédite pas, la bougie
+    suivante tranchera. Le côté OPPOSÉ, lui, exige d'avoir traversé l'entrée : il est prouvable.
     mfe_r/mae_r = excursions max favorable/adverse APRÈS remplissage, en R (mesure de la gestion).
     post_sl_mfe_r = meilleur gain atteint APRÈS que le stop ait été touché, en R (audit des stops :
     « bruit » si le prix repartait chercher l'objectif, « vraie invalidation » sinon). None si le
@@ -46,16 +65,26 @@ def resolve_on_bars(direction: str, entry: float, sl: float, tp: float, bars: li
     if risk <= 0 or not bars:
         return out
     long = str(direction).lower() in ("long", "1", "buy")
+    is_stop = str(order_kind or "limit").lower() == "stop"
     filled = False
+    fill_idx: int | None = None
     mfe = mae = 0.0
     window = bars[:horizon]
     stop_idx: int | None = None
     for bar_i, b in enumerate(window):
         if not filled:
-            touched = (b.low <= entry) if long else (b.high >= entry)
+            if cancel_ms is not None and b.ts > cancel_ms:
+                # l'ordre n'existait plus quand cette bougie s'est ouverte → il ne sera JAMAIS rempli
+                out.update(status="CANCELLED", result_r=None)
+                return out
+            if is_stop:
+                touched = (b.high >= entry) if long else (b.low <= entry)   # cassure du déclencheur
+            else:
+                touched = (b.low <= entry) if long else (b.high >= entry)   # repli vers la limite
             if not touched:
                 continue
             filled = True
+            fill_idx = bar_i
             out["fill_ts"] = b.ts
         # excursions (en R) depuis l'entrée, une fois rempli
         fav = (b.high - entry) if long else (entry - b.low)
@@ -64,6 +93,14 @@ def resolve_on_bars(direction: str, entry: float, sl: float, tp: float, bars: li
         mae = min(mae, adv / risk)
         hit_sl = (b.low <= sl) if long else (b.high >= sl)
         hit_tp = (b.high >= tp) if long else (b.low <= tp)
+        if bar_i == fill_idx:
+            # bougie de remplissage : le côté d'où VIENT le prix est indémontrable (voir docstring).
+            # Limite : le prix arrive du côté du TP → un TP seul n'est pas crédité ici.
+            # Stop : le prix arrive du côté du SL → un SL seul n'est pas crédité ici.
+            if not is_stop and hit_tp and not hit_sl:
+                continue
+            if is_stop and hit_sl and not hit_tp:
+                continue
         if hit_sl and hit_tp:
             out.update(status="BOTH_HIT_SAME_BAR", result_r=round(-abs(entry - sl) / risk, 4))
             stop_idx = bar_i
@@ -76,9 +113,9 @@ def resolve_on_bars(direction: str, entry: float, sl: float, tp: float, bars: li
             out.update(status="TP_HIT", result_r=round((tp - entry) / risk if long else (entry - tp) / risk, 4))
             break
     if not filled:
-        # l'horizon est écoulé sans que le prix vienne chercher l'entrée → opportunité non prise (0R honnête)
+        # l'horizon est écoulé sans remplissage → l'ordre est mort sans trade : CANCELLED, pas de R
         if len(bars) >= horizon:
-            out.update(status="EXPIRED", result_r=0.0)
+            out.update(status="CANCELLED", result_r=None)
         return out
     out["mfe_r"] = round(mfe, 4)
     out["mae_r"] = round(mae, 4)
@@ -98,6 +135,11 @@ def resolve_on_bars(direction: str, entry: float, sl: float, tp: float, bars: li
             best = max((b.high - entry) if long else (entry - b.low) for b in after)
             out["post_sl_mfe_r"] = round(best / risk, 4)
     return out
+
+
+def _bar_step_ms(bars: list) -> int:
+    """Durée d'une bougie de la série, inférée du pas entre les deux premières (0 si inconnue)."""
+    return int(bars[1].ts - bars[0].ts) if len(bars) >= 2 else 0
 
 
 async def run(storage: Storage | None = None, limit: int = 500, horizon: int = DEFAULT_HORIZON) -> dict:
@@ -126,11 +168,22 @@ async def run(storage: Storage | None = None, limit: int = 500, horizon: int = D
         allbars = bars_cache[sym]
         sig = row.get("signal_dt")
         sig_ms = int(sig.timestamp() * 1000) if sig is not None else 0
+        # COUVERTURE (21/07) : la série doit REMONTER jusqu'au signal (tolérance : un pas de
+        # bougie — un signal tombé juste avant la 1re bougie n'a rien manqué). Si elle commence
+        # bien après (export peu profond, vieux setup), « rejouer » depuis sa première bougie
+        # créditerait un remplissage des jours après le vrai signal — on n'écrit rien plutôt
+        # qu'un faux.
+        if not allbars or allbars[0].ts - sig_ms > _bar_step_ms(allbars):
+            counts["SANS_COUVERTURE"] = counts.get("SANS_COUVERTURE", 0) + 1
+            continue
         future = [b for b in allbars if b.ts > sig_ms]      # STRICTEMENT après le signal (pas de look-ahead)
         if not future:
             continue
+        lc = row.get("lifecycle_closed_at")
+        cancel_ms = int(lc.timestamp() * 1000) if lc is not None else None
         r = resolve_on_bars(row["dir"], float(row["entry"]), float(row["sl"]), float(row["tp"]),
-                            future, horizon=horizon)
+                            future, horizon=horizon,
+                            order_kind=row.get("order_kind") or "limit", cancel_ms=cancel_ms)
         if r["status"] == "PENDING_MORE_BARS":
             counts["PENDING_MORE_BARS"] = counts.get("PENDING_MORE_BARS", 0) + 1
             continue                                        # on attend plus de bougies, rien à écrire
@@ -209,7 +262,14 @@ async def audit_stops(storage: Storage | None = None, limit: int = 500,
             cle = (sym, tf)
             if cle not in bars_cache:
                 bars_cache[cle] = read_bars(settings.crypto_bridge_dir, sym, tf)
-            future = [b for b in bars_cache[cle] if b.ts > sig_ms]
+            serie = bars_cache[cle]
+            # COUVERTURE (21/07) : la série doit REMONTER jusqu'au signal (tolérance : un pas de
+            # bougie). Un stop plus vieux que la profondeur M15 (~123 h) rejoué depuis la première
+            # bougie disponible « remplissait » des jours après le vrai stop et écrivait un
+            # après-stop qui ne mesure rien → on passe à l'UT plus profonde au lieu d'inventer.
+            if not serie or serie[0].ts - sig_ms > _bar_step_ms(serie):
+                continue
+            future = [b for b in serie if b.ts > sig_ms]
             if not future:
                 continue
             vu_des_bougies = True
@@ -217,7 +277,8 @@ async def audit_stops(storage: Storage | None = None, limit: int = 500,
             # reviendrait à s'interdire de voir l'après-stop, qui est précisément l'objet.
             r = resolve_on_bars(row["dir"], float(row["entry"]), float(row["sl"]),
                                 float(row["tp"]), future, horizon=len(future),
-                                post_bars=post_bars_for(tf))
+                                post_bars=post_bars_for(tf),
+                                order_kind=row.get("order_kind") or "limit")
             if r.get("status") not in _STATUTS_STOP:
                 # Le rejeu sur une UT plus fine ne retrouve pas le stop enregistré : on n'écrit
                 # RIEN. Mesurer l'après-stop d'un stop qui n'a pas eu lieu n'aurait aucun sens.

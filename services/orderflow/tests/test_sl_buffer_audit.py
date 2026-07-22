@@ -82,7 +82,9 @@ def test_pas_de_bougie_apres_le_stop_donne_inconnu_pas_zero():
 
 
 def test_un_tp_touche_na_pas_de_mesure_apres_stop():
-    bars = _bars([(100, 101.2, 99.9, 101.0)])
+    # fill puis TP sur la bougie SUIVANTE (sur la bougie de fill d'une limite, un TP est
+    # indémontrable — l'ordre intra-bougie est inconnu — et n'est plus crédité, voir resolve_on_bars)
+    bars = _bars([(100.5, 100.9, 99.9, 100.2), (100.2, 101.2, 100.0, 101.0)])
     r = res.resolve_on_bars("long", 100.0, 99.0, 101.0, bars, horizon=10)
     assert r["status"] == "TP_HIT" and r["post_sl_mfe_r"] is None
 
