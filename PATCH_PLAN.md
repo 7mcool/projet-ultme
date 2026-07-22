@@ -1,5 +1,23 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-22 (~14h25 UTC) : CAP « 1 SEULE IDÉE PAR ACTIF+SENS » ACTIVÉ (ta décision : cap dur) — anti-empilement.**
+> - **Ce que ça fait, en clair** : sur un même actif, dans le même sens, on n'arme plus qu'**UNE
+>   seule idée**. Le **plus haut horizon gagne** (H4 avant H1 avant M15). Le jumeau A/B d'une même
+>   zone reste **une seule idée** (il n'est pas bloqué par lui-même). Le sens OPPOSÉ n'est jamais bridé.
+> - **Pourquoi** : le vrai empilement, ce sont **deux idées différentes** sur le même pari, qui
+>   gagnent/perdent **ensemble**. Mesuré : sur 17 empilements, la 2ᵉ jambe a **perdu 13 / gagné 4**
+>   (−9,28 R), 10/17 corrélés. Les cours : « **jamais deux fois le même pari, corrélation nulle** »
+>   (`DEEP_SMART_MONEY_CONCEPTS.md:540`).
+> - **⚠️ TA RÈGLE ABSOLUE TENUE : aucun ordre annulé.** Le cap est **SOUPLE** — il retient une
+>   **nouvelle** pose corrélée, il **ne touche JAMAIS** un ordre déjà posé (il ne devient dur que
+>   s'il n'y a **rien** à annuler). **Vérifié en prod : 10 ordres avant = 10 ordres après**, IDs
+>   identiques. Les 4 actifs empilés (USOIL/USDCHF/ETH/BTC, H1+H4) gardent leurs 2 ordres ; leur H1
+>   porte `block_soft=CAP_ACTIF_SENS`, leur H4 reste libre.
+> - **Effet à partir de maintenant** : si un de ces empilements expire et réapparaît, seul le H4 se
+>   ré-arme. C'est le resserrement voulu. **Réglable** : `strategy_cap_symbole_sens_enforce=false`
+>   remet les 3 horizons (observation). Suite de tests verte (526), test de sécurité « le cap
+>   n'annule JAMAIS un ordre posé » inclus.
+>
 > **>>> 2026-07-22 (~13h30 UTC) : SÉRIE DE PERTES EXPLIQUÉE + 5 correctifs (juge lit le réel, jumeau A/B, config, TC pétrole).**
 > - **Pourquoi 0 ordre en ce moment : la RÈGLE, pas une panne.** 5 pertes de zone d'affilée →
 >   garde-fou « arrêt après 3 pertes » (cours : `DEEP_ALTI_SUPPORTS.md:528`). **Se lève seul à minuit
