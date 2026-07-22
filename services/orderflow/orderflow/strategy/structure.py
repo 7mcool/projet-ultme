@@ -132,8 +132,14 @@ def detect_bos(bars: list[Bar], swings: list[Swing], direction: int, min_disp: f
 
 def detect_choch(bars: list[Bar], swings: list[Swing], direction: int, min_disp: float = 0.50,
                  lookback_pivots: int = 1) -> int | None:
-    """CHoCH = cassure du dernier pivot VALIDE opposé au biais courant, par le corps.
-    direction = biais courant (1 haussier). Un CHoCH baissier casse le dernier creux valide.
+    """CHoCH = cassure du DERNIER pivot opposé au biais courant, par le corps.
+    direction = biais courant (1 haussier). Un CHoCH baissier casse le dernier creux.
+
+    HONNÊTETÉ (docstring corrigée le 21/07, comportement INCHANGÉ) : la notion de pivot « VALIDE »
+    des cours (un pivot qui a produit un BOS — `mark_valid_swings` existe) n'est PAS appliquée
+    ici : on délègue à detect_bos(-direction), qui prend simplement le(s) dernier(s) pivot(s) du
+    type opposé. L'ancienne docstring promettait « valide » sans que le code le fasse. Brancher
+    mark_valid_swings changerait quelles zones sont périmées → pas sans mesure (règle d'or).
     `lookback_pivots` reste à 1 par défaut : le CHoCH ne fait que RETIRER des zones (péremption),
     l'élargir sans mesure supprimerait des setups — on ne durcit rien sans chiffre."""
     return detect_bos(bars, swings, -direction, min_disp, lookback_pivots=lookback_pivots)

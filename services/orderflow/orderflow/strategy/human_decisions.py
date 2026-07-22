@@ -85,9 +85,14 @@ def read_new(bridge_dir: str, offset: int) -> tuple[int, list[dict]]:
     if not consumed:
         return offset, []                       # une seule ligne incomplète : on attend le tour suivant
     out: list[dict] = []
-    for line in consumed.decode("utf-8", errors="replace").splitlines():
-        d = parse_line(line)
+    pos = offset
+    for raw_line in consumed.split(b"\n")[:-1]:
+        pos += len(raw_line) + 1                # octets de la ligne + son '\n'
+        d = parse_line(raw_line.decode("utf-8", errors="replace"))
         if d is not None:
+            # "_fin" = offset de FIN de cette ligne dans le fichier : permet à ingest() de ne
+            # consommer que jusqu'à la dernière décision réellement persistée (panne DB → relue).
+            d["_fin"] = pos
             out.append(d)
     return offset + len(consumed), out
 
@@ -160,7 +165,10 @@ async def ingest(storage, bridge_dir: str) -> int:
         log.warning("lecture decisions humaines: %s", type(e).__name__)
         return 0
     done = 0
+    sauf = offset               # dernier octet SÛR : toutes les décisions avant lui sont persistées
+    echec = False
     for d in decisions:
+        fin = d.pop("_fin", None)
         try:
             await storage.insert_human_decision(d)
             if d["decision"] == "MODIFIED" and d.get("zone_id"):
@@ -168,9 +176,20 @@ async def ingest(storage, bridge_dir: str) -> int:
                 if v is not None:
                     await storage.add_setup_variant(d["zone_id"], VARIANT_NAME, v)
             done += 1
+            if fin is not None:
+                sauf = fin
             log.info("decision humaine %s %s zone=%s", d["decision"], d.get("symbol"), d.get("zone_id"))
-        except Exception as e:  # noqa: BLE001 — une décision cassée n'en bloque pas d'autres
-            log.warning("decision humaine non persistee (%s): %s", d.get("token"), type(e).__name__)
-    if new_offset != offset:
-        _save_int(cpath, new_offset)            # curseur avancé APRÈS traitement (pas de perte silencieuse)
+        except Exception as e:  # noqa: BLE001
+            # CORRIGÉ 21/07 : on avançait le curseur même sur échec — une panne Postgres
+            # TRANSITOIRE perdait la décision POUR TOUJOURS (l'insert n'est pas idempotent, on ne
+            # peut pas rejouer à l'aveugle). Désormais : on s'arrête au premier échec, le curseur
+            # ne dépasse pas la dernière décision persistée, la fautive sera RELUE au cycle suivant.
+            log.warning("decision humaine non persistee (%s): %s — sera relue au prochain cycle",
+                        d.get("token"), type(e).__name__)
+            echec = True
+            break
+    if not echec:
+        sauf = new_offset       # tout est passé : consomme aussi les lignes invalides de fin
+    if sauf != offset:
+        _save_int(cpath, sauf)  # curseur avancé APRÈS persistance réelle (pas de perte silencieuse)
     return done

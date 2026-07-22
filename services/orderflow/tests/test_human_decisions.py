@@ -82,11 +82,18 @@ def test_sans_postgres_le_journal_nest_pas_consomme(tmp_path):
     assert asyncio.run(hd.ingest(st, str(tmp_path))) == 1        # relue dès que la base revient
 
 
-def test_erreur_base_nempeche_pas_les_suivantes(tmp_path):
+def test_erreur_base_ne_perd_aucune_decision(tmp_path):
+    """CORRIGÉ 21/07 : avant, la 1re échouait, la 2e passait, et le curseur avançait quand même —
+    la décision en échec était perdue POUR TOUJOURS (insert non idempotent, impossible de rejouer).
+    Contrat honnête : on s'arrête au premier échec, le curseur ne dépasse pas la dernière décision
+    persistée, et TOUT (la fautive puis les suivantes, dans l'ordre) est relu au cycle suivant."""
     st = _FakeStorage(fail_on="ab12cd34ef")
     _write(tmp_path, json.dumps(TAKEN) + "\n" + json.dumps(IGNORED) + "\n")
-    assert asyncio.run(hd.ingest(st, str(tmp_path))) == 1          # la 1re échoue, la 2e passe
-    assert st.decisions[0]["decision"] == "IGNORED"
+    assert asyncio.run(hd.ingest(st, str(tmp_path))) == 0          # échec → rien consommé après lui
+    assert st.decisions == []                                      # la 2e n'est PAS passée devant
+    st2 = _FakeStorage()                                           # la base revient
+    assert asyncio.run(hd.ingest(st2, str(tmp_path))) == 2         # les DEUX, dans l'ordre
+    assert [d["decision"] for d in st2.decisions] == ["TAKEN", "IGNORED"]
 
 
 def test_modified_cree_une_variante_mesurable(tmp_path):

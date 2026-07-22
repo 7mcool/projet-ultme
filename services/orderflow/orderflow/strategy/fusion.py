@@ -71,12 +71,18 @@ def weekly_bias(d1: list[Bar], lb: int = 2) -> str:
     return market_bias(find_swings(wk, lb))
 
 
-def round_step(klass: str, digits: int) -> float:
+def round_step(klass: str, digits: int, price: float = 0.0) -> float:
     """Pas psychologique (niveau rond majeur) selon l'instrument."""
     if klass == "metal":
         return 10.0            # or/argent : niveaux $10
     if klass == "crypto":
-        return 1000.0          # BTC : milliers
+        # ÉCHELLE DU PRIX (corrigé 21/07) : 1000 valait pour BTC (~100 k) mais mesurait ETH
+        # (~3 k) contre les multiples de 1000 $ — near quasi jamais vrai, dist_atr aberrant,
+        # la confluence « niveau rond » d'ETH était fausse en base. Le rond majeur suit
+        # l'ordre de grandeur du prix : BTC→1000, ETH→100, SOL→10.
+        p = price or 0.0
+        return (1000.0 if p >= 20_000 else 100.0 if p >= 2_000 else
+                10.0 if p >= 200 else 1.0 if p >= 20 else 1000.0 if p <= 0 else 0.1)
     if klass == "index":
         return 100.0
     if klass == "commodity":
@@ -88,7 +94,7 @@ def round_step(klass: str, digits: int) -> float:
 
 def round_level(price: float, klass: str, digits: int, atr: float) -> dict:
     """Niveau rond le plus proche + distance (en ATR). near=True si dans ~0.3 ATR (aimant à liquidité)."""
-    step = round_step(klass, digits)
+    step = round_step(klass, digits, price)
     if step <= 0 or price <= 0:
         return {"level": None, "dist_atr": None, "near": False}
     nearest = round(price / step) * step
