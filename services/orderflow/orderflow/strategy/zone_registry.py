@@ -16,6 +16,7 @@ from . import fusion as fusion_mod
 from . import ichimoku as ichimoku_mod
 from . import pivots as pivots_mod
 from . import shadow as shadow_mod
+from .shadow import killzone_session  # Phase B (22/07) — filtre session
 from . import synergy as synergy_mod
 from . import zones as zones_mod
 from .confirm import direct as confirm_direct
@@ -89,12 +90,14 @@ def _pp_context(pivots: dict | None, cur_price: float | None, direction: int) ->
 
 
 def _quality_raw(confirm_score: float, synergy_conf: float, swept: bool, pd_side: str,
-                 has_fvg: bool, direction: str = "long") -> float:
+                 has_fvg: bool, direction: str = "long", dist_atr: float | None = None,
+                 near_threshold: float = 0.5) -> float:
     """Somme brute 0..5 des confluences — base commune des étoiles ET du score /100.
     Barème (plancher 0, pas 1) :
       - confirmation : ne compte qu'AU-DESSUS de 0.5 (une confirmation molle ne rapporte rien).
       - synergie TC/TV alignée : gros bonus (c'est ce qui est mesuré porteur, et c'est rare).
       - sweep / bon côté premium-discount / FVG : confluences additionnelles.
+      - Phase B (22/07) : bonus near=Y — zone proche du prix = actionable (PF 2.04 mesuré).
     Fix 19/07 : le « bon côté » dépend du SENS — achat en discount OU vente en premium
     (l'ancien barème ne récompensait que le discount → biais contre les ventes)."""
     s = 0.0
@@ -106,21 +109,29 @@ def _quality_raw(confirm_score: float, synergy_conf: float, swept: bool, pd_side
         s += 0.5                                          # bon côté premium/discount SELON le sens
     if has_fvg:
         s += 0.5                                          # imbalance présent
+    # Phase B (22/07) : bonus near=Y — zone proche du prix (dist_atr ≤ 0.5 = ACTIONNABLE MAINTENANT).
+    # Mesuré PF 2.04 quand near=Y & mit≤1 en shadow 16j. Bonus modeste (+0.5), priorité par le score.
+    if dist_atr is not None and dist_atr <= near_threshold:
+        s += 0.5
     return s
 
 
 def _quality_stars(confirm_score: float, synergy_conf: float, swept: bool, pd_side: str,
-                   has_fvg: bool, direction: str = "long") -> int:
+                   has_fvg: bool, direction: str = "long", dist_atr: float | None = None,
+                   near_threshold: float = 0.5) -> int:
     """Note de RARETÉ 0..5. 0 = signal standard SANS étoile (la majorité) — les étoiles se MÉRITENT."""
-    return max(0, min(5, round(_quality_raw(confirm_score, synergy_conf, swept, pd_side, has_fvg, direction))))
+    return max(0, min(5, round(_quality_raw(confirm_score, synergy_conf, swept, pd_side, has_fvg,
+                                           direction, dist_atr=dist_atr, near_threshold=near_threshold))))
 
 
 def _quality_score100(confirm_score: float, synergy_conf: float, swept: bool, pd_side: str,
-                      has_fvg: bool, direction: str = "long") -> int:
+                      has_fvg: bool, direction: str = "long", dist_atr: float | None = None,
+                      near_threshold: float = 0.5) -> int:
     """Score /100 (même mécanique que les étoiles, échelle fine pour le message court).
     Bandes affichées : 🟢 ≥90 A+ · 🟡 75-89 bon · 🟠 60-74 prudence · 🔴 <60 faible.
     Honnêteté : c'est une note de CONFLUENCE (ce qui s'aligne), pas une probabilité de gain."""
-    return max(0, min(100, round(_quality_raw(confirm_score, synergy_conf, swept, pd_side, has_fvg, direction) * 20)))
+    return max(0, min(100, round(_quality_raw(confirm_score, synergy_conf, swept, pd_side, has_fvg,
+                                            direction, dist_atr=dist_atr, near_threshold=near_threshold) * 20)))
 
 
 def _status(dist_atr: float) -> str:
@@ -333,7 +344,15 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                bos_lookback_pivots: int = 1,
                sl_buffer_atr: float = 0.15,
                scenario_b: bool = False,
-               bias_override: Bias | None = None) -> tuple[Bias, list[Zone], list[Setup]]:
+               bias_override: Bias | None = None,
+               # Phase B (22/07) — filtres shadow
+               fvg_min_imbalance: float = 0.05,
+               fvg_dead_zone_enforce: bool = False,
+               fvg_min_width_atr: float = 0.05,
+               fvg_thin_enforce: bool = False,
+               near_threshold: float = 0.5,
+               session_veto_list: str = "",
+               session_veto_enforce: bool = False) -> tuple[Bias, list[Zone], list[Setup]]:
     """`h4` = bougies de CARTOGRAPHIE (H4 swing, H1 day, M15 intraday — cf. contrat K5).
     `bias_bars` = bougies servant au BIAIS : le VETO reste D1→H4 pour les TROIS horizons (charte),
     donc les passes H1/M15 passent les vraies H4 ici. Absent = biais calculé sur `h4` (ancien
@@ -369,6 +388,10 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
     # « MAINTENANT » DÉRIVÉ DES DONNÉES (21/07) : clôture la plus fraîche disponible — sert aux
     # pivots ET à l'heure de décision plus bas. Contrat map_symbol : AUCUNE horloge.
     decision_ts = _decision_ts_ms(h4, ltf_bars, tf)
+    # Phase B (22/07) — session UTC de décision pour filtre session (shadow)
+    _decision_hour_utc = int((decision_ts // 3_600_000) % 24) if decision_ts > 0 else 0
+    _toxic_sessions = set(s.strip() for s in session_veto_list.split(",") if s.strip())
+    _decision_session = killzone_session(_decision_hour_utc)[1]  # "asia"|"london"|"overlap"|"newyork"
     # PIVOTS PAR HORIZON (correction 20/07) : journaliers pour intraday/day, HEBDOMADAIRES pour le
     # swing H4, MENSUELS pour le D1 shadow. Un pivot du jour comme objectif d'un plan valable 48 h
     # était franchi avant même le remplissage de l'ordre limite.
@@ -410,6 +433,29 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             continue
         if z.kind == "FVG" and z.mitigations > 1:      # FVG : fraîche, mit ≤ 1
             z.status = "mitigated"
+            kept.append(z)
+            continue
+
+        # Phase B (22/07) — Filtre FVG morte : mit=1 + imbalance quasi-nulle = zone déjà comblée (SMC:288)
+        if (z.kind == "FVG" and z.mitigations == 1
+            and z.imbalance_restante is not None
+            and z.imbalance_restante < fvg_min_imbalance
+            and fvg_dead_zone_enforce):
+            z.status = "fvg_dead"
+            kept.append(z)
+            continue
+
+        # Phase B (22/07) — Filtre FVG trop fine : zone dans le bruit (spread/slippage dominent)
+        _zone_w_atr = (z.zone_hi - z.zone_lo) / atr_val if atr_val > 0 else 0.0
+        if (z.kind == "FVG" and _zone_w_atr < fvg_min_width_atr
+            and fvg_thin_enforce):
+            z.status = "fvg_thin"
+            kept.append(z)
+            continue
+
+        # Phase B (22/07) — Filtre session : veto souple sur sessions toxiques
+        if _toxic_sessions and _decision_session in _toxic_sessions and session_veto_enforce:
+            z.status = "session_veto"
             kept.append(z)
             continue
 
@@ -512,9 +558,10 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         order_kind = ("limit" if ((dirn > 0 and e["entry"] <= cur_price) or
                                   (dirn < 0 and e["entry"] >= cur_price)) else "stop")
         stars = _quality_stars(z.confirm_score, syn["confidence"], z.swept, z.pd_side, z.has_fvg,
-                               e["direction"])
+                               e["direction"], dist_atr=entry_dist_atr, near_threshold=near_threshold)
         score100 = _quality_score100(z.confirm_score, syn["confidence"], z.swept, z.pd_side,
-                                     z.has_fvg, e["direction"])
+                                     z.has_fvg, e["direction"], dist_atr=entry_dist_atr,
+                                     near_threshold=near_threshold)
         pp_ctx = _pp_context(pivots, cur_price, dirn)                 # calculé une fois, exposé 2 formes
         meta = {
             "score100": score100,
@@ -543,6 +590,15 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             "imbalance_restante": z.imbalance_restante,
             "zone_width_atr": (round((z.zone_hi - z.zone_lo) / atr_val, 4) if atr_val > 0 else None),
             "zone_width_price": round(z.zone_hi - z.zone_lo, 8),
+            # Phase B (22/07) — Filtres en observation (shadow). Annotés, aucune porte dure.
+            # fvg_dead_observed : FVG mit=1 avec imbalance quasi-nulle = zone déjà comblée (SMC:288).
+            "fvg_dead_observed": bool(z.kind == "FVG" and z.mitigations == 1
+                                     and z.imbalance_restante is not None
+                                     and z.imbalance_restante < fvg_min_imbalance),
+            # fvg_thin : FVG trop fine pour que proximal/distal aient un sens (bruit dominant).
+            "fvg_thin": bool(z.kind == "FVG" and _zone_w_atr < fvg_min_width_atr),
+            # near_y : zone proche du prix = actionable maintenant (dist_atr ≤ seuil).
+            "near_y": bool(entry_dist_atr <= near_threshold),
             # Le SL est-il piloté par la STRUCTURE ou par le plancher ? (sl_atr ≈ min_stop_atr = 1,0
             # signifie « plancher », donc distance standard.) Rend le défaut visible d'un coup d'œil.
             "sl_du_plancher": bool(e.get("sl_atr") is not None
@@ -600,6 +656,9 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             # « uniquement dans la session » SMC:516) — seule la mesure peut trancher, encore
             # faut-il annoter TOUS les horizons.
             "session_course": session_note((hour_utc + LOCAL_UTC_OFFSET_H) % 24),
+            # Phase B (22/07) — session UTC + veto shadow (annoté, pas bloquant)
+            "session_utc": _decision_session,
+            "session_veto_observed": bool(_toxic_sessions and _decision_session in _toxic_sessions),
             "heure_utc": hour_utc,                                   # heure RÉELLE de la décision
             "heure_bougie_utc": hour_bougie,                          # ancienne valeur (comparaison)
             "adr": round(adr_val, 8),                                # amplitude quotidienne moyenne

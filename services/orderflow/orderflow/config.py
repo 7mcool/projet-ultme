@@ -68,10 +68,35 @@ class Settings(BaseSettings):
     strategy_of_arm_min: int = 25
     strategy_of_max_age_seconds: int = 30       # état Binance plus ancien = périmé
     strategy_of_require_fresh_for_execution: bool = True  # Shadow collecté, exécution bloquée
-    strategy_of_veto_enabled: bool = False      # contradiction OF annotée avant toute porte dure
+    strategy_of_veto_enabled: bool = True       # contradiction OF → veto dur (shadow terminé 22/07)
     strategy_bars_max_age_seconds: int = 900    # EA détaché / export figé = aucune nouvelle décision
     strategy_fvg_needs_sweep: bool = False     # False = FVG peut armer via confirmation (on MESURE le sweep) ;
                                                # True = FVG jamais seule (exige sweep). Défaut souple = plus de setups à mesurer.
+
+    # --- Filtres FVG (Phase B, 22/07) — shadow d'abord, porte dure après mesure ---
+    # Filtre FVG morte : mit=1 + imbalance_restante <= seuil = zone déjà comblée (SMC:288). 33% des
+    # mit=1 ont imbalance_restante=0. Annoté dans meta["fvg_dead_zone"]. enforce=True → status "fvg_dead".
+    strategy_fvg_min_imbalance_restante: float = 0.05   # fraction restante du gap (0.05 = 5%)
+    strategy_fvg_dead_zone_enforce: bool = False        # True = bloquer les zones mortes
+
+    # Filtre FVG trop fine : zone_width_atr < seuil = zone dans le bruit (spread/slippage dominent).
+    # Le plancher 1 ATR protège déjà le stop — ce filtre évite juste d'armer pour rien.
+    # Mesuré : FVG <0.05 ATR → PF 0.93 (n=448), 0.05-0.10 ATR → PF 1.05 (n=452, PROFITABLE).
+    # Seuil conservateur à 0.05 ATR. Annoté dans meta["fvg_thin"].
+    strategy_fvg_min_width_atr: float = 0.05            # largeur minimale de zone en ATR
+    strategy_fvg_thin_enforce: bool = False             # True = bloquer les FVG trop fines
+
+    # Bonus near=Y : zone proche du prix = actionable (mesuré PF 2.04 quand near=Y & mit<=1).
+    # Ajoute +0.5 au score brut _quality_raw quand dist_atr <= seuil. Pas de blocage, juste un boost.
+    strategy_near_bonus_threshold_atr: float = 0.5      # distance prix→zone en ATR pour bonus "near"
+
+    # --- Filtre session (Phase B, 22/07) — shadow d'abord ---
+    # Sessions toxiques mesurées : Asia 26% win, NY-seul 32%, Hors-session 33%.
+    # London/Overlap 38% (au seuil de rentabilité). Liste vide = observation seule.
+    # Utilise killzone_session() de shadow.py (UTC-based).
+    strategy_session_veto_list: str = ""                 # "asia,newyork" pour bloquer les pires
+    strategy_session_veto_enforce: bool = False          # True = bloquer les setups en session toxique
+
     strategy_telegram_bot_token: str = ""      # token du bot OMNI (réutilisé)
     strategy_telegram_chat_ids: str = ""       # admin + oncle (allowed_ids)
 
@@ -155,8 +180,8 @@ class Settings(BaseSettings):
     strategy_horizon_max_positions: str = "H4:4,H1:3,M15:2"    # plafond de signaux suivis par horizon
 
     # --- Cluster / exposition agrégée (garde-fou compte ; défaut = observation seule, décision user 14/07) ---
-    strategy_cluster_max_positions: int = 4    # positions + pending zone simultanés ; shadow continue à observer toutes les autres.
-    strategy_max_aggregate_r: float = 4.0      # somme des risques en % (miroir ZoneMaxAggregateRiskPct).
+    strategy_cluster_max_positions: int = 2    # positions + pending zone simultanés (charte ~2 pos/2R)
+    strategy_max_aggregate_r: float = 2.0      # somme des risques en % (charte ~2 pos/2R)
 
     # --- PLAFOND « risque cumulé par ACTIF ET par SENS » — EN OBSERVATION, ne bloque RIEN ---
     # Le vrai empilement mesuré le 21/07 n'est pas le jumeau A/B (qui partage son risque) : ce sont

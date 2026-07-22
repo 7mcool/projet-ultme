@@ -1077,7 +1077,15 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                               # LOT 5 : marge anti-mèche du SL structurel (en ATR).
                               sl_buffer_atr=settings.strategy_sl_buffer_atr,
                               # LOT 4 : second plan « cassure confirmée » (ordre STOP) sur la zone.
-                              scenario_b=settings.strategy_scenario_b)
+                              scenario_b=settings.strategy_scenario_b,
+                              # Phase B (22/07) — filtres shadow
+                              fvg_min_imbalance=settings.strategy_fvg_min_imbalance_restante,
+                              fvg_dead_zone_enforce=settings.strategy_fvg_dead_zone_enforce,
+                              fvg_min_width_atr=settings.strategy_fvg_min_width_atr,
+                              fvg_thin_enforce=settings.strategy_fvg_thin_enforce,
+                              near_threshold=settings.strategy_near_bonus_threshold_atr,
+                              session_veto_list=settings.strategy_session_veto_list,
+                              session_veto_enforce=settings.strategy_session_veto_enforce)
         if bias is None or tf == "H4":
             bias = b                       # le BIAIS publié reste celui du top-down D1→H4
         zones += z
