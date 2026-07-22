@@ -1,5 +1,24 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-22 (~16h30 UTC) : US500/AUS200 armés via le moteur RANGE des cours + le rattachement EA s'avère INUTILE.**
+> - **US500 & AUS200 débloqués** (les 2 derniers muets) : leur Jour ET leur 4h sont en range, donc ni
+>   le moteur normal ni le suivi-4h ne peuvent les trader. On arme désormais le **moteur range fidèle
+>   aux cours** — mais SEULEMENT le bras **A_bornes** (séquence complète : prix à une borne → sweep →
+>   cassure de structure CONFIRMÉE → TP à l'equilibrium). Le bras « sans biais » (C_obstacle, doctrine
+>   contradictoire SMC:331 vs DTP:513) reste en shadow. **Risque réduit de moitié** (mode range).
+> - **Pas d'ordre immédiat, et c'est NORMAL** : la méthode attend que le prix **atteigne une borne**
+>   avec manipulation terminée. Aujourd'hui ni l'un ni l'autre n'y est → 0 ordre, l'arme se déclenchera
+>   à l'événement. La direction vient de l'ÉVÉNEMENT (borne basse → achat), **jamais d'une prédiction**.
+> - **⚖️ Le rattachement EA que tu voulais s'avère INUTILE — vérifié dans le code.** Tu voulais appliquer
+>   `NewsSizing=false` / `AICanIncrease=false` à l'EA en cours. Or le live tourne en **zone-based**
+>   (`UseZoneFeed=true`), qui **court-circuite tout le legacy** (`EA_OMNI.mq5:405`). Et le chemin zone
+>   **plafonne déjà l'IA à 1.0** (`OmniZoneExec.mqh:714`, « IA défensive seulement ») et **n'applique
+>   aucun sizing news** (news gérée par le feed). Ces deux inputs n'ont donc **AUCUN effet** sur
+>   l'exécution live. Rattacher l'EA = risque pur (réinit, fragile sans GUI) pour **zéro bénéfice** :
+>   je ne l'ai PAS fait. Le preset `.set` reste corrigé (utile au legacy/futur re-init). *Ancrage
+>   honnête : je te dis la mesure avant d'agir, je n'accumule pas du risque pour rien.*
+> - **8 ordres avant = 8 survivants** (armement range = additif, ne touche rien). Suite **529 verte**.
+>
 > **>>> 2026-07-22 (~15h50 UTC) : COUVERTURE — EURUSD & USDJPY armés (« on suit le 4h ») + Phase A/B/C déployée.**
 > - **Ta remarque « normalement 16×2 ou 16×3 ordres » → la vraie cause n'était PAS le cap.** 10 des 16
 >   actifs étaient muets faute de **biais directionnel D1→H4** : 5 en **conflit 4h/Jour** (règle des
