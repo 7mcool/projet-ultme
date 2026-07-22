@@ -1,5 +1,36 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-22 (~13h30 UTC) : SÉRIE DE PERTES EXPLIQUÉE + 5 correctifs (juge lit le réel, jumeau A/B, config, TC pétrole).**
+> - **Pourquoi 0 ordre en ce moment : la RÈGLE, pas une panne.** 5 pertes de zone d'affilée →
+>   garde-fou « arrêt après 3 pertes » (cours : `DEEP_ALTI_SUPPORTS.md:528`). **Se lève seul à minuit
+>   GMT**, ou tout de suite via le bouton `Reprendre la séance`. À la reprise, 6 actifs peuvent trader.
+> - **La série est banale au comptage** (39 % de réussite → une série de 5 attendue ~1×/jour), et les
+>   17 perdants étaient **parfaitement conformes**. **MAIS le dommage (−116 $) était évitable** :
+>   deux AUDUSD long **empilés** à 05h42 (H1+M15, même sens, fermés à 15 s d'écart, plus gros lots).
+>   Et honnêtement : **2 des 5 stops ont été CHASSÉS** (prix reparti après), pas de vraies invalidations.
+> - **Ta question sur XAU/XAG a mis à nu la vérité** : AUDUSD validé qui perd prouve que passer les
+>   portes ne garantit rien (`DEEP_GESTION_DU_RISQUE.md:431`). Muter un actif ne le **protège** pas —
+>   ça l'exclut. Le moteur range en shadow mesure enfin ce que les muets donneraient.
+> - **✅ LE JUGE LIT ENFIN LE RÉEL.** Il ne lisait que la simulation shadow sur bougies. Cas mesuré :
+>   AUDUSD, plan identique, shadow = **TP +1**, broker = **SL −1** (stop chassé puis rebond ; la sim
+>   ne voit que le rebond). Le juge **récompensait un setup chassé**. Corrigé : quand un setup a été
+>   exécuté pour de vrai, c'est SON résultat qui compte. Honnête : **1 cas sur 40** (sim juste à
+>   97,5 %), et la rétrogradation de brique **n'avait PAS été faussée**. Je t'avais sur-alarmé.
+> - **✅ JUMEAU A/B INTER-ZONES corrigé.** Le dédoublonnage pouvait garder le A d'une zone et le B
+>   d'une **autre** : chacun pointait vers un jumeau **jamais publié**, donc l'EA ne pouvait annuler
+>   ni l'un ni l'autre → les deux se remplissaient. Les liens orphelins sont coupés (setup redevient
+>   autonome, garde son demi-risque). Vérifié : 0 orphelin en prod. Le vrai jumeau reste lié.
+> - **✅ MINE `MT5_COMMON_DIR` désamorcée** : une variable, deux sens (5 scripts host / 4 conteneur).
+>   Rien de cassé aujourd'hui, mais la définir globalement aurait cassé un groupe en silence. Éclatée
+>   en `MT5_COMMON_DIR_HOST` / `MT5_COMMON_DIR_CONTAINER`. Comportement inchangé, mine retirée.
+> - **✅ TC PÉTROLE : fin du bombardement `.CLc1`.** Recognia/Exness n'a **aucune analyse** pour le
+>   brut — état permanent, pas une panne. Le code le comptait comme échec à chaque passage. Traité
+>   comme « non couvert » (saut propre). *(tc_fetch tourne sur le PC → à récupérer côté PC.)*
+> - **⚖️ Ce qui t'attend encore (ta décision)** : activer en DUR le plafond « risque cumulé par actif
+>   et par sens » (0,50 %) — aujourd'hui en observation, il aurait évité les −116 $ de cette nuit.
+>   Conforme aux cours. Tu as choisi « d'abord réparer la mesure » (fait) ; le cap est le prochain pas.
+
+
 > **>>> 2026-07-21 (~19h30 UTC) : GRAND MÉNAGE DES ERREURS DE CODE — 27 bugs prouvés corrigés, 2 documentés.** (521 tests orderflow + 295 bot verts, 3 EA compilés 0 erreur, aucun comportement de trading modifié)
 > - **Ta demande : « corrige toutes les erreurs »**, plan approuvé, puis balayage exhaustif :
 >   3 agents d'exploration + 71 agents de vérification adversariale (22 findings bruts,
