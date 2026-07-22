@@ -36,6 +36,15 @@ def adr(d1_bars: list[Bar], period: int = 14) -> float:
 SL_BUFFER_MIN_ATR = 0.05
 SL_BUFFER_MAX_ATR = 0.60
 
+# PHASE C (22/07) — SL VARIABLE piloté par la zone. Remplace le plancher fixe 1.0 ATR par une
+# distance proportionnelle à la largeur de la zone. La zone pilote son stop ; 1.0 ATR devient
+# un PLAFOND (max), plus un plancher. Shadow d'abord : `sl_variable_enabled=False` par défaut.
+# MIN = plancher bas (jamais de stop absurde sur micro-zone). MAX = plafond haut (stop jamais
+# démesuré). ZONE_MULT = le stop vaut N× la largeur de la zone en ATR.
+SL_VARIABLE_MIN_ATR = 0.5    # plancher bas : zone de 0.26 ATR → SL ≥ 0.50 ATR
+SL_VARIABLE_MAX_ATR = 1.5    # plafond haut : zone de 2.0 ATR → SL ≤ 1.50 ATR
+SL_VARIABLE_ZONE_MULT = 2.0  # stop = 2× largeur de zone (ex : zone 0.26 → 0.52 ATR)
+
 
 def sl_buffer(atr_val: float, k_atr: float,
               lo_atr: float = SL_BUFFER_MIN_ATR, hi_atr: float = SL_BUFFER_MAX_ATR) -> tuple[float, float]:
@@ -47,16 +56,30 @@ def sl_buffer(atr_val: float, k_atr: float,
 
 
 def build_entry(zone: Zone, atr_val: float, deep_atr: float = 0.70, sl_buffer_atr: float = 0.15,
-                min_stop_atr: float = 1.0, fvg_bounds: tuple[float, float] | None = None) -> dict | None:
+                min_stop_atr: float = 1.0, fvg_bounds: tuple[float, float] | None = None,
+                sl_variable: bool = False) -> dict | None:
     """Construit entry/sl/tp d'une zone (scénario A : repli, ordre LIMITE).
 
     SL STRUCTUREL au-delà du distal + MARGE ANTI-MÈCHE (clamp(k·ATR)), PLANCHER min_stop_atr·ATR
     (cours : SL LARGE, jamais serré) → évite l'effondrement du stop sur zone étroite (donc pas de lot
     surdimensionné). Retourne None si SL tomberait DANS la FVG (interdit par les cours).
-    Journalise sl_atr (distance du SL en ATR) et sl_buffer_atr (marge effectivement appliquée)."""
+    Journalise sl_atr (distance du SL en ATR) et sl_buffer_atr (marge effectivement appliquée).
+
+    Phase C (22/07) — sl_variable=True : le plancher n'est plus fixe (1.0 ATR) mais piloté par la
+    GÉOMÉTRIE de la zone. stop_dist = clamp(zone_width * SL_VARIABLE_ZONE_MULT * ATR,
+    SL_VARIABLE_MIN_ATR * ATR, SL_VARIABLE_MAX_ATR * ATR). Résultat : zones étroites → stop
+    réduit (0.5-0.8 ATR), zones larges → stop élargi (1.0-1.5 ATR). Mesuré en shadow d'abord."""
     if atr_val <= 0:
         return None
     min_stop = min_stop_atr * atr_val
+    # Phase C — SL variable : le plancher dépend de la zone, pas d'une constante
+    sl_mode = "fixed_floor"
+    if sl_variable and atr_val > 0:
+        zone_w = (zone.zone_hi - zone.zone_lo) / atr_val
+        zone_sl_atr = zone_w * SL_VARIABLE_ZONE_MULT
+        min_stop = max(SL_VARIABLE_MIN_ATR * atr_val,
+                       min(zone_sl_atr * atr_val, SL_VARIABLE_MAX_ATR * atr_val))
+        sl_mode = "zone_geometry"
     buf, buf_k = sl_buffer(atr_val, sl_buffer_atr)
     if zone.side == "demand":                      # long
         entry = zone.proximal - deep_atr * atr_val
@@ -89,7 +112,8 @@ def build_entry(zone: Zone, atr_val: float, deep_atr: float = 0.70, sl_buffer_at
     return {"entry": round(entry, 8), "sl": round(sl, 8), "tp": round(tp, 8),
             "rr": 1.0, "direction": direction, "risk_dist": round(abs(risk), 8),
             "order_kind": "limit", "trigger": 0.0, "scenario": "A",
-            "sl_atr": round(abs(risk) / atr_val, 3), "sl_buffer_atr": round(buf_k, 3)}
+            "sl_atr": round(abs(risk) / atr_val, 3), "sl_buffer_atr": round(buf_k, 3),
+            "sl_mode": sl_mode}
 
 
 def build_breakout(zone: Zone, atr_val: float, cur_price: float, sl_buffer_atr: float = 0.15,

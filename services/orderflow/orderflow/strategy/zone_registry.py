@@ -143,8 +143,10 @@ def _status(dist_atr: float) -> str:
 
 
 def _confirm(ins: Instrument, zone: Zone, ltf_bars, of_state, h4,
-             of_veto_enabled: bool = False, of_arm_min: int = 25) -> Confirmation:
-    """Confirmation primaire (par instrument) OR confirmation Ichimoku (outil des cours, chemin additionnel)."""
+             of_veto_enabled: bool = False, of_arm_min: int = 25,
+             require_choch: bool = False) -> Confirmation:
+    """Confirmation primaire (par instrument) OR confirmation Ichimoku (outil des cours, chemin additionnel).
+    Phase C (22/07) — require_choch=True : exige un CHoCH intrazone sur les LTF bars (shadow)."""
     if ins.confirm_mode == "order_flow":
         # Un veto OF explicite ne peut pas être annulé par Ichimoku. En Shadow,
         # enforce_veto=False conserve néanmoins le scénario pour mesurer ce veto.
@@ -153,7 +155,7 @@ def _confirm(ins: Instrument, zone: Zone, ltf_bars, of_state, h4,
     elif ins.confirm_mode == "direct":
         c = confirm_direct.check(zone, None)
     else:
-        c = confirm_pa.check(zone, ltf_bars)
+        c = confirm_pa.check(zone, ltf_bars, require_choch=require_choch)
     if c.armed:
         return c
     # chemin OR : Ichimoku aligné confirme aussi la réaction (Tenkan/Kijun + nuage)
@@ -352,7 +354,10 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                fvg_thin_enforce: bool = False,
                near_threshold: float = 0.5,
                session_veto_list: str = "",
-               session_veto_enforce: bool = False) -> tuple[Bias, list[Zone], list[Setup]]:
+               session_veto_enforce: bool = False,
+               # Phase C (22/07) — SL variable + CHoCH intrazone
+               sl_variable_enabled: bool = False,
+               require_choch: bool = False) -> tuple[Bias, list[Zone], list[Setup]]:
     """`h4` = bougies de CARTOGRAPHIE (H4 swing, H1 day, M15 intraday — cf. contrat K5).
     `bias_bars` = bougies servant au BIAIS : le VETO reste D1→H4 pour les TROIS horizons (charte),
     donc les passes H1/M15 passent les vraies H4 ici. Absent = biais calculé sur `h4` (ancien
@@ -517,7 +522,8 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         of_cf = (confirm_of.of_counterfactual(z, of_state, arm_min=of_arm_min)
                  if ins.confirm_mode == "order_flow" else {})
         conf = _confirm(ins, z, ltf_bars, of_state, h4,
-                        of_veto_enabled=of_veto_enabled, of_arm_min=of_arm_min)
+                        of_veto_enabled=of_veto_enabled, of_arm_min=of_arm_min,
+                        require_choch=require_choch)
         z.armed = conf.armed
         kept.append(z)
         if not conf.armed:
@@ -534,7 +540,8 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             continue
 
         fvg_bounds = (z.zone_lo, z.zone_hi) if z.kind == "FVG" else None
-        e = build_entry(z, atr_val, sl_buffer_atr=sl_buffer_atr, fvg_bounds=fvg_bounds)
+        e = build_entry(z, atr_val, sl_buffer_atr=sl_buffer_atr, fvg_bounds=fvg_bounds,
+                        sl_variable=sl_variable_enabled)
         if e is None:
             continue
         zid = make_zone_id(z, ins.digits)

@@ -75,7 +75,7 @@ class Settings(BaseSettings):
 
     # --- Filtres FVG (Phase B, 22/07) — shadow d'abord, porte dure après mesure ---
     # Filtre FVG morte : mit=1 + imbalance_restante <= seuil = zone déjà comblée (SMC:288). 33% des
-    # mit=1 ont imbalance_restante=0. Annoté dans meta["fvg_dead_zone"]. enforce=True → status "fvg_dead".
+    # mit=1 ont imbalance_restante=0. Annoté dans meta["fvg_dead_observed"]. enforce=True → status "fvg_dead".
     strategy_fvg_min_imbalance_restante: float = 0.05   # fraction restante du gap (0.05 = 5%)
     strategy_fvg_dead_zone_enforce: bool = False        # True = bloquer les zones mortes
 
@@ -96,6 +96,23 @@ class Settings(BaseSettings):
     # Utilise killzone_session() de shadow.py (UTC-based).
     strategy_session_veto_list: str = ""                 # "asia,newyork" pour bloquer les pires
     strategy_session_veto_enforce: bool = False          # True = bloquer les setups en session toxique
+
+    # --- SL variable piloté par la zone (Phase C, 22/07) — shadow d'abord ---
+    # Le plancher fixe 1.0 ATR est remplacé par une distance proportionnelle à la GÉOMÉTRIE de la zone.
+    # stop_dist = clamp(zone_width * zone_mult * ATR, min_atr * ATR, max_atr * ATR).
+    # Résultat : zones étroites (0.26 ATR) → SL réduit (0.52 ATR), zones larges → SL élargi (max 1.5 ATR).
+    # ATTENTION : la tentative +0.50 ATR uniforme a échoué (−2.73R). Cette approche est DIFFÉRENTE :
+    # on RÉTRÉCIT pour les zones étroites, on ÉLARGIT pour les zones larges. Mesuré en shadow d'abord.
+    # --- CHoCH intrazone (Phase C, 22/07) — confirmation d'entrée ---
+    # Exige un CHoCH (cassure de structure) dans le sens du trade sur les LTF bars quand la zone
+    # est touchée. C'est la confirmation que les cours enseignent (DEEP_SMART_MONEY_CONCEPTS.md:65).
+    # Shadow d'abord : quand True, le CHoCH bonus le score mais son absence ne bloque pas l'entrée.
+    strategy_require_choch_intrazone: bool = False        # True = exiger CHoCH intrazone
+
+    strategy_sl_variable_enabled: bool = False           # True = SL piloté par la zone (pas 1.0 ATR fixe)
+    strategy_sl_zone_mult: float = 2.0                   # coefficient multiplicateur largeur de zone
+    strategy_sl_min_atr: float = 0.5                     # plancher bas (jamais < 0.5 ATR)
+    strategy_sl_max_atr: float = 1.5                     # plafond haut (jamais > 1.5 ATR)
 
     strategy_telegram_bot_token: str = ""      # token du bot OMNI (réutilisé)
     strategy_telegram_chat_ids: str = ""       # admin + oncle (allowed_ids)
