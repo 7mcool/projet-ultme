@@ -1,6 +1,41 @@
 # Audit securite/coherence - rapport unique
 
-> **>>> 2026-07-21 (~16h40 UTC) : LE RANGE SELON LES COURS — la méthode DESCEND, elle ne monte pas. Et 3 bugs de carte corrigés.** (488 tests verts, aucun ordre perdu)
+> **>>> 2026-07-21 (~19h30 UTC) : GRAND MÉNAGE DES ERREURS DE CODE — 27 bugs prouvés corrigés, 2 documentés.** (521 tests orderflow + 295 bot verts, 3 EA compilés 0 erreur, aucun comportement de trading modifié)
+> - **Ta demande : « corrige toutes les erreurs »**, plan approuvé, puis balayage exhaustif :
+>   3 agents d'exploration + 71 agents de vérification adversariale (22 findings bruts,
+>   **22 confirmés 3 sceptiques sur 3, 0 réfuté**). Tout est sur `omni-refutation-fixes`.
+> - **Les 3 plus graves étaient dans la MESURE (le juge se mentait à lui-même)** :
+>   (1) le résolveur simulait les ordres STOP comme des LIMITES → des trades **impossibles**
+>   étaient comptés −1R et verrouillés ; (2) « jamais rempli » s'écrivait `EXPIRED 0R` ici et
+>   `CANCELLED` sur le VPS — le même mot, deux sens, et des **non-trades dans l'échantillon du
+>   juge** ; (3) les pertes ambiguës (`BOTH_HIT_SAME_BAR`, −1R) étaient **exclues** des paniers
+>   du juge → chaque brique jugée SANS ses pertes = biais optimiste systématique.
+> - **Deux horloges murales cassaient la reproductibilité** : l'heure des killzones et la
+>   « période en cours » des pivots venaient de l'heure d'exécution du cerveau, pas des bougies.
+>   Deux runs sur les mêmes données → deux mesures. Corrigé : tout dérive des clôtures.
+> - **Des garde-fous qui ne gardaient rien** : la fraîcheur order-flow (30 s) ne pouvait
+>   **structurellement jamais** déclencher (ts = heure d'écriture, pas des données Binance —
+>   un WebSocket mort paraissait frais) ; l'annulation d'un ordre n'empêchait pas de créditer
+>   un remplissage postérieur ; la quarantaine punissait des lignes innocentes du journal.
+> - **Des choses qui ne s'affichaient jamais** : « Réalisé du jour » (SQL qui plantait en
+>   silence depuis toujours), l'ATR des messages NO_SIGNAL (variable jamais assignée), le
+>   bilan trading du résumé cron (fonction écrite le 17/07, jamais branchée).
+> - **Des données qui se perdaient** : ta décision Telegram `MODIFIED` était **effacée** par le
+>   résolveur VPS au cycle suivant (écrasement jsonb → fusion) ; une décision humaine tombait
+>   définitivement sur une panne Postgres transitoire (curseur avancé quand même → borné).
+> - **Aussi** : fuites de handles EA (×3), drawdown du mail calculé à l'envers, niveau rond
+>   d'ETH mesuré contre les multiples de 1000 $, variante shadow `entry_035` sur une fausse
+>   proximale, terme 3 du sweep validé par un BOS *antérieur* au balayage, tps figé quand le
+>   flux s'arrête, `periodic()` qui tuait tout le service sur une erreur transitoire.
+> - **CE QUE JE N'AI PAS CORRIGÉ, ET POURQOI** : (1) l'appariement jumeau A/B peut marier le
+>   plan A d'une zone avec le plan B d'une AUTRE (confirmé 3/3) — chemin d'exécution retravaillé
+>   aujourd'hui même par une autre session, le toucher à chaud risquait un conflit de
+>   comportement ; à traiter en session dédiée. (2) `MT5_COMMON_DIR` : chemin CONTENEUR pour 2
+>   scripts, chemin HÔTE pour 5 — vérifié sur le VPS : la variable n'y est définie nulle part,
+>   chaque script vit sur son défaut correct ; la définir globalement casserait un groupe.
+>   (3) Les lignes historiques `EXPIRED 0R` restent en base telles quelles (rien réécrit).
+> - **À DÉPLOYER sur le VPS** pour prendre effet : les 4 scripts `mt5-monitor` corrigés + le
+>   service orderflow + recompiler/recharger les 3 EA (fuites de handles).
 > - **Ta méthode existe dans les cours — mais pas dans le sens que tu pensais.**
 >   « Un range D1 veut dire que quelque chose se prépare » → **OUI**, enseigné (`ICT:558-562` AMD ;
 >   `SMC:146` « les ranges = la liquidité **PARFAITE** pour les institutions »).
