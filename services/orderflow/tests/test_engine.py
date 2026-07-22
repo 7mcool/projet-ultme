@@ -40,3 +40,22 @@ def test_candle_rollover():
     e.on_trade(mk(101, 1, AggressorSide.BUY, base + 61_000))  # nouvelle bougie -> cloture la 1re
     assert len(e.candles) == 1
     assert e.candles[0]["close"] == 100
+
+
+def test_tps_retombe_a_zero_quand_le_flux_s_arrete():
+    """Corrigé 21/07 : ancré sur le DERNIER trade, le tps restait figé à sa valeur d'activité
+    quand le flux s'arrêtait (WS coupé) — la composante speed du score mentait indéfiniment."""
+    e = SymbolEngine("binance", "BTCUSDT", candle_seconds=60)
+    vieux = 1_600_000_000_000                       # très loin dans le passé vs l'horloge
+    for i in range(50):
+        e.on_trade(mk(100, 1, AggressorSide.BUY, vieux + i * 100))
+    assert e.trades_per_second() == 0.0             # plus rien dans la fenêtre ancrée sur MAINTENANT
+
+
+def test_snapshot_expose_la_fraicheur_reelle_des_donnees():
+    """data_ts = ts du dernier événement Binance reçu — c'est lui qui alimente crypto_of_state.ts
+    pour que strategy_of_max_age_seconds mesure l'âge des DONNÉES, pas de la boucle d'écriture."""
+    e = SymbolEngine("binance", "BTCUSDT", candle_seconds=60)
+    assert e.snapshot()["data_ts"] is None          # aucune donnée = aucune fraîcheur à annoncer
+    e.on_trade(mk(100, 1, AggressorSide.BUY, 1_700_000_000_123))
+    assert e.snapshot()["data_ts"] == 1_700_000_000_123

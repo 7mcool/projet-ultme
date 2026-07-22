@@ -33,7 +33,10 @@ def write_bridge(symbol: str, snap: dict) -> None:
         return
     base = _bridge_base(symbol) or symbol
     sc = snap["score"]
-    line = f"score={sc} dir={1 if sc > 0 else (-1 if sc < 0 else 0)} label={snap['label']} price={snap['price']} ts={int(time.time() * 1000)}"
+    # ts = fraîcheur des DONNÉES (dernier trade/carnet reçu), pas l'heure d'écriture — même
+    # contrat que crypto_of_state.ts : un flux coupé doit se VOIR (ts=0 tant qu'aucune donnée).
+    line = (f"score={sc} dir={1 if sc > 0 else (-1 if sc < 0 else 0)} label={snap['label']} "
+            f"price={snap['price']} ts={int(snap.get('data_ts') or 0)}")
     tmp = os.path.join(d, f".OF_{base}.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(line)
@@ -70,29 +73,38 @@ async def main() -> None:
             await asyncio.sleep(5)
             now = int(time.time() * 1000)
             tick += 1
-            for s, e in engines.items():
-                new = [c for c in e.candles if c["ts"] > last_saved[s]]
-                if new:
-                    await storage.save_candles([{"exchange": "binance", "symbol": s, **c} for c in new])
-                    last_saved[s] = new[-1]["ts"]
-                snap = e.snapshot()
-                write_bridge(s, snap)   # pont vers OMNI (OF_<BASE>.txt)
-                await storage.upsert_of_state({   # état lu par le cerveau stratégie (confirmation POI)
-                    "exchange": "binance", "symbol": s, "score": snap["score"],
-                    "delta": snap["delta"], "cvd": snap["cvd"], "price": snap["price"],
-                    "absorption_buy": snap.get("absorption_buy", 0), "absorption_sell": snap.get("absorption_sell", 0),
-                    "poc": snap.get("poc"), "val": snap.get("val"), "vah": snap.get("vah"),
-                    "ts": now,
-                })
-                if tick % 6 == 0:      # battement ~30s : preuve visible du calcul
-                    log.info("%s prix=%s score=%d (%s) delta=%.0f cvd=%.0f obi=%.2f tps=%.1f",
-                             s, snap["price"], snap["score"], snap["label"], snap["delta"], snap["cvd"],
-                             snap["ob_imbalance"], snap["trades_per_second"])
-                for a in alerts.evaluate(snap, now):
-                    await storage.save_alert(a)
-                    await telegram.send(format_alert(a))
-            if tick % 720 == 0:      # ~ toutes les heures
-                await storage.purge()
+            try:
+                for s, e in engines.items():
+                    new = [c for c in e.candles if c["ts"] > last_saved[s]]
+                    if new:
+                        await storage.save_candles([{"exchange": "binance", "symbol": s, **c} for c in new])
+                        last_saved[s] = new[-1]["ts"]
+                    snap = e.snapshot()
+                    write_bridge(s, snap)   # pont vers OMNI (OF_<BASE>.txt)
+                    await storage.upsert_of_state({   # état lu par le cerveau stratégie (confirmation POI)
+                        "exchange": "binance", "symbol": s, "score": snap["score"],
+                        "delta": snap["delta"], "cvd": snap["cvd"], "price": snap["price"],
+                        "absorption_buy": snap.get("absorption_buy", 0), "absorption_sell": snap.get("absorption_sell", 0),
+                        "poc": snap.get("poc"), "val": snap.get("val"), "vah": snap.get("vah"),
+                        # ts = fraîcheur des DONNÉES Binance (dernier trade/carnet), PAS l'heure de
+                        # cette boucle (corrigé 21/07) : estampillé now, un WebSocket coupé depuis
+                        # des heures paraissait « frais » à 5 s près et le garde-fou
+                        # strategy_of_max_age_seconds ne pouvait structurellement jamais déclencher.
+                        "ts": snap.get("data_ts"),
+                    })
+                    if tick % 6 == 0:      # battement ~30s : preuve visible du calcul
+                        log.info("%s prix=%s score=%d (%s) delta=%.0f cvd=%.0f obi=%.2f tps=%.1f",
+                                 s, snap["price"], snap["score"], snap["label"], snap["delta"], snap["cvd"],
+                                 snap["ob_imbalance"], snap["trades_per_second"])
+                    for a in alerts.evaluate(snap, now):
+                        await storage.save_alert(a)
+                        await telegram.send(format_alert(a))
+                if tick % 720 == 0:      # ~ toutes les heures
+                    await storage.purge()
+            except Exception as ex:  # noqa: BLE001 — une panne transitoire (Postgres, pont absent)
+                # ne doit pas tuer periodic() : son crash faisait lever asyncio.gather et arrêtait
+                # TOUT le service, y compris l'ingestion WebSocket conçue pour survivre à tout.
+                log.warning("periodic: %s: %s (cycle saute, on continue)", type(ex).__name__, ex)
 
     log.info("Order Flow demarre : %s %s (%s)", provider.name, settings.crypto_market, ", ".join(engines))
     tasks = [provider.run(symbols, on_trade, on_book), periodic()]
