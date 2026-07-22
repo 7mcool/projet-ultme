@@ -14,7 +14,10 @@ from .types import Bias, Setup
 
 def _atomic_write(path: str, text: str) -> None:
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    # newline="\n" : l'EA compare les champs à l'ÉGALITÉ STRICTE (ZX_field ne trim pas) — sous
+    # Windows le mode texte traduirait \n en \r\n et collerait un \r au dernier champ de chaque
+    # ligne. Sur le VPS Linux (prod), octets identiques.
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
         f.flush()
         os.fsync(f.fileno())

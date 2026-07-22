@@ -4,6 +4,7 @@ Decouple de l'I/O : on lui pousse des NormalizedTrade / NormalizedOrderBook, il 
 """
 from __future__ import annotations
 
+import time
 from collections import deque
 
 from . import indicators as ind
@@ -64,9 +65,12 @@ class SymbolEngine:
     def trades_per_second(self) -> float:
         if not self.recent_trades:
             return 0.0
-        last = self.recent_trades[-1].timestamp
+        # Ancré sur l'HORLOGE, pas sur le dernier trade reçu (corrigé 21/07) : ancré sur le dernier
+        # trade, le tps restait figé à sa dernière valeur d'activité quand le flux s'arrêtait
+        # (marché calme, WS coupé) — la composante speed du score mentait indéfiniment.
+        ref = int(time.time() * 1000)
         w = settings.crypto_speed_window_s * 1000
-        n = sum(1 for t in self.recent_trades if last - t.timestamp <= w)
+        n = sum(1 for t in self.recent_trades if ref - t.timestamp <= w)
         return round(n / max(1, settings.crypto_speed_window_s), 2)
 
     def _cvd_norm(self) -> float:
@@ -115,6 +119,12 @@ class SymbolEngine:
             "cvd": round(self.cvd, 2),
             "ob_imbalance": round(obi, 4),
             "trades_per_second": self.trades_per_second(),
+            # data_ts = fraîcheur RÉELLE des données Binance (dernier trade/carnet reçu), pas
+            # l'heure d'écriture : c'est lui qui doit alimenter crypto_of_state.ts pour que le
+            # garde-fou strategy_of_max_age_seconds mesure l'âge des DONNÉES, pas de la boucle.
+            "data_ts": max([t for t in (
+                self.recent_trades[-1].timestamp if self.recent_trades else None,
+                getattr(self.last_book, "timestamp", None)) if t is not None], default=None),
             "buy_pct": round(d["buy_pct"], 1),
             "components": {k: round(v, 4) for k, v in comps.items()},
             "score": score,

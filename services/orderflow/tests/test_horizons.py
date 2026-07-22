@@ -119,9 +119,12 @@ def test_chaque_horizon_porte_sa_cle_de_contrat_et_son_declencheur():
         # killzones en swing (« pas besoin » ICT:750 contre « uniquement dans la session » SMC:516) :
         # seule la mesure peut trancher, et elle exige d'annoter aussi le H4. Annotation, pas porte.
         assert m["session_course"] is not None
-        # L'heure de la décision doit être l'heure RÉELLE, pas celle d'ouverture de la bougie de
-        # cartographie (qui pouvait dater de 4 h et rendait toute mesure de killzone inexploitable).
-        assert m["heure_utc"] == time.gmtime().tm_hour
+        # L'heure de la décision = CLÔTURE de la bougie la plus fraîche, DÉRIVÉE DES DONNÉES
+        # (corrigé 2× le 21/07 : l'ouverture datait de 4 h ; puis time.gmtime() cassait le
+        # déterminisme — l'heure d'exécution du cerveau n'est pas une propriété du marché).
+        # UPTREND_OB : dernière ouverture = 14 h, pas de LTF → clôture 14 h + durée de l'UT.
+        from orderflow.strategy.bars import tf_seconds
+        assert m["heure_utc"] == (14 + tf_seconds(tf) // 3600) % 24
         assert "heure_bougie_utc" in m                      # l'ancienne valeur reste comparable
         assert tf in setups[0].zone_id                            # l'UT distingue les zones côté EA
 

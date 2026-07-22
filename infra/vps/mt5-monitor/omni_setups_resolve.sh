@@ -95,7 +95,17 @@ SET status=i.status,
     mark_r=i.mark_r,
     observed_bars=i.observed_bars,
     resolver_tf=i.resolver_tf,
-    variant_results=i.variant_results,
+    -- FUSION, pas écrasement (corrigé 21/07) : l'import reconstruit ses plans depuis la colonne
+    -- shadow UNIQUEMENT — écraser variant_results entier effaçait la variante humaine
+    -- 'human_modified' (storage.add_setup_variant) au premier cycle du résolveur. On garde les
+    -- clés de plans existantes que l'import ne connaît pas ; l'import garde la priorité sur les
+    -- siennes. (La résolution du plan humain lui-même reste à outiller côté export.)
+    variant_results=jsonb_set(
+      coalesce(i.variant_results, s.variant_results, '{}'::jsonb),
+      '{plans}',
+      coalesce(s.variant_results->'plans','{}'::jsonb)
+        || coalesce(i.variant_results->'plans','{}'::jsonb)
+    ),
     resolved_at=CASE
       WHEN i.status IN ('TP_HIT','SL_HIT','EXPIRED','CANCELLED','AMBIGUOUS_FILL_BAR',
                         'PLAN_INCOMPLETE','ERROR') THEN now()

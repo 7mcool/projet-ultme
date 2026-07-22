@@ -121,10 +121,16 @@ else
   FAILS="Aucune erreur cron detectee."
 fi
 
+# BRANCHÉ le 21/07 : trade_bilan() (« Correction #1, 17/07 ») était définie mais JAMAIS appelée —
+# le bilan trading (solde, PnL 24h, raisons de non-trade) n'apparaissait dans aucun message.
+BILAN="$(trade_bilan 2>/dev/null)"
+
 MSG="<b>${TITLE} cron MT5</b>
 Fenetre : ${HOURS}h
 Executions : <b>${TOTAL}</b> | OK : <b>${OKN}</b> | Erreurs : <b>${FAILN}</b>
-
+${BILAN:+
+$BILAN
+}
 <b>Dernier etat par script</b>${SUMMARY}
 
 <b>Erreurs recentes</b>

@@ -86,3 +86,11 @@ def test_qualite_hors_signature_anti_churn():
     a = "setup_id=Z|entry=1.1|q100=50|stars=2|generated=1"
     b = "setup_id=Z|entry=1.1|q100=90|stars=5|generated=2"
     assert _poi_signature([a]) == _poi_signature([b])
+
+
+def test_atomic_write_jamais_de_cr_quel_que_soit_l_os(tmp_path):
+    """L'EA compare les champs à l'égalité stricte (ZX_field ne trim pas) : un \r collé au
+    dernier champ d'une ligne rendrait armed/expiry illisibles EN SILENCE. Octets prouvés."""
+    p = tmp_path / "POI_TEST.txt"
+    feeds._atomic_write(str(p), "a=1|b=2\nc=3|d=4\n")
+    assert b"\r" not in p.read_bytes()

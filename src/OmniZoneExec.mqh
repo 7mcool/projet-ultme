@@ -1260,7 +1260,7 @@ void ZX_LogFills()
    for(int i=PositionsTotal()-1;i>=0;i--)
    {
       ulong tk=PositionGetTicket(i); if(tk==0) continue;
-      if(StringFind(PositionGetString(POSITION_COMMENT),"ZL:")<0) continue;   // seulement les positions zone
+      if(StringFind(PositionGetString(POSITION_COMMENT),"ZL:")!=0) continue;  // seulement les positions zone (préfixe STRICT, comme partout ailleurs)
       string psym=PositionGetString(POSITION_SYMBOL);
       if(!ZX_OwnsSymbol(psym)) continue;                 // #6 : seul le chart PROPRIÉTAIRE journalise (pas de double-log inter-charts)
       // POSITION_IDENTIFIER = INVARIANT (le ticket peut changer sur swap/overnight crypto) → clé de jointure canonique.

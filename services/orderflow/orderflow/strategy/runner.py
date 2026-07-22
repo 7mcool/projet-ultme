@@ -569,16 +569,19 @@ def _read_zone_events(bridge_dir: str, from_line: int) -> tuple[int, list[dict]]
         log.warning("ZONE_EVENTS a ete tronque/rotate (curseur=%d, lignes=%d) : reprise au debut.", from_line, end)
         from_line = 0
     events = []
-    for ln in lines[from_line:end]:
+    for off, ln in enumerate(lines[from_line:end]):
         p = ln.split(";")
         if len(p) >= 9:
+            # "line" = index fichier RÉEL de l'event (les lignes vides/mal formées sont sautées,
+            # donc l'index dans `events` ne suffit pas) → la quarantaine vise la BONNE ligne.
             events.append({"dt": p[0], "symbol": p[1], "reason": p[2], "dir": p[3],
                            "entry": p[4], "sl": p[5], "tp": p[6], "lot": p[7], "setup_id": p[8],
                            "risk_pct": p[9] if len(p) > 9 else "",
                            "zone_key": p[10] if len(p) > 10 else "",
-                           "event_ms": p[11] if len(p) > 11 else ""})
+                           "event_ms": p[11] if len(p) > 11 else "",
+                           "line": from_line + off})
         elif ln.strip():
-            log.error("ZONE_EVENTS ligne mal formee ignoree a l'index %d: %r", from_line + len(events), ln[:160])
+            log.error("ZONE_EVENTS ligne mal formee ignoree a la ligne %d: %r", from_line + off + 1, ln[:160])
     return end, events
 
 
@@ -667,6 +670,149 @@ def _block_reason(bridge_dir: str) -> str:
 _POS_TF_CACHE: tuple[float, dict[str, int]] = (0.0, {})
 _ev_fail: dict[int, int] = {}     # curseur → nb d'échecs consécutifs (anti-blocage de la pompe)
 _EV_MAX_RETRY = 3                 # au-delà : la ligne est mise en quarantaine et le flux repart
+
+
+async def _pump_zone_events(storage: Storage, state: dict, ev_cursor: int, now: float) -> int:
+    """Pompe le journal dédié ZONE_EVENTS.csv (écrit par l'EA) : ingère chaque event en base,
+    confirme la pose (ZONE_PENDING), notifie les trades exécutés/clôturés. Retourne le curseur.
+
+    Extraite de la boucle principale pour être TESTABLE : la quarantaine ciblée (retry sur la
+    ligne fichier exacte, alerte, saut d'UNE seule ligne) se prouve maintenant par des tests,
+    pas seulement par l'arithmétique d'un dict."""
+    try:
+        old_cursor = ev_cursor
+        fail_at = None               # ligne fichier de l'event en cours : cible EXACTE de la quarantaine
+        new_cursor, events = _read_zone_events(settings.crypto_bridge_dir, ev_cursor)
+        for e in events:
+            fail_at = e["line"]
+            r = e["reason"]
+            try:
+                event_key = hashlib.sha256("\x1f".join(
+                    str(e.get(k, "")) for k in
+                    ("event_ms", "dt", "symbol", "reason", "dir", "entry", "sl", "tp",
+                     "lot", "setup_id", "risk_pct", "zone_key")
+                ).encode("utf-8")).hexdigest()
+                await storage.insert_execution_event(event_key, e)
+                if r.startswith("ENTER"):
+                    # FILL réel : ouvre le trade dans le ledger, et notif « ✅ TRADE EXÉCUTÉ » SEULEMENT si c'est
+                    # une ouverture NOUVELLE (insert réel) → un replay après redémarrage ne re-notifie pas.
+                    direction = 1 if e["dir"] == "1" else -1
+                    inserted = True
+                    try:
+                        inserted = await storage.insert_trade_open(
+                            int(e["setup_id"]), e["symbol"], "long" if direction == 1 else "short",
+                            float(e["entry"]), float(e["sl"]), float(e["tp"]),
+                            lot=float(e["lot"] or 0), risk_pct=float(e["risk_pct"] or 0),
+                            zone_key=e["zone_key"] or None, event_ms=int(e["event_ms"] or 0) or None)
+                    except (ValueError, TypeError) as ie:
+                        # inserted=False : sinon la valeur par défaut True survit à l'échec et on notifie
+                        # « TRADE EXÉCUTÉ » pour un trade ABSENT du ledger (contrat : notif ⇔ insert réel).
+                        inserted = False
+                        log.warning("insert_trade_open %s échoue (%s)", e["symbol"], type(ie).__name__)
+                    if inserted:
+                        row = {"symbol": e["symbol"], "dir": "BUY" if direction == 1 else "SELL",
+                               "entry": e["entry"], "sl": e["sl"], "tp": e["tp"], "lot": e["lot"],
+                               "risk_pct": e["risk_pct"] or "non mesure"}
+                        pv = _pivots_cache.get(e["symbol"])
+                        _ins = get(e["symbol"])
+                        try:
+                            # Même correction que pour les signaux : les paliers se filtrent sur
+                            # le PRIX COURANT, et s'affichent aux décimales de l'instrument.
+                            scen = _tp_scenarios(
+                                float(e["entry"]), float(e["tp"]), float(e["sl"]), direction, pv,
+                                cur_price=_price_cache.get(e["symbol"]),
+                                digits=(_ins.digits if _ins else 8))
+                        except (ValueError, TypeError):
+                            scen = None
+                        await notify_mod.send(notify_mod.format_trade(row, pivots=pv, scenarios=scen))
+                        log.info("TRADE EXÉCUTÉ %s %s entry=%s", e["symbol"], e["dir"], e["entry"])
+                elif r.startswith("EXIT"):
+                    # CLOSE réel : clôt le ledger (result_r) — AUTO-GUÉRISON si pas d'ENTER (perdu pendant un arrêt).
+                    # L'EA met le PRIX DE SORTIE dans le champ entry et le PROFIT dans le champ lot.
+                    # Notif « 🏁 TRADE CLÔTURÉ » SEULEMENT sur une clôture NOUVELLE (res non None) → replay silencieux.
+                    res = None
+                    try:
+                        res = await storage.update_trade_close(
+                            int(e["setup_id"]), float(e["entry"]), float(e["lot"]),
+                            symbol=e["symbol"], dir_=("long" if e["dir"] == "1" else "short"))
+                    except (ValueError, TypeError):
+                        res = None
+                    if res:
+                        await notify_mod.send(notify_mod.format_trade_closed(
+                            res["symbol"], res["dir"], res.get("result_r"), e["lot"]))
+                        log.info("TRADE CLÔTURÉ %s %s R=%s", e["symbol"], r, res.get("result_r"))
+                    # MÉMOIRE PAR INSTRUMENT : un stop touché met CET actif en pause, un gain
+                    # remet son compteur à zéro. Volontairement HORS du `if res` : la pause doit
+                    # tenir même si la base est indisponible — c'est un garde-fou, pas un rapport.
+                    _note_trade_exit(e["symbol"], r, e["lot"], now,
+                                     event_id=str(e.get("event_ms") or "") + "|" + str(e.get("setup_id") or ""))
+                elif r.startswith("ZONE_PENDING_FAIL"):
+                    log.info("pose ordre ÉCHOUÉE %s %s entry=%s", e["symbol"], r, e["entry"])
+                elif r == "LOT_OR_MARGIN":
+                    # TRANSPARENCE : setup valide mais lot < lot min (risque trop petit pour la distance de SL) →
+                    # on ne trade pas, et on le DIT (1× par setup) au lieu d'un silence. dépot du zone_id dans setup_id.
+                    zid = e["setup_id"]
+                    if zid not in _lot_warned:
+                        _lot_warned.add(zid)
+                        await notify_mod.send(notify_mod.format_order_unsized(e["symbol"]))
+                    log.info("ordre NON DIMENSIONNÉ %s (lot<min) entry=%s", e["symbol"], e["entry"])
+                elif r.startswith("ZONE_PENDING_"):
+                    # ORDRE PLACÉ (succès) : notif « 📌 ORDRE PLACÉ » 1× par setup (type limit/stop dans la raison).
+                    otype = r[len("ZONE_PENDING_"):]
+                    zid = e["setup_id"]
+                    st = state.get(zid)
+                    already = bool((st and st.get("placed_notified")) or (zid in _placed_notified))
+                    if not already:
+                        _placed_notified.add(zid)
+                        if st is not None:
+                            st["placed_notified"] = True
+                        row = {"symbol": e["symbol"], "entry": e["entry"], "sl": e["sl"], "tp": e["tp"],
+                               "lot": e["lot"], "risk_pct": e["risk_pct"]}
+                        await notify_mod.send(notify_mod.format_order_placed(row, otype))
+                    log.info("pose ordre %s %s entry=%s", e["symbol"], r, e["entry"])
+            except Exception as ex:  # noqa: BLE001 — un event en panne ne tue pas la boucle…
+                log.warning("event %s %s: %s: %s", e.get("symbol"), r, type(ex).__name__, ex)
+                # …mais il ne doit pas non plus être PERDU EN SILENCE. Le `continue` du 19/07
+                # jetait l'event à la PREMIÈRE panne transitoire (base indisponible une seconde),
+                # sans retry ni alerte : trou muet dans la mesure. On re-lève vers la quarantaine
+                # ci-dessous, qui connaît désormais la ligne EXACTE (fail_at) : les lignes déjà
+                # traitées sont acquises, la fautive est retentée _EV_MAX_RETRY fois puis mise de
+                # côté SEULE, en le disant (le gel-772-fois du 20/07 ne peut pas revenir).
+                raise
+        ev_cursor = new_cursor
+        _ev_fail.clear()             # lot complet traité : plus aucun échec en cours de suivi
+    except Exception as e:  # noqa: BLE001
+        # QUARANTAINE (leçon du 20/07 14h02, CIBLÉE le 21/07) : une ligne qui échoue faisait
+        # reculer le curseur, donc la MÊME ligne était rejouée sans fin (772 fois) et TOUT le
+        # flux restait bloqué derrière. Depuis le 21/07 elle vise la ligne fichier EXACTE
+        # (fail_at) et non plus la première du lot : plus de ligne innocente mise de côté ni
+        # rejouée pendant les retries (le rejeu doublait p.ex. le streak via _note_trade_exit).
+        at = fail_at if fail_at is not None else old_cursor
+        # un SEUL échec suivi à la fois : sans cette purge, un compteur orphelin survivrait à
+        # une rotation du fichier et une ligne NEUVE au même index hériterait de ses échecs.
+        for k in list(_ev_fail):
+            if k != at:
+                _ev_fail.pop(k)
+        _ev_fail[at] = _ev_fail.get(at, 0) + 1
+        tries = _ev_fail[at]
+        if tries >= _EV_MAX_RETRY:
+            _ev_fail.pop(at, None)
+            ev_cursor = at + 1                               # on saute LA ligne fautive, une seule
+            log.error("event ligne %d mise en QUARANTAINE apres %d echecs (%s: %s) — le flux repart",
+                      at + 1, tries, type(e).__name__, e)
+            try:
+                await notify_mod.send(
+                    "⚠️ <b>Un événement d'exécution n'a pas pu être enregistré</b>\n\n"
+                    f"Ligne {at + 1} du journal ({type(e).__name__}). Elle est mise de côté "
+                    "pour que le reste continue d'être traité — les notifications et la mesure "
+                    "repartent normalement. Le détail est dans le journal du cerveau.")
+            except Exception:                                # noqa: BLE001 — l'alerte ne doit rien casser
+                pass
+        else:
+            ev_cursor = at           # reprise À la ligne fautive : l'acquis n'est pas rejoué
+            log.warning("poll zone events: %s: %s (essai %d/%d, reprise ligne %d)",
+                        type(e).__name__, e, tries, _EV_MAX_RETRY, at + 1)
+    return ev_cursor
 
 
 def _horizon_open_count(state: dict, tf: str) -> int:
@@ -1630,127 +1776,7 @@ async def main() -> None:
         except Exception as e:  # noqa: BLE001
             log.warning("ingestion decisions humaines: %s", type(e).__name__)
         # Journal zone dédié → confirme la pose (ZONE_PENDING) + notifie les TRADES EXÉCUTÉS (ENTER)
-        try:
-            old_cursor = ev_cursor
-            new_cursor, events = _read_zone_events(settings.crypto_bridge_dir, ev_cursor)
-            for e in events:
-                r = e["reason"]
-                try:
-                    event_key = hashlib.sha256("\x1f".join(
-                        str(e.get(k, "")) for k in
-                        ("event_ms", "dt", "symbol", "reason", "dir", "entry", "sl", "tp",
-                         "lot", "setup_id", "risk_pct", "zone_key")
-                    ).encode("utf-8")).hexdigest()
-                    await storage.insert_execution_event(event_key, e)
-                    if r.startswith("ENTER"):
-                        # FILL réel : ouvre le trade dans le ledger, et notif « ✅ TRADE EXÉCUTÉ » SEULEMENT si c'est
-                        # une ouverture NOUVELLE (insert réel) → un replay après redémarrage ne re-notifie pas.
-                        direction = 1 if e["dir"] == "1" else -1
-                        inserted = True
-                        try:
-                            inserted = await storage.insert_trade_open(
-                                int(e["setup_id"]), e["symbol"], "long" if direction == 1 else "short",
-                                float(e["entry"]), float(e["sl"]), float(e["tp"]),
-                                lot=float(e["lot"] or 0), risk_pct=float(e["risk_pct"] or 0),
-                                zone_key=e["zone_key"] or None, event_ms=int(e["event_ms"] or 0) or None)
-                        except (ValueError, TypeError) as ie:
-                            # inserted=False : sinon la valeur par défaut True survit à l'échec et on notifie
-                            # « TRADE EXÉCUTÉ » pour un trade ABSENT du ledger (contrat : notif ⇔ insert réel).
-                            inserted = False
-                            log.warning("insert_trade_open %s échoue (%s)", e["symbol"], type(ie).__name__)
-                        if inserted:
-                            row = {"symbol": e["symbol"], "dir": "BUY" if direction == 1 else "SELL",
-                                   "entry": e["entry"], "sl": e["sl"], "tp": e["tp"], "lot": e["lot"],
-                                   "risk_pct": e["risk_pct"] or "non mesure"}
-                            pv = _pivots_cache.get(e["symbol"])
-                            _ins = get(e["symbol"])
-                            try:
-                                # Même correction que pour les signaux : les paliers se filtrent sur
-                                # le PRIX COURANT, et s'affichent aux décimales de l'instrument.
-                                scen = _tp_scenarios(
-                                    float(e["entry"]), float(e["tp"]), float(e["sl"]), direction, pv,
-                                    cur_price=_price_cache.get(e["symbol"]),
-                                    digits=(_ins.digits if _ins else 8))
-                            except (ValueError, TypeError):
-                                scen = None
-                            await notify_mod.send(notify_mod.format_trade(row, pivots=pv, scenarios=scen))
-                            log.info("TRADE EXÉCUTÉ %s %s entry=%s", e["symbol"], e["dir"], e["entry"])
-                    elif r.startswith("EXIT"):
-                        # CLOSE réel : clôt le ledger (result_r) — AUTO-GUÉRISON si pas d'ENTER (perdu pendant un arrêt).
-                        # L'EA met le PRIX DE SORTIE dans le champ entry et le PROFIT dans le champ lot.
-                        # Notif « 🏁 TRADE CLÔTURÉ » SEULEMENT sur une clôture NOUVELLE (res non None) → replay silencieux.
-                        res = None
-                        try:
-                            res = await storage.update_trade_close(
-                                int(e["setup_id"]), float(e["entry"]), float(e["lot"]),
-                                symbol=e["symbol"], dir_=("long" if e["dir"] == "1" else "short"))
-                        except (ValueError, TypeError):
-                            res = None
-                        if res:
-                            await notify_mod.send(notify_mod.format_trade_closed(
-                                res["symbol"], res["dir"], res.get("result_r"), e["lot"]))
-                            log.info("TRADE CLÔTURÉ %s %s R=%s", e["symbol"], r, res.get("result_r"))
-                        # MÉMOIRE PAR INSTRUMENT : un stop touché met CET actif en pause, un gain
-                        # remet son compteur à zéro. Volontairement HORS du `if res` : la pause doit
-                        # tenir même si la base est indisponible — c'est un garde-fou, pas un rapport.
-                        _note_trade_exit(e["symbol"], r, e["lot"], now,
-                                         event_id=str(e.get("event_ms") or "") + "|" + str(e.get("setup_id") or ""))
-                    elif r.startswith("ZONE_PENDING_FAIL"):
-                        log.info("pose ordre ÉCHOUÉE %s %s entry=%s", e["symbol"], r, e["entry"])
-                    elif r == "LOT_OR_MARGIN":
-                        # TRANSPARENCE : setup valide mais lot < lot min (risque trop petit pour la distance de SL) →
-                        # on ne trade pas, et on le DIT (1× par setup) au lieu d'un silence. dépot du zone_id dans setup_id.
-                        zid = e["setup_id"]
-                        if zid not in _lot_warned:
-                            _lot_warned.add(zid)
-                            await notify_mod.send(notify_mod.format_order_unsized(e["symbol"]))
-                        log.info("ordre NON DIMENSIONNÉ %s (lot<min) entry=%s", e["symbol"], e["entry"])
-                    elif r.startswith("ZONE_PENDING_"):
-                        # ORDRE PLACÉ (succès) : notif « 📌 ORDRE PLACÉ » 1× par setup (type limit/stop dans la raison).
-                        otype = r[len("ZONE_PENDING_"):]
-                        zid = e["setup_id"]
-                        st = state.get(zid)
-                        already = bool((st and st.get("placed_notified")) or (zid in _placed_notified))
-                        if not already:
-                            _placed_notified.add(zid)
-                            if st is not None:
-                                st["placed_notified"] = True
-                            row = {"symbol": e["symbol"], "entry": e["entry"], "sl": e["sl"], "tp": e["tp"],
-                                   "lot": e["lot"], "risk_pct": e["risk_pct"]}
-                            await notify_mod.send(notify_mod.format_order_placed(row, otype))
-                        log.info("pose ordre %s %s entry=%s", e["symbol"], r, e["entry"])
-                except Exception as ex:  # noqa: BLE001 — un event corrompu ne tue pas la boucle
-                    log.warning("event %s %s: %s: %s", e.get("symbol"), r, type(ex).__name__, ex)
-                    # `continue` et PAS `raise` : un raise remonte au except externe qui restaure
-                    # ev_cursor=old_cursor → le curseur ne progresse JAMAIS, le même event empoisonné est
-                    # rejoué à chaque tour et GÈLE toute l'ingestion ZONE_EVENTS (fills, clôtures, notifs).
-                    # Isoler l'event est sûr : les inserts sont idempotents (ON CONFLICT / sets de dédup).
-                    continue
-            ev_cursor = new_cursor
-        except Exception as e:  # noqa: BLE001
-            # QUARANTAINE (leçon du 20/07 14h02) : une ligne qui échoue faisait reculer le curseur,
-            # donc la MÊME ligne était rejouée sans fin (772 fois) et TOUT le flux restait bloqué
-            # derrière — plus aucune notification, plus aucun trade en base. Après _EV_MAX_RETRY
-            # échecs sur la même position, on met la ligne de côté, on le DIT, et on avance.
-            _ev_fail[old_cursor] = _ev_fail.get(old_cursor, 0) + 1
-            tries = _ev_fail[old_cursor]
-            if tries >= _EV_MAX_RETRY:
-                _ev_fail.pop(old_cursor, None)
-                ev_cursor = old_cursor + 1                       # on saute LA ligne fautive, une seule
-                log.error("event ligne %d mise en QUARANTAINE apres %d echecs (%s: %s) — le flux repart",
-                          old_cursor + 1, tries, type(e).__name__, e)
-                try:
-                    await notify_mod.send(
-                        "⚠️ <b>Un événement d'exécution n'a pas pu être enregistré</b>\n\n"
-                        f"Ligne {old_cursor + 1} du journal ({type(e).__name__}). Elle est mise de côté "
-                        "pour que le reste continue d'être traité — les notifications et la mesure "
-                        "repartent normalement. Le détail est dans le journal du cerveau.")
-                except Exception:                                # noqa: BLE001 — l'alerte ne doit rien casser
-                    pass
-            else:
-                ev_cursor = old_cursor
-                log.warning("poll zone events: %s: %s (essai %d/%d, curseur conserve)",
-                            type(e).__name__, e, tries, _EV_MAX_RETRY)
+        ev_cursor = await _pump_zone_events(storage, state, ev_cursor, now)
         # CLÔTURE adaptée à la durée réelle : TP atteint (terminé) / stop cassé ou disparu (invalidé) /
         # validité écoulée (expiré). On notifie 1× avec la BONNE raison puis on oublie le setup.
         for c in lifecycle_mod.evaluate_closures(state, now, _price_cache.get, close_grace_s):

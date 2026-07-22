@@ -258,10 +258,12 @@ process() {
 
   newrows=$( { echo "CREATE TEMP TABLE stg(row_hash text,account text,ea text,dt text,symbol text,tf text,session text,dir text,reason text,exit_reason text,entry numeric,sl numeric,tp numeric,lot numeric,risk_pct numeric,spread numeric,atr numeric,profit numeric,exit_price numeric,ea_context text);";
        echo "COPY stg FROM STDIN;"; printf '%s\n' "$tsv"; echo "\\.";
-       echo "INSERT INTO forward_trades(row_hash,account,ea,dt,symbol,tf,session,dir,reason,exit_reason,entry,sl,tp,lot,risk_pct,spread,atr,profit,exit_price,ea_context) SELECT row_hash,account,ea,dt,symbol,tf,session,dir,reason,exit_reason,entry,sl,tp,lot,risk_pct,spread,atr,profit,exit_price,ea_context FROM stg ON CONFLICT (row_hash) DO NOTHING RETURNING reason,account,ea,symbol,tf,session,dir,dt,entry,sl,tp,lot,risk_pct,spread,exit_reason,profit,exit_price,ea_context;"; } | PG )
+       echo "INSERT INTO forward_trades(row_hash,account,ea,dt,symbol,tf,session,dir,reason,exit_reason,entry,sl,tp,lot,risk_pct,spread,atr,profit,exit_price,ea_context) SELECT row_hash,account,ea,dt,symbol,tf,session,dir,reason,exit_reason,entry,sl,tp,lot,risk_pct,spread,atr,profit,exit_price,ea_context FROM stg ON CONFLICT (row_hash) DO NOTHING RETURNING reason,account,ea,symbol,tf,session,dir,dt,entry,sl,tp,lot,risk_pct,spread,atr,exit_reason,profit,exit_price,ea_context;"; } | PG )
   [ -z "$newrows" ] && return
 
-  printf '%s\n' "$newrows" | while IFS='|' read -r reason r_acct r_ea sym tf sess dir dt entry sl tp lot risk spread exitr profit exitp ea_ctx; do
+  # atr ajouté au RETURNING + au read (corrigé 21/07) : le message NO_SIGNAL affichait
+  # « ATR : ${atr} » mais la variable n'était JAMAIS assignée → toujours vide.
+  printf '%s\n' "$newrows" | while IFS='|' read -r reason r_acct r_ea sym tf sess dir dt entry sl tp lot risk spread atr exitr profit exitp ea_ctx; do
     [ -z "$reason" ] && continue
     local dts; dts=$(fmtdate "$dt")
     # En-tete compte commun a tous les messages -> l'utilisateur sait TOUJOURS quel compte.

@@ -63,16 +63,23 @@ def plan_from_levels(entry: float, sl: float, tp: float,
 
 
 def build_variants(entry: float, sl: float, atr: float, direction: int, hour_utc: int,
-                   news_flag: float = 0.0, current_price: float | None = None) -> dict:
+                   news_flag: float = 0.0, current_price: float | None = None,
+                   proximal: float | None = None) -> dict:
     """Construit les plans Shadow. ``direction`` vaut 1 (long) ou -1 (short).
 
     ``current_price`` doit être le prix broker capturé lors du signal. Sans lui, le
     plan ``entry_market_1r`` est marqué non mesurable au lieu de reconstruire un
     faux prix de marché.
+
+    ``proximal`` = VRAI bord de zone (corrigé 21/07). Sans lui, on reconstruisait la proximal en
+    supposant entry = proximal − 0.70·ATR — faux dès que build_entry CLAMPE l'entrée à zone_lo
+    (zones étroites, cas fréquent) et pour le scénario B (entry = trigger de cassure, pas un
+    repli). Le plan « entry_035_1r » mesurait alors autre chose qu'une entrée à −0.35 ATR dans
+    la zone. La reconstruction ne reste que comme repli des appels anciens.
     """
     d = direction
     risk = abs(entry - sl)
-    proximal_top = entry + d * 0.70 * atr   # remonte vers la proximal (entry = proximal − 0.70 ATR)
+    proximal_top = proximal if proximal is not None else entry + d * 0.70 * atr
     entry_035 = proximal_top - d * 0.35 * atr
     base_kind = _order_kind(entry, current_price, d)
     plans = {

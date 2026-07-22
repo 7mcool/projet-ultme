@@ -43,11 +43,67 @@ def test_both_hit_same_bar_is_conservative_loss():
     assert r["status"] == "BOTH_HIT_SAME_BAR" and r["result_r"] < 0   # tranché en perte (pessimiste)
 
 
-def test_never_filled_expires_at_zero():
-    # le prix ne redescend jamais toucher 100 → aucun trade pris = 0R (ni gain ni perte)
+def test_never_filled_is_cancelled_not_a_zero_r_trade():
+    """Jamais rempli = AUCUN trade → CANCELLED, result_r None — même mot que le résolveur M1 du
+    VPS (test_resolver du VPS l'assert aussi). L'ancien EXPIRED 0R donnait au même statut deux
+    sens opposés dans la même table et faisait entrer des non-trades dans l'échantillon du juge."""
     bars = [mkbar(110, 112, 108, 111, i) for i in range(3)]
     r = resolve_on_bars(**L, bars=bars, horizon=3)
-    assert r["status"] == "EXPIRED" and r["result_r"] == 0.0
+    assert r["status"] == "CANCELLED" and r["result_r"] is None
+
+
+# --- Type d'ordre (corrigé 21/07 : tout était simulé en LIMITE) -------------------------------
+
+def test_buy_stop_nest_pas_rempli_par_une_bougie_sous_le_declencheur():
+    """LE CAS RÉGRESSION : BUY-stop à 100, prix sous le déclencheur. En sémantique limite,
+    low<=100 « remplissait » immédiatement puis le SL écrivait −1R pour un trade impossible."""
+    bars = [mkbar(96, 98, 94, 96.0, 0),        # sous le déclencheur : ne DOIT PAS remplir
+            mkbar(96, 97, 94.5, 95.0, 1)]      # touche même le SL (95) : sans trade, sans effet
+    r = resolve_on_bars(**L, bars=bars, order_kind="stop", horizon=10)
+    assert r["status"] == "PENDING_MORE_BARS" and r["fill_ts"] is None
+
+
+def test_buy_stop_rempli_par_la_cassure_puis_tp():
+    bars = [mkbar(96, 101, 96, 100.5, 0),      # casse 100 → rempli
+            mkbar(100, 106, 100, 105, 1)]      # atteint le TP
+    r = resolve_on_bars(**L, bars=bars, order_kind="stop")
+    assert r["status"] == "TP_HIT" and r["fill_ts"] == bars[0].ts
+
+
+def test_annulation_coupe_le_remplissage():
+    """lifecycle_closed_at honoré : une bougie OUVERTE après l'annulation ne peut plus remplir."""
+    bars = [mkbar(110, 112, 108, 111, 0),      # pas de fill avant l'annulation
+            mkbar(101, 101, 99, 100, 1)]       # aurait rempli… mais l'ordre n'existe plus
+    r = resolve_on_bars(**L, bars=bars, cancel_ms=bars[0].ts, horizon=10)
+    assert r["status"] == "CANCELLED" and r["result_r"] is None and r["fill_ts"] is None
+
+
+def test_fill_avant_annulation_reste_un_trade():
+    """L'annulation tue l'ORDRE, pas la position : un fill antérieur se résout normalement."""
+    bars = [mkbar(101, 101, 99, 100, 0),       # rempli AVANT l'annulation
+            mkbar(100, 106, 100, 105, 1)]      # TP après l'annulation : le trade existe
+    r = resolve_on_bars(**L, bars=bars, cancel_ms=bars[0].ts, horizon=10)
+    assert r["status"] == "TP_HIT"
+
+
+# --- Bougie de remplissage : le côté d'où vient le prix est indémontrable ---------------------
+
+def test_tp_sur_la_bougie_de_fill_d_une_limite_nest_pas_credite():
+    """Pour une LIMITE, le prix arrive du côté du TP : sur la bougie de fill, high>=tp a pu se
+    produire AVANT le remplissage → pas de +1R intra-bougie ; la bougie suivante tranche."""
+    bars = [mkbar(104, 106, 99, 104, 0)]       # remplit (low 99<=100) ET high 106>=tp 105
+    r = resolve_on_bars(**L, bars=bars, horizon=10)
+    assert r["status"] == "PENDING_MORE_BARS"                     # pas de TP fantôme
+    r2 = resolve_on_bars(**L, bars=bars + [mkbar(104, 106, 103, 105, 1)], horizon=10)
+    assert r2["status"] == "TP_HIT"                               # la bougie suivante, elle, prouve
+
+
+def test_sl_sur_la_bougie_de_fill_d_un_stop_nest_pas_credite():
+    """Miroir pour un STOP : le prix arrive du côté du SL — un low<=sl sur la bougie de cassure
+    a pu précéder la cassure. BOTH reste tranché en perte (conservateur), inchangé."""
+    bars = [mkbar(96, 101, 94, 100.5, 0)]      # casse 100 (fill) ET low 94<=sl 95
+    r = resolve_on_bars(**L, bars=bars, order_kind="stop", horizon=10)
+    assert r["status"] == "PENDING_MORE_BARS"
 
 
 def test_filled_but_open_stays_pending():
