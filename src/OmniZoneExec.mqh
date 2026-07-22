@@ -1276,7 +1276,17 @@ void ZX_LogFills()
       if(ZX_EventSym(psym,(dir==1?"ENTER_BUY":"ENTER_SELL"),IntegerToString(pid),dir,
                      PositionGetDouble(POSITION_PRICE_OPEN),PositionGetDouble(POSITION_SL),
                      PositionGetDouble(POSITION_TP),PositionGetDouble(POSITION_VOLUME),rp,zkey))
+        {
          GlobalVariableSet(key,(double)TimeGMT());
+         // FLUSH IMMEDIAT (21/07). Les GlobalVariables ne sont ecrites sur disque qu'a un ARRET
+         // PROPRE du terminal. Or nos deploiements font `docker restart` = arret brutal : le verrou
+         // etait perdu, et TOUTES les positions encore ouvertes etaient re-journalisees d'un coup au
+         // redemarrage. Mesure du 21/07 : 49 evenements ENTER pour 39 tickets distincts — 9 tickets
+         // comptes deux fois, groupes a la meme seconde (15:54:20, 09:52:44), juste apres un
+         // redemarrage. Le ledger omni_trades absorbait le doublon (cle primaire position_id), mais
+         // toute analyse menee directement sur ZONE_EVENTS.csv sur-comptait — j'en ai fait plusieurs.
+         GlobalVariablesFlush();
+        }
    }
 }
 

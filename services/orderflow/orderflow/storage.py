@@ -1,6 +1,7 @@
 """Persistance Postgres (optionnelle) : bougies order flow + alertes. Vide = calcul en memoire seulement."""
 from __future__ import annotations
 
+import json
 import logging
 
 from .config import settings
@@ -86,6 +87,12 @@ ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS resolver_tf text;
 -- AUDIT DES STOPS (cours) : meilleur gain atteint APRÈS que le stop ait été touché, en R.
 -- NULL = non mesuré (résolution ancienne ou résolveur externe) → verdict « inconnu », jamais 0.
 ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS post_sl_mfe_r double precision;
+-- RÉ-ARMEMENT (21/07) : un setup annulé puis ré-armé LE MÊME JOUR ne peut pas mettre sa ligne à
+-- jour (ON CONFLICT DO NOTHING, voulu : cette ligne est l'observation que le résolveur mesure).
+-- Elle restait donc figée sur le premier plan du jour — au point qu'une position OUVERTE pouvait
+-- avoir un setup marqué CANCELLED, avec d'autres SL/TP. On note le plan réellement armé À CÔTÉ.
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS plan_courant jsonb;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS rearmements_n int;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_omni_setups_id ON omni_setups(id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_omni_setup_fp_day
   ON omni_setups(fingerprint, date_trunc('day', (coalesce(signal_dt, created_at)) AT TIME ZONE 'UTC'));
@@ -287,7 +294,43 @@ class Storage:
                 f"INSERT INTO omni_setups({','.join(cols)}) VALUES({ph}) "
                 f"ON CONFLICT (fingerprint, date_trunc('day', (coalesce(signal_dt, created_at)) AT TIME ZONE 'UTC')) "
                 f"DO NOTHING RETURNING id", *[s.get(c) for c in cols])
-            return int(row["id"]) if row else None
+            if row:
+                return int(row["id"])
+        # DOUBLON : la ligne du jour existe déjà. `DO NOTHING` est VOULU — cette ligne porte
+        # l'identité « une idée par jour » et c'est elle que le résolveur mesure ; l'écraser
+        # corromprait l'observation en cours. Mais elle reste alors figée sur le PREMIER plan de la
+        # journée, et c'est un piège réel : le 21/07, la position 2987039912 était OUVERTE alors que
+        # son setup était marqué CANCELLED, avec des SL/TP différents de ceux réellement posés.
+        # On note donc le plan RÉELLEMENT armé à côté, sans toucher à l'original.
+        await self.noter_rearmement(s)
+        return None
+
+    async def noter_rearmement(self, s: dict) -> bool:
+        """Enregistre le plan COURANT d'un setup déjà inséré aujourd'hui, s'il a changé de niveaux.
+
+        N'écrit QUE `plan_courant` et `rearmements_n` : ni `status`, ni `result_r`, ni `shadow`.
+        L'observation d'origine est donc intacte, et l'écart devient visible au lieu d'être muet.
+        Ne fait rien tant que les niveaux sont identiques — sinon le compteur s'incrémenterait à
+        chaque cycle du cerveau (toutes les 5 s en crypto)."""
+        if not self.pool:
+            return False
+        plan = json.dumps({"entry": s.get("entry"), "sl": s.get("sl"), "tp": s.get("tp"),
+                           "guard_reason": s.get("guard_reason") or ""}, ensure_ascii=False)
+        async with self.pool.acquire() as con:
+            written = await con.fetchval(
+                "UPDATE omni_setups SET plan_courant = $3::jsonb, "
+                "  rearmements_n = coalesce(rearmements_n, 0) + 1, updated_at = now() "
+                "WHERE fingerprint = $1 "
+                "  AND date_trunc('day', coalesce(signal_dt, created_at) AT TIME ZONE 'UTC') "
+                "      = date_trunc('day', (now() AT TIME ZONE 'UTC')) "
+                # le plan armé diffère-t-il de celui que porte la ligne ?
+                "  AND (entry IS DISTINCT FROM $2 OR sl IS DISTINCT FROM $4) "
+                # ...et n'a-t-on pas déjà noté exactement ce plan-là ? (sinon +1 à chaque cycle)
+                "  AND coalesce((plan_courant->>'entry')::double precision, -1e30) "
+                "      IS DISTINCT FROM $2 "
+                "RETURNING id",
+                s.get("fingerprint"), s.get("entry"), plan, s.get("sl"))
+            return written is not None
 
     async def mark_ai_requested(self, row_id: int, model: str) -> bool:
         """Trace l'appel IA avant le réseau pour distinguer absence et échec."""

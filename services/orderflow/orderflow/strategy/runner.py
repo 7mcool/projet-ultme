@@ -1260,10 +1260,20 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     # JAMAIS armé/notifié/exécuté — résolue par les résolveurs existants, verdict au gate n>=30.
     if settings.strategy_d1_shadow:
         try:
-            _, _, d1_setups = map_symbol(ins, d1, d1, tf="D1", multi_ob=1)
+            # `bias_bars=h4` — CORRECTION DU 21/07. Sans lui, le paramètre `h4` de map_symbol
+            # recevait `d1`, donc `compute_bias(symbol, d1, d1)` : le VETO D1→H4 n'était JAMAIS
+            # évalué pour ce moteur. Mesuré instrument par instrument : XAUUSD 36, XAGUSD 40 et
+            # GBPUSD 48 zones cartographiées en shadow alors que la PRODUCTION les veto pour
+            # « H4 contredit D1 » — 124 zones fantômes, en contradiction directe avec la charte
+            # (« biais structurel D1→H4 = VETO, jamais contre H4 ») et avec SMC:419 (« les
+            # timeframes supérieurs ont toujours raison »). Elles ne produisaient aucun setup
+            # aujourd'hui : c'était une bombe à retardement, pas un incendie — le jour où l'une
+            # s'arme, elle fausse le verdict du gate D1.
+            _, _, d1_setups = map_symbol(ins, d1, d1, tf="D1", multi_ob=1, bias_bars=h4)
             for ds in d1_setups:
                 ds.meta = dict(ds.meta or {})
-                ds.meta.update({"engine": "d1", "note": "shadow pur — biais D1→D1 (W1 indisponible)"})
+                ds.meta.update({"engine": "d1",
+                                "note": "shadow pur — zones D1, VETO D1→H4 appliqué (charte)"})
                 await storage.insert_setup({
                     "setup_id": ds.zone_id, "signal_dt": None, "symbol": ds.symbol,
                     "instrument_class": ds.instrument_class, "zone_id": ds.zone_id, "tf": ds.tf,
