@@ -753,15 +753,52 @@ class Storage:
         from .strategy import gate_state as gate_state_mod
         async with self.pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT coalesce(tag,'') tag, coalesce(kind,'?') kind, coalesce(tf,'H4') tf, "
-                "       coalesce(shadow->>'scenario','') scenario, coalesce(zone_id,'') zone_id, "
-                "       result_r "
-                "FROM omni_setups "
-                # BOTH_HIT_SAME_BAR = perte tranchée −1R par le résolveur : l'exclure, c'était juger
-                # chaque brique SANS ses pertes ambiguës (biais systématiquement optimiste).
-                "WHERE status IN ('TP_HIT','SL_HIT','EXPIRED','BOTH_HIT_SAME_BAR') AND result_r IS NOT NULL "
-                "AND coalesce(resolved_at, updated_at) > now() - ($1||' days')::interval", str(days))
+                # LE JUGE LIT LE RÉEL QUAND IL EXISTE (22/07). Auparavant il ne lisait que la
+                # SIMULATION shadow (omni_setups.result_r) sur bougies, jamais l'exécution réelle.
+                # Cas mesuré : AUDUSDm:H1:...0.70029 — plan IDENTIQUE au centième, shadow = TP +1,
+                # broker = SL −1 (le prix a chassé le stop puis rebondi ; la sim ne voit que le
+                # rebond). Le juge récompensait donc un setup qui, en vrai, s'est fait chasser.
+                # Correctif : si le setup a une sortie RÉELLE dans omni_trades (jointure par
+                # setup_id), c'est SON résultat qui gouverne ; la sim ne sert plus que de
+                # contrefactuel pour les setups JAMAIS exécutés (là où le prix n'est pas venu).
+                # `reel_r` = moyenne des sorties réelles de cette idée (un jumeau A+B tous deux
+                # remplis = moyenne de ses deux jambes, cohérent avec le R par idée).
+                "SELECT coalesce(s.tag,'') tag, coalesce(s.kind,'?') kind, coalesce(s.tf,'H4') tf, "
+                "       coalesce(s.shadow->>'scenario','') scenario, coalesce(s.zone_id,'') zone_id, "
+                "       coalesce(r.reel_r, s.result_r) AS result_r, "
+                "       (r.reel_r IS NOT NULL) AS execute_reel "
+                "FROM omni_setups s "
+                "LEFT JOIN LATERAL ("
+                "  SELECT avg(t.result_r) AS reel_r FROM omni_trades t "
+                "  WHERE t.setup_id = s.setup_id AND t.status='CLOSED' AND t.result_r IS NOT NULL"
+                ") r ON true "
+                # Compté par le juge si : shadow résolu (contrefactuel) OU exécuté pour de vrai.
+                # BOTH_HIT_SAME_BAR = perte tranchée −1R : l'exclure biaisait chaque brique à l'optimiste.
+                "WHERE ((s.status IN ('TP_HIT','SL_HIT','EXPIRED','BOTH_HIT_SAME_BAR') "
+                "        AND s.result_r IS NOT NULL) OR r.reel_r IS NOT NULL) "
+                "AND coalesce(s.resolved_at, s.updated_at) > now() - ($1||' days')::interval", str(days))
         return gate_state_mod.group_by_brick([dict(r) for r in rows])
+
+    async def shadow_real_divergence(self, days: int = 90) -> dict:
+        """Combien de fois la SIMULATION shadow et le RÉEL diffèrent de signe, sur les setups exécutés.
+
+        L'indicateur qui dira si le simulateur devient optimiste avec le temps (les stops chassés
+        que la sim compte gagnants). Aujourd'hui : 1 sur 41. À surveiller, pas à dramatiser."""
+        if not self.pool or not self.schema_ok:
+            return {"executes": 0, "divergents": 0}
+        async with self.pool.acquire() as con:
+            row = await con.fetchrow(
+                "WITH j AS ("
+                "  SELECT s.result_r shadow_r, avg(t.result_r) reel_r "
+                "  FROM omni_setups s JOIN omni_trades t ON t.setup_id = s.setup_id "
+                "  WHERE t.status='CLOSED' AND t.result_r IS NOT NULL AND s.result_r IS NOT NULL "
+                "    AND coalesce(s.resolved_at, s.updated_at) > now() - ($1||' days')::interval "
+                "  GROUP BY s.id, s.result_r) "
+                "SELECT count(*) executes, "
+                "       count(*) FILTER (WHERE sign(shadow_r) <> sign(reel_r)) divergents "
+                "FROM j", str(days))
+            return {"executes": int(row["executes"]), "divergents": int(row["divergents"])} if row \
+                else {"executes": 0, "divergents": 0}
 
     async def max_forward_id(self) -> int:
         if not self.pool:
