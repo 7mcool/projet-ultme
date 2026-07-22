@@ -320,6 +320,19 @@ def fetch_recognia(pg, sid, pairs, n_ref, failures):
             print(f"{sym}: recognia {error_kind(e)}")
             failures.append(sym)
             continue
+        # PAS DE COUVERTURE TC (22/07) : certains instruments — le pétrole via Recognia/Exness — n'ont
+        # AUCUNE analyse publiée. La page répond « No analysis is available for this instrument ». Ce
+        # n'est PAS un échec de fetch (réseau/rendu) : c'est un état PERMANENT et attendu. Le compter
+        # comme `failure` le faisait remonter en ERREUR à CHAQUE passage (le « TC erreur .CLc1 » qui
+        # bombarde). On le traite comme une absence propre : saut SANS l'ajouter aux échecs, et une
+        # trace claire écrite pour que l'aval sache que c'est « non couvert », pas « en panne ».
+        if html and re.search(r"[Nn]o analysis is available|[Aa]ucune analyse (n'est )?disponible", html):
+            print(f"{sym}: pas de couverture Trading Central (normal pour cet instrument) — saut sans erreur")
+            try:
+                push_file(f"AI_TC_{sym}.txt", "TCbias=0.00|TCassess=NO_COVERAGE|TCreason=pas de couverture TC pour cet instrument")
+            except Exception:
+                pass
+            continue
         if v is None:
             print(f"{sym}: vue illisible/incoherente -> saut")
             failures.append(sym)
