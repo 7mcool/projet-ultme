@@ -1047,6 +1047,20 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     bias = None
     zones: list = []
     setups: list[Setup] = []
+    # ARMEMENT « suivre le 4h quand le Jour est en range » (décision utilisateur 22/07, DÉMO = Zone 1).
+    # compute_bias vétote un actif quand le Jour est en range — mais ÉCARTER pour cette SEULE raison
+    # n'est PAS un cours (bias.h4_only_shadow_bias le documente et le mesure en shadow). Si le flag est
+    # ON et que le 4h a une direction, on IMPOSE le biais-substitut (sens du 4h) à map_symbol via
+    # `bias_override` : les mêmes zones sont ARMÉES dans le sens du 4h au lieu de rester muettes. Le
+    # veto « 4h OPPOSÉ au Jour » reste FERMÉ (h4_only_shadow_bias renvoie None → op_override None).
+    op_override = None
+    if settings.strategy_h4_only_arm:
+        base_bias = bias_mod.compute_bias(symbol, d1, h4)
+        if base_bias.veto:
+            op_override = bias_mod.h4_only_shadow_bias(base_bias)   # None si 4h opposé ou 4h sans direction
+            if op_override is not None:
+                op_override.note = "Jour en range — on suit le 4h (armé sur démo, mesuré)"
+    h4_only_armed = op_override is not None
     for tf in (settings.horizon_list or ["H4"]):
         bars_tf = map_bars.get(tf)
         if bars_tf is None:
@@ -1061,7 +1075,7 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             log.info("horizon %s SAUTE pour %s : %d bougies (<10)", tf, symbol, len(bars_tf))
             continue
         b, z, st = map_symbol(ins, d1, bars_tf, ltf_bars=trigger_bars.get(tf, ltf), of_state=of_state,
-                              tf=tf, bias_bars=h4,
+                              tf=tf, bias_bars=h4, bias_override=op_override,
                               pilot_fvg_needs_sweep=settings.strategy_fvg_needs_sweep, synergy=synergy,
                               abnormal_atr_k=settings.strategy_abnormal_atr_k,
                               veto_abnormal=settings.strategy_veto_abnormal,
@@ -1102,6 +1116,11 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             s.meta["horizon_risk_mult"] = h_mult
             s.meta["horizon_cap"] = int(caps.get(tf.upper(), 0) or 0)
             s.meta["horizon_guard"] = h_reason if h_blocked else ""
+            if h4_only_armed:
+                # Zone 1 (démo) : setup ARMÉ alors que le Jour est en range, direction prise sur le 4h.
+                # Marqué pour que la mesure sache d'où il vient (fidèle aux cours : « on suit le 4h »).
+                s.meta["engine"] = "h4_only_armed"
+                s.meta["bias_d1_real"] = "range"
         setups += st
     if bias is None:
         # Aucun horizon n'a pu tourner (bougies indisponibles) : même doctrine que plus haut —

@@ -268,6 +268,14 @@ class Settings(BaseSettings):
     # 5 symboles sur 16 le jour de la mesure. On ne lève RIEN : on cartographie ces zones avec la
     # direction du 4h et on les persiste en shadow pour pouvoir juger sur chiffres (règle d'or).
     strategy_h4_only_shadow: bool = True       # zones « 4h seul » en MESURE SHADOW (jamais armé/notifié/exécuté)
+    # ARMEMENT « suivre le 4h quand le Jour est en range » — décision utilisateur 22/07, sur DÉMO (Zone 1 :
+    # « tout est testable/exécutable, but = mesurer où ça casse »). Quand compute_bias vétote un actif
+    # UNIQUEMENT parce que le Jour est en range (PAS un cours — cf. bias.h4_only_shadow_bias) ET que le
+    # 4h a une direction, on ARME les zones dans le sens du 4h au lieu de rester muet. Reste FIDÈLE aux
+    # cours (« on suit le 4h ») et JOURNALISÉ (meta.engine=h4_only_armed). Le veto « 4h OPPOSÉ au Jour »
+    # reste FERMÉ (règle des cours, edge mesuré CONTRA PF 0.705). Quand ON, le shadow « 4h seul » du même
+    # actif ne double pas (le biais publié n'est plus veto → h4_only_shadow_bias renvoie None).
+    strategy_h4_only_arm: bool = True
 
     binance_api_key: str = ""
     binance_api_secret: str = ""

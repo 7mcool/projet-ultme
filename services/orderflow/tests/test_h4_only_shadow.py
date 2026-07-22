@@ -121,9 +121,11 @@ class _StorageBidon:
         return len(self.setups)
 
 
-def _run_symbole_muet(tmp_path, monkeypatch, envois):
+def _run_symbole_muet(tmp_path, monkeypatch, envois, arm=False):
     now = time.time()
     monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    # Par défaut ces tests valident le chemin SHADOW (armement 4h-seul OFF) : muet reste muet, mesuré.
+    monkeypatch.setattr(settings, "strategy_h4_only_arm", arm)
     # Le JOUR est en range, le 4h (et les flux courts) sont directionnels → symbole muet aujourd'hui.
     _write_bars(tmp_path, "BTCUSDm", "D1", now, _range_d1())
     for tf in ("H4", "H1", "M15"):
@@ -164,5 +166,29 @@ def test_runner_mesure_le_4h_seul_sans_rien_executer(tmp_path, monkeypatch):
 
 def test_reglage_off_le_moteur_se_tait_completement(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "strategy_h4_only_shadow", False)
-    storage = _run_symbole_muet(tmp_path, monkeypatch, [])
+    storage = _run_symbole_muet(tmp_path, monkeypatch, [])   # arm=False aussi (défaut)
+    assert [r for r in storage.setups if r["tag"] == "H4_ONLY_SHADOW"] == []
+
+
+# --- ARMEMENT (décision utilisateur 22/07, démo Zone 1) : le muet-par-Jour-en-range TRADE le 4h ---
+
+def test_runner_arme_le_4h_seul_quand_le_flag_est_on(tmp_path, monkeypatch):
+    """arm=True : le symbole rendu muet par le SEUL Jour en range est ARMÉ dans le sens du 4h.
+    Les setups partent dans le feed POI, marqués engine=h4_only_armed (mesure Zone 1), et le shadow
+    « 4h seul » du même actif NE double PAS (le biais publié n'est plus veto)."""
+    envois = []
+    storage = _run_symbole_muet(tmp_path, monkeypatch, envois, arm=True)
+
+    # 1) Des setups RÉELS existent maintenant (là où le moteur normal se taisait), dans le sens du 4h.
+    armes = [r for r in storage.setups if (r.get("shadow") or "").find('"engine": "h4_only_armed"') >= 0]
+    assert armes, "arm=True doit ARMER le symbole muet-par-Jour-en-range"
+    for r in armes:
+        assert r["dir"] == "long" and r["bias_h4"] == "long" and r["bias_d1"] == "range"
+        assert not r["zone_id"].endswith(":H4ONLY")     # ce sont de VRAIS setups, pas la mesure suffixée
+
+    # 2) Le feed POI décrit bien des zones exécutables (le symbole n'est plus muet).
+    poi = (tmp_path / "POI_BTCUSDm.txt").read_text(encoding="utf-8")
+    assert (":FVG:" in poi or ":OB:" in poi)
+
+    # 3) Le shadow « 4h seul » ne double pas quand on arme (biais publié non-veto → None).
     assert [r for r in storage.setups if r["tag"] == "H4_ONLY_SHADOW"] == []
