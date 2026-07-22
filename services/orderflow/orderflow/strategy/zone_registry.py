@@ -609,7 +609,7 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             "fusion": fusion_mod.confluences(dirn, d1, pd_range_fib, e["entry"], ins.klass, ins.digits, atr_val),
             "shadow": shadow_mod.build_variants(
                 e["entry"], e["sl"], atr_val, dirn, hour_utc, news_flag,
-                current_price=cur_price),
+                current_price=cur_price, proximal=z.proximal),
         }
         setups.append(Setup(
             symbol=symbol, instrument_class=ins.klass, tf=tf, kind=z.kind, side=z.side,
@@ -668,7 +668,8 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             "liquidity": _liquidity_ctx(dirn, b["entry"], b["tp"], eq_highs, eq_lows,
                                         sl=b["sl"]),
             "shadow": shadow_mod.build_variants(b["entry"], b["sl"], atr_val, dirn, hour_utc,
-                                                news_flag, current_price=cur_price),
+                                                news_flag, current_price=cur_price,
+                                                proximal=z.proximal),
         })
         zid_b = f"{zid}:B"
         # UNE IDÉE = UNE POSITION (leçon du 21/07 04h13 : les deux scénarios USDCHF de la MÊME zone
