@@ -330,7 +330,10 @@ def compute_drawdown(equity_now, closed_rows) -> tuple[str, str]:
     if start <= 0:
         return "non calculable", "équité de départ reconstruite <= 0 (historique incomplet)"
     eq, peak, worst = start, start, 0.0
-    for p in profits:
+    # reversed() : closed_trades() rend les lignes ORDER BY closed_at DESC — la courbe d'équité
+    # doit se parcourir en ordre CHRONOLOGIQUE, sinon le drawdown maximum mesuré est faux
+    # (corrigé 21/07 ; la somme, elle, ne dépendait pas de l'ordre).
+    for p in reversed(profits):
         eq += p
         peak = max(peak, eq)
         if peak > 0:
