@@ -150,3 +150,112 @@ def test_la_hauteur_du_range_est_annotee_en_atr():
     s = setups_range_cours(get("EURUSDm"), bars, bars, bars)[0]
     assert s.meta["range_hauteur_atr"] is not None
     assert s.meta["range_fenetre_bougies"] == 60
+
+
+# --- ARMEMENT du moteur range (décision utilisateur 22/07, démo Zone 1) -------------------------
+# On isole le CÂBLAGE d'armement du runner : quand le Jour ET le 4h sont en range (US500/AUS200),
+# le bras A_bornes (séquence complète) est ARMÉ dans le feed, C_obstacle reste hors exécution.
+
+import asyncio
+import time as _time
+
+from orderflow.config import settings
+from orderflow.strategy import runner
+
+_TF_S_RC = {"D1": 86400, "H4": 14400, "H1": 3600, "M15": 900}
+
+
+def _write_rng(tmp_path, symbol, tf, now, bars):
+    step = _TF_S_RC[tf] * 1000
+    last_open = int((now - _TF_S_RC[tf]) * 1000)
+    n = len(bars)
+    lignes = ["ts;open;high;low;close;volume"]
+    for i, b in enumerate(bars):
+        ts = last_open - (n - 1 - i) * step
+        lignes.append(f"{ts};{b.open};{b.high};{b.low};{b.close};1")
+    (tmp_path / f"BARS_{symbol}_{tf}.csv").write_text("\n".join(lignes) + "\n", encoding="utf-8")
+
+
+class _StorageRC:
+    pool = None
+
+    def __init__(self):
+        self.setups = []
+
+    async def load_of_state(self, key):
+        return None
+
+    async def upsert_poi(self, row):
+        return None
+
+    async def insert_setup(self, row):
+        self.setups.append(row)
+        return len(self.setups)
+
+
+def test_runner_arme_A_bornes_quand_jour_et_4h_en_range(tmp_path, monkeypatch):
+    ins = get("US500m")
+    rng = {"lo": 100.0, "hi": 110.0, "mid": 105.0, "hauteur": 10.0}
+    a = runner.range_cours_mod._setup(
+        ins, BRAS_BORNES, "long", 101.0, 99.5, 105.0, 1.0, rng, "range", "range", "M15",
+        {"sweep": True, "cassure_apres": True, "complet": True, "extreme": 99.7,
+         "borne": "bas", "niveau_borne": 100.0, "pos_in_range": 0.1}, 60)
+    c = runner.range_cours_mod._setup(
+        ins, BRAS_OBSTACLE, "long", 101.0, 99.8, 105.0, 1.0, rng, "range", "range", "M15",
+        {"sweep": False, "cassure_apres": False, "complet": False, "extreme": None,
+         "borne": "bas", "niveau_borne": 100.0, "pos_in_range": 0.1}, 60)
+    monkeypatch.setattr(runner.range_cours_mod, "setups_range_cours", lambda *x, **k: [a, c])
+
+    now = _time.time()
+    monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "strategy_range_cours_arm", True)
+    monkeypatch.setattr(settings, "strategy_h4_only_arm", False)
+    monkeypatch.setattr(settings, "strategy_regime_shadow", False)
+    for tf in ("D1", "H4", "H1", "M15"):
+        _write_rng(tmp_path, "US500m", tf, now, _range_bars())
+    runner._setup_cache.clear(); runner._signals_index.clear(); runner._pending_signals.clear()
+    monkeypatch.setattr(runner.notify_mod, "send", lambda *x, **k: None)
+
+    storage = _StorageRC()
+    asyncio.run(runner.process_symbol(storage, "US500m", {}, now))
+
+    # 1) A_bornes ARMÉ : marqué range_cours_armed, risque RÉDUIT (0.5 * 1.0), tag shadow retiré.
+    armes = [r for r in storage.setups if '"engine": "range_cours_armed"' in (r.get("shadow") or "")]
+    assert armes, "A_bornes doit être armé quand le Jour ET le 4h sont en range"
+    for r in armes:
+        assert r["risk_pct"] == 0.5                         # « risque très faible » en range
+        assert r["dir"] == "long"                           # borne basse → achat (l'événement, pas une prédiction)
+        assert BRAS_BORNES in r["zone_id"]
+
+    # 2) A_bornes part dans le FEED POI (exécutable) ; C_obstacle N'y est PAS.
+    poi = (tmp_path / "POI_US500m.txt").read_text(encoding="utf-8")
+    assert BRAS_BORNES in poi
+    assert BRAS_OBSTACLE not in poi
+
+    # 3) C_obstacle n'est jamais armé (aucune ligne exécutée à son nom).
+    armes_c = [r for r in storage.setups
+               if BRAS_OBSTACLE in r["zone_id"] and '"engine": "range_cours_armed"' in (r.get("shadow") or "")]
+    assert armes_c == []
+
+
+def test_arm_OFF_le_range_reste_muet(tmp_path, monkeypatch):
+    """strategy_range_cours_arm=False : US500/AUS200 restent muets (comportement d'avant)."""
+    ins = get("US500m")
+    rng = {"lo": 100.0, "hi": 110.0, "mid": 105.0, "hauteur": 10.0}
+    a = runner.range_cours_mod._setup(
+        ins, BRAS_BORNES, "long", 101.0, 99.5, 105.0, 1.0, rng, "range", "range", "M15",
+        {"complet": True, "extreme": 99.7, "borne": "bas", "niveau_borne": 100.0}, 60)
+    monkeypatch.setattr(runner.range_cours_mod, "setups_range_cours", lambda *x, **k: [a])
+    now = _time.time()
+    monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "strategy_range_cours_arm", False)
+    monkeypatch.setattr(settings, "strategy_regime_shadow", False)
+    for tf in ("D1", "H4", "H1", "M15"):
+        _write_rng(tmp_path, "US500m", tf, now, _range_bars())
+    runner._setup_cache.clear(); runner._signals_index.clear(); runner._pending_signals.clear()
+    monkeypatch.setattr(runner.notify_mod, "send", lambda *x, **k: None)
+    storage = _StorageRC()
+    asyncio.run(runner.process_symbol(storage, "US500m", {}, now))
+    assert [r for r in storage.setups if '"engine": "range_cours_armed"' in (r.get("shadow") or "")] == []
+    poi = (tmp_path / "POI_US500m.txt")
+    assert (not poi.exists()) or (BRAS_BORNES not in poi.read_text(encoding="utf-8"))

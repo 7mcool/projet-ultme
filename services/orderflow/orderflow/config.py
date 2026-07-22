@@ -259,6 +259,15 @@ class Settings(BaseSettings):
     # ne partait jamais, et il était de toute façon coincé dans le bloc mort du digest. Il repart
     # désormais AVEC le juge, une fois par jour, et ne parle que s'il a des setups résolus à montrer.
     strategy_regime_report_hours: int = 48
+    # ARMEMENT du MOTEUR RANGE fidèle aux cours — décision utilisateur 22/07, sur DÉMO (Zone 1).
+    # Débloque les actifs muets dont le Jour ET le 4h sont en range (US500/AUS200) : ni le moteur normal
+    # ni le suivi-4h (h4_only_arm) ne peuvent les trader. La méthode des cours pour un range : borner,
+    # RENONCER au biais, attendre le prix À UNE BORNE, DESCENDRE d'UT, constater le sweep PUIS la cassure,
+    # viser l'equilibrium. On n'arme QUE le bras A_bornes (séquence COMPLÈTE : sweep+cassure confirmés) ;
+    # le bras C_obstacle (« sans biais », doctrine contradictoire SMC:331 vs DTP:513) reste en shadow.
+    # La direction vient de l'ÉVÉNEMENT (borne atteinte), JAMAIS d'une prédiction (SMC:186). Journalisé.
+    strategy_range_cours_arm: bool = True
+    strategy_range_cours_risk_mult: float = 0.5   # « risque très faible » en range (DTP:492-501) : moitié
     strategy_d1_shadow: bool = True            # zones D1 en MESURE SHADOW pure (tag D1_ZONE_SHADOW, jamais armé/notifié)
     strategy_v1_shadow: bool = True            # ancien edge v1 (CHoCH H4 + filtre sweep) remesuré en SHADOW pure
                                                # (tag V1_CHOCH_SHADOW, jamais armé/notifié/exécuté)

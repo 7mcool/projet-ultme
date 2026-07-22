@@ -1136,6 +1136,31 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                          "direction": bias.direction, "ts": now_ts}
     expiry_ts = int(time.time() * 1000) + settings.strategy_zone_expiry_hours * 3600 * 1000
 
+    # ARMEMENT du MOTEUR RANGE fidèle aux cours (décision utilisateur 22/07, DÉMO = Zone 1). Cas visé :
+    # le Jour ET le 4h sont en range (US500/AUS200) — le moteur normal se tait ET le suivi-4h (h4_only)
+    # ne peut rien suivre. Les cours ne disent PAS « ne rien faire » : ils décrivent la séquence range
+    # (borner, renoncer au biais, attendre le prix À UNE BORNE, sweep PUIS cassure, viser l'equilibrium).
+    # On n'arme QUE le bras A_bornes (séquence COMPLÈTE, confirmée) ; C_obstacle reste en shadow. La
+    # direction vient de l'ÉVÉNEMENT (borne atteinte), jamais d'une prédiction. Risque réduit (mode range).
+    range_armed_symbol = False
+    if (settings.strategy_range_cours_arm and bias.veto and bias.d1 == "range"
+            and bias.h4 not in ("long", "short")):
+        try:
+            _ltf_r = ltf or trigger_bars.get("M15") or h4
+            for rc in range_cours_mod.setups_range_cours(ins, d1, d1, _ltf_r, ltf_tf="M15"):
+                if (rc.meta or {}).get("bras") != range_cours_mod.BRAS_BORNES:
+                    continue                                   # C_obstacle : reste en shadow (bloc plus bas)
+                rc.meta = dict(rc.meta or {})
+                rc.meta.update({"engine": "range_cours_armed", "shadow_only": False,
+                                "horizon_guard": "", "horizon_cap": 0, "horizon_risk_mult": 1.0})
+                rc.risk_pct = round(float(rc.risk_pct or 0.0)
+                                    * settings.strategy_range_cours_risk_mult, 4)
+                rc.tag = ""                                    # setup EXÉCUTÉ, plus une ligne shadow
+                setups.append(rc)
+                range_armed_symbol = True
+        except Exception as e:  # noqa: BLE001 — l'armement range ne doit jamais tuer la boucle du symbole
+            log.warning("range cours arm %s: %s", symbol, type(e).__name__)
+
     # NEWS avancée PAR DEVISE (calendrier NEWS_CAL.csv) : annotation + kill-switch fenêtré défensif pour CE symbole.
     cal_status = news_mod.calendar_status(settings.crypto_bridge_dir, settings.strategy_calendar_max_age_hours)
     cal = news_mod.load_calendar(settings.crypto_bridge_dir,
@@ -1440,6 +1465,8 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         try:
             _ltf = ltf or trigger_bars.get("M15") or h4
             for rc in range_cours_mod.setups_range_cours(ins, d1, d1, _ltf, ltf_tf="M15"):
+                if range_armed_symbol and (rc.meta or {}).get("bras") == range_cours_mod.BRAS_BORNES:
+                    continue                                   # A_bornes déjà ARMÉ ce tour : pas de doublon shadow
                 await storage.insert_setup({
                     "setup_id": rc.zone_id, "signal_dt": None, "symbol": rc.symbol,
                     "instrument_class": rc.instrument_class, "zone_id": rc.zone_id, "tf": rc.tf,
