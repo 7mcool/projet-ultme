@@ -43,13 +43,26 @@ _recent_closed: dict[str, float] = {}     # zone_id → ts de clôture (anti ré
 REANNOUNCE_COOLDOWN_S = 3600.0            # 1 h : une idée close ne revient pas dans la minute
 
 
-def plan_already_dead(setup, cur_price) -> bool:
-    """Le stop du plan est-il DÉJÀ franchi par le prix courant ? Alors il n'y a rien à étudier :
-    l'annoncer produirait un signal mort-né, aussitôt clôturé « invalidé » (boucle du 20/07 : 131
-    messages en une heure sur BTCUSD). Prix inconnu = on n'invente rien, on laisse passer."""
+def plan_already_dead(setup, cur_price, buffer_frac: float = 0.20) -> bool:
+    """Le stop du plan est-il DÉJÀ franchi — ou À LA LIMITE de l'être — par le prix courant ? Alors il
+    n'y a rien à étudier : l'annoncer produirait un signal mort-né, aussitôt clôturé « invalidé »
+    (boucle du 20/07 : 131 messages en une heure sur BTCUSD). Prix inconnu = on n'invente rien.
+
+    MARGE ANTI-FLICKER (23/07) : on ne teste plus un franchissement STRICT du SL, on ajoute une marge
+    = buffer_frac × la distance de risque (|entrée−SL|). Sans elle, un plan dont le SL est à quelques
+    points du prix MID était publié par le cerveau, mais le prix + le SPREAD franchissait le SL côté
+    EA (ZONE_CANCEL_SL_CROSSED) → le cerveau republiait → boucle (UK100m 23/07 : ~12 poses / 11
+    annulations en 15 min, un SELL_STOP à SL trop serré). Le buffer approxime le spread/la mèche sans
+    avoir besoin du spread live. Le setup n'est PAS supprimé : juste non publié (il reste mesuré)."""
     if cur_price is None or setup.sl is None:
         return False
-    return (cur_price <= setup.sl) if setup.direction == "long" else (cur_price >= setup.sl)
+    buf = 0.0
+    entry = getattr(setup, "entry", None)
+    if entry is not None:
+        buf = max(0.0, float(buffer_frac)) * abs(entry - setup.sl)
+    if setup.direction == "long":
+        return cur_price <= setup.sl + buf     # SL sous l'entrée : mort si le prix touche le SL (+marge)
+    return cur_price >= setup.sl - buf         # short : SL au-dessus : mort si le prix touche le SL (−marge)
 
 
 def is_new(state: dict, setup, now_ts: float | None = None) -> bool:
