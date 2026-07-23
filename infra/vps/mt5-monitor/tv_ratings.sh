@@ -32,6 +32,13 @@ declare -A TV=(
   [BTCUSDm]="COINBASE:BTCUSD" [ETHUSDm]="COINBASE:ETHUSD"
   [US500m]="SP:SPX"         [USTECm]="NASDAQ:NDX"     [JP225m]="TVC:NI225"
   [AUS200m]="OANDA:AU200AUD" [USOILm]="FX:USOIL"
+  # 23/07 : 9 instruments ajoutes au live (demande user). Tickers OANDA (le scanner TV les couvre bien) ;
+  # un ticker faux renvoie « null » -> la garde de couverture / le compteur d'echecs le signalera
+  # (auto-validation, meme principe que le test d'existence broker cote EA).
+  # 5 valides via OANDA (testes 23/07) ; 4 indices via tickers TVC (OANDA:*EUR/*GBP renvoyaient vide).
+  [DE30m]="OANDA:DE30EUR"    [FR40m]="TVC:CAC40"       [UK100m]="TVC:UKX"
+  [STOXX50m]="TVC:SX5E"      [HK50m]="OANDA:HK33HKD"    [XPTUSDm]="TVC:PLATINUM"
+  [USDCNHm]="OANDA:USDCNH"   [EURGBPm]="OANDA:EURGBP"   [EURJPYm]="OANDA:EURJPY"
 )
 
 # Tickers de CONTEXTE : collectes en base comme les autres, mais ce ne sont pas des instruments

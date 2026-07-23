@@ -49,7 +49,18 @@ DEFAULT_PAIRS = {"XAU/USD":"XAUUSD","EUR/USD":"EURUSD","USD/JPY":"USDJPY","GBP/U
                  "Nasdaq 100":{"symbol":"USTEC","route":"recognia","ric":".NDX","asset_class":"INDEX"},
                  "S&P 500":{"symbol":"US500","route":"recognia","ric":".SPX","asset_class":"INDEX"},
                  "Nikkei 225":{"symbol":"JP225","route":"recognia","ric":".N225","asset_class":"INDEX"},
-                 "S&P-ASX 200":{"symbol":"AUS200","route":"recognia","ric":".AXJO","asset_class":"INDEX"}}
+                 "S&P-ASX 200":{"symbol":"AUS200","route":"recognia","ric":".AXJO","asset_class":"INDEX"},
+                 # 23/07 : 9 instruments ajoutes au live (demande user). RIC Reuters standards pour les
+                 # indices ; croises FX simples. TC ne couvre pas forcement tout : un echec est NON
+                 # BLOQUANT et loggue "fibi 404" (auto-validation, comme le "null" TV). A affiner si un
+                 # RIC s'avere faux (aucune vue TC ne sortira, l'instrument reste juste sans 2e porte).
+                 "EUR/GBP":"EURGBP","EUR/JPY":"EURJPY","USD/CNH":"USDCNH",
+                 "DAX 40":{"symbol":"DE30","route":"recognia","ric":".GDAXI","asset_class":"INDEX"},
+                 "CAC 40":{"symbol":"FR40","route":"recognia","ric":".FCHI","asset_class":"INDEX"},
+                 "FTSE 100":{"symbol":"UK100","route":"recognia","ric":".FTSE","asset_class":"INDEX"},
+                 "Euro Stoxx 50":{"symbol":"STOXX50","route":"recognia","ric":".STOXX50E","asset_class":"INDEX"},
+                 "Hang Seng":{"symbol":"HK50","route":"recognia","ric":".HSI","asset_class":"INDEX"},
+                 "Platinum":{"symbol":"XPTUSD","route":"recognia","ric":".XPT","asset_class":"COMMODITY"}}
 
 def load_pairs():
     raw=os.environ.get("TC_PAIRS","").strip()

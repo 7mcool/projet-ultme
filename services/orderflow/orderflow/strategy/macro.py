@@ -26,6 +26,11 @@ _USD_ROLE = {
     "USDJPYm": +1, "USDCADm": +1, "USDCHFm": +1,
     "EURUSDm": -1, "GBPUSDm": -1, "AUDUSDm": -1, "NZDUSDm": -1,
     "XAUUSDm": -1, "XAGUSDm": -1,
+    # 23/07 : nouveaux instruments — MÊME règle mécanique (USD-base → +1, métal USD-quote → −1),
+    # PAS un choix spéculatif comme USOILm. Les indices (DE30/FR40/UK100/STOXX50/HK50) et les
+    # croisés sans USD (EURGBP/EURJPY) restent HORS table (rôle None) : le DXY ne s'y applique pas
+    # proprement — exactement comme US500m/USTECm/JP225m/AUS200m, absents eux aussi.
+    "USDCNHm": +1, "XPTUSDm": -1,
 }
 
 
