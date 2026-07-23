@@ -189,7 +189,13 @@ class Settings(BaseSettings):
     # collé ; la marge dépend de l'UT et de la volatilité »). Bornée dans entry.sl_buffer().
     strategy_sl_buffer_atr: float = 0.15
     # LOT 4 — second plan sur la MÊME zone : cassure confirmée (ordre STOP), zone_id suffixé « :B ».
+    # True = le scénario B est GÉNÉRÉ (et donc mesuré via omni_setups). Le laisser True garde la MESURE.
     strategy_scenario_b: bool = True
+    # 23/07 (décision user « désactive et met en shadow ») : le scénario B (ordre STOP) est tagué
+    # NON_ENSEIGNÉ (aucune source dans les cours). Par défaut il passe en SHADOW : il reste bâti,
+    # persisté et résolu (mesure intacte) mais N'EST PLUS PUBLIÉ au feed → aucun ordre STOP live,
+    # uniquement des limites (fidèle aux cours). True le remettrait live (à décider sur mesure).
+    strategy_scenario_b_enforce: bool = False
 
     # --- TROIS HORIZONS EXÉCUTÉS (décision utilisateur 20/07, cadrée par les cours) ---
     # Un même symbole est cartographié sur TROIS unités de temps : H4 = swing (existant),

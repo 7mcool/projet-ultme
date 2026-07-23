@@ -1344,7 +1344,16 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                  len(dead), symbol, cur_px)
     # PAUSE APRÈS PERTE (anti revenge-trade, par instrument) : même endroit, même philosophie que
     # PLAN_DEJA_MORT — on retient la POSE, on ne supprime rien. Les autres actifs ne sont pas touchés.
-    posables = [s for s in armable if s not in dead]      # la pause est déjà annotée plus haut
+    # SCÉNARIO B (ordre STOP, tagué NON_ENSEIGNÉ) EN SHADOW (décision user 23/07) : il reste BÂTI,
+    # persisté et résolu (la mesure via omni_setups est INTACTE — la boucle `for s in setups` plus bas
+    # l'insère pareil), mais il n'est PLUS PUBLIÉ au feed tant que strategy_scenario_b_enforce=False
+    # → aucun ordre STOP live, uniquement des limites (fidèle aux cours). enforce=True le remet live.
+    shadow_b = []
+    if not settings.strategy_scenario_b_enforce:
+        shadow_b = [s for s in armable if str((s.meta or {}).get("scenario") or "").upper() == "B"]
+        for s in shadow_b:
+            s.meta["feed_skip"] = "SHADOW_SCENARIO_B"
+    posables = [s for s in armable if s not in dead and s not in shadow_b]   # la pause est déjà annotée plus haut
     feed_setups = _select_feed_setups(posables, state, now_ts)
     # LOT 2 : dire au feed si un ordre EXISTE déjà sur cette zone (événement ZONE_PENDING_* reçu).
     # C'est ce qui permet de distinguer « ne pas poser un NOUVEL ordre » (rien à annuler → blocage
