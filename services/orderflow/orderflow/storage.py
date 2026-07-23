@@ -93,10 +93,33 @@ ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS post_sl_mfe_r double precision;
 -- avoir un setup marqué CANCELLED, avec d'autres SL/TP. On note le plan réellement armé À CÔTÉ.
 ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS plan_courant jsonb;
 ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS rearmements_n int;
+-- CONTREFACTUEL DES ORDRES JAMAIS REMPLIS (23/07, décision user « on apprend des limites non touchées »).
+-- « Et si la limite ANNULÉE avait été laissée à travailler sur sa fenêtre de validité ? ». Mesure
+-- SÉPARÉE de result_r — un non-trade n'entre PAS chez le juge PF/espérance (ça fausserait l'edge) —
+-- mais elle répond à « nos limites sont-elles bien placées ou trop gourmandes ? » :
+--   cf_status TP_HIT = gagnant manqué · SL_HIT/BOTH_HIT_SAME_BAR = perte évitée (tant mieux qu'annulé)
+--   NEVER_TOUCHED = le prix n'est jamais venu à l'entrée (limite hors de portée / patience justifiée).
+-- cf_result_r = R contrefactuel (NULL pour NEVER_TOUCHED : aucun trade même en le laissant vivre).
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS cf_status text;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS cf_result_r double precision;
+ALTER TABLE omni_setups ADD COLUMN IF NOT EXISTS cf_fill_dt timestamptz;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_omni_setups_id ON omni_setups(id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_omni_setup_fp_day
   ON omni_setups(fingerprint, date_trunc('day', (coalesce(signal_dt, created_at)) AT TIME ZONE 'UTC'));
 CREATE INDEX IF NOT EXISTS ix_omni_setups_sym ON omni_setups(symbol, created_at DESC);
+
+-- LA LEÇON DES ORDRES JAMAIS REMPLIS : que se serait-il passé si on avait laissé travailler la limite ?
+-- Lecture directe : NEVER_TOUCHED (patience justifiée) vs TP_HIT (gagnants manqués) vs SL_HIT (pertes évitées).
+CREATE OR REPLACE VIEW v_omni_unfilled_cf AS
+SELECT
+  cf_status,
+  count(*)                              AS n,
+  round(avg(cf_result_r)::numeric, 3)   AS r_moyen,
+  round(sum(cf_result_r)::numeric, 2)   AS r_cumule
+FROM omni_setups
+WHERE status = 'CANCELLED' AND cf_status IS NOT NULL
+GROUP BY cf_status
+ORDER BY n DESC;
 
 CREATE OR REPLACE VIEW v_omni_variant_results AS
 SELECT
@@ -616,6 +639,40 @@ class Storage:
                 "resolved_at=now(), updated_at=now() "
                 "WHERE id=$1 AND NOT (status = ANY($7::text[]) AND result_r IS NOT NULL) RETURNING id",
                 row_id, status, result_r, fill_dt, mfe_r, mae_r, list(FINAL_STATUSES), post_sl_mfe_r)
+            return written is not None
+
+    async def load_unfilled_setups(self, limit: int = 500) -> list[dict]:
+        """Setups JAMAIS remplis (status CANCELLED) dont le CONTREFACTUEL n'a pas encore été mesuré.
+
+        Pour « et si on avait laissé la limite travailler ? » on IGNORE volontairement
+        lifecycle_closed_at : c'est justement l'annulation qu'on RETIRE pour mesurer. On n'inclut donc
+        pas cette colonne. Write-once garanti par `cf_status IS NULL`."""
+        if not self.pool:
+            return []
+        async with self.pool.acquire() as con:
+            rows = await con.fetch(
+                "SELECT id, setup_id, symbol, dir, entry, sl, tp, "
+                "       coalesce(signal_dt, created_at) AS signal_dt, "
+                "       shadow->>'order_kind' AS order_kind "
+                "FROM omni_setups "
+                "WHERE status='CANCELLED' AND cf_status IS NULL "
+                "  AND entry IS NOT NULL AND sl IS NOT NULL AND tp IS NOT NULL "
+                "ORDER BY coalesce(signal_dt, created_at) DESC LIMIT $1", limit)
+            return [dict(r) for r in rows]
+
+    async def set_counterfactual(self, row_id: int, cf_status: str, cf_result_r: float | None,
+                                 cf_fill_dt) -> bool:
+        """Écrit UNIQUEMENT le contrefactuel (cf_*), UNE seule fois (write-once via `cf_status IS NULL`).
+
+        Volontairement séparée de `resolve_setup_row` : elle ne touche NI `status` NI `result_r`. La
+        mesure R du juge (PF/espérance) reste donc intacte — un non-trade n'y entre jamais."""
+        if not self.pool:
+            return False
+        async with self.pool.acquire() as con:
+            written = await con.fetchval(
+                "UPDATE omni_setups SET cf_status=$2, cf_result_r=$3, cf_fill_dt=$4, updated_at=now() "
+                "WHERE id=$1 AND cf_status IS NULL RETURNING id",
+                row_id, cf_status, cf_result_r, cf_fill_dt)
             return written is not None
 
     async def pending_stop_audits(self, limit: int = 500) -> list[dict]:

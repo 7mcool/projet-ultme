@@ -147,7 +147,13 @@ class Settings(BaseSettings):
     # --- Garde-fous FUSION (mesurés d'abord, gate dur seulement si activé) ---
     strategy_abnormal_atr_k: float = 3.5       # bougie H4 anormale si amplitude > k·ATR (spike = piège)
     strategy_veto_abnormal: bool = False       # True = ne pas armer sur bougie anormale (défaut : annoter+mesurer)
-    strategy_news_kill_below: float = 0.65     # KILL-SWITCH news (repli) : bloque si AI_NEWS <= seuil ; 0 = off
+    # DÉSACTIVÉ 23/07 (décision utilisateur, sans plan, « remplace-le par mieux ») : ce float GLOBAL
+    # bloquait TOUT le book d'un coup dès AI_NEWS<=seuil, aveugle à la devise (constaté : AI_NEWS=0.60
+    # <= 0.65 → BLOCK_NEWS sur EURUSD/USDJPY/US500/BTC/USOIL… alors qu'aucun event ne les concernait).
+    # Doublon devenu nuisible : news.py le remplace déjà par un kill-switch PAR DEVISE et FENÊTRÉ
+    # (bloque un symbole ±window_min autour d'un event HIGH de SES devises) — défensif, fidèle aux cours,
+    # là où le filtrage news global est mesuré FAIBLE (AUC≈0.5). 0 = float global OFF (le bon garde-fou reste).
+    strategy_news_kill_below: float = 0.0      # KILL-SWITCH news global (repli) : bloque si AI_NEWS <= seuil ; 0 = OFF (remplacé par le gate par-devise de news.py)
     # Calendrier avancé PAR DEVISE (NEWS_CAL.csv) : bloque un symbole ±window_min autour d'un event HIGH de SES
     # devises (défensif = ne pas trader dans la mine) ; warn_min = fenêtre d'annotation seule (prévenir sans bloquer).
     strategy_news_window_min: int = 30

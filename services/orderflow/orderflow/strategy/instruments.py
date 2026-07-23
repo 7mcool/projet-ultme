@@ -46,6 +46,17 @@ INSTRUMENTS: dict[str, Instrument] = {
     "US500m":  Instrument("US500m", "index", "price_action", "", 2, 1e-2, False),   # US SPX 500
     "JP225m":  Instrument("JP225m", "index", "price_action", "", 1, 1e-1, False),   # Japan 225 (Nikkei)
     "AUS200m": Instrument("AUS200m", "index", "price_action", "", 1, 1e-1, False),  # Australia ASX 200
+    # 23/07 : ajout d'instruments (demande user). Noms Exness CONFIRMÉS par le broker (BARS exportés,
+    # test d'existence de l'EA). Indices CFD = pas d'order flow. digits/point = référence (l'EA recalcule).
+    "UK100m":   Instrument("UK100m", "index", "price_action", "", 1, 1e-1, False),   # UK 100 (FTSE)
+    "STOXX50m": Instrument("STOXX50m", "index", "price_action", "", 1, 1e-1, False), # Euro Stoxx 50
+    "HK50m":    Instrument("HK50m", "index", "price_action", "", 1, 1e-1, False),    # Hang Seng (Hong Kong)
+    "XPTUSDm":  Instrument("XPTUSDm", "metal", "price_action", "", 2, 1e-2, False),  # Platine
+    "USDCNHm":  Instrument("USDCNHm", "fx", "price_action", "", 5, 1e-5, False),     # USD / Yuan offshore
+    "EURGBPm":  Instrument("EURGBPm", "fx", "price_action", "", 5, 1e-5, False),     # EUR / GBP
+    "EURJPYm":  Instrument("EURJPYm", "fx", "price_action", "", 3, 1e-3, False),     # EUR / JPY
+    "DE30m":    Instrument("DE30m", "index", "price_action", "", 1, 1e-1, False),    # Allemagne 40 (DAX)
+    "FR40m":    Instrument("FR40m", "index", "price_action", "", 1, 1e-1, False),    # France 40 (CAC)
 }
 
 

@@ -26,6 +26,11 @@ _SYM_CCY: dict[str, tuple[str, ...]] = {
     "XAUUSDm": ("USD",), "XAGUSDm": ("USD",), "USOILm": ("USD",),
     "BTCUSDm": ("USD",), "ETHUSDm": ("USD",),
     "USTECm": ("USD",), "US500m": ("USD",), "JP225m": ("JPY", "USD"), "AUS200m": ("AUD", "USD"),
+    # 23/07 : ajout d'instruments (Exness confirmés). Devises = kill-switch news par devise (défensif).
+    "UK100m": ("GBP", "USD"), "STOXX50m": ("EUR", "USD"), "HK50m": ("USD", "CNY"),
+    "XPTUSDm": ("USD",), "USDCNHm": ("USD", "CNY"),
+    "EURGBPm": ("EUR", "GBP"), "EURJPYm": ("EUR", "JPY"),
+    "DE30m": ("EUR", "USD"), "FR40m": ("EUR", "USD"),
 }
 
 

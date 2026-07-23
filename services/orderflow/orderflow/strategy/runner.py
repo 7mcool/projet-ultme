@@ -1923,6 +1923,14 @@ async def main() -> None:
                 await setups_resolve_mod.audit_stops(storage)
             except Exception as e:  # noqa: BLE001
                 log.warning("audit_stops: %s", type(e).__name__)
+            try:
+                # CONTREFACTUEL DES ORDRES JAMAIS REMPLIS (23/07, décision user) : « et si la limite
+                # annulée avait été laissée à travailler ? ». Mesure SÉPARÉE (cf_*), n'entre PAS chez
+                # le juge R (result_r reste NULL). Répond à « nos limites sont-elles bien placées ou
+                # trop gourmandes ? » → vue v_omni_unfilled_cf.
+                await setups_resolve_mod.run_counterfactual(storage)
+            except Exception as e:  # noqa: BLE001
+                log.warning("setups_cf: %s", type(e).__name__)
         # DIGEST v2 quotidien (mesure honnête) émis PAR LE RUNNER : 1×/jour à l'heure UTC choisie, sans cron externe.
         if settings.strategy_digest_hour_utc >= 0:
             _u = dt.datetime.now(dt.timezone.utc)

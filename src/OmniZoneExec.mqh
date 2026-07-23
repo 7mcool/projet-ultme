@@ -219,8 +219,15 @@ string ZX_ExtraSymbols()
    // 20/07 : USDSGDm retiré (demande utilisateur) et remplacé par le pétrole WTI. Si le broker ne
    // cote pas USOILm, l'export saute proprement (ZX_ExportTF ignore un symbole sans historique) et
    // il n'y aura simplement pas de BARS_USOILm_*.csv → c'est notre test d'existence.
+   // 23/07 : ajout d'instruments (demande utilisateur). MÊME test d'existence que USOILm : un nom
+   // qu'Exness ne cote pas est SAUTÉ proprement (iTime<=0 → pas de BARS_<sym>_*.csv), rien ne casse.
+   // Noms Exness CONFIRMÉS par le broker (BARS exportés) : UK100m/STOXX50m/XPTUSDm/USDCNHm/HK50m/
+   // EURGBPm/EURJPYm, puis DE30m (Allemagne/DAX) + FR40m (France) confirmés par l'utilisateur.
+   // (GER40m/FRA40m/CN50m testés puis retirés : Exness ne les cote pas ; la Chine n'existe pas ici.)
    return "EURUSDm,GBPUSDm,USDJPYm,AUDUSDm,NZDUSDm,USDCADm,USDCHFm,USOILm,"
-          "XAUUSDm,XAGUSDm,BTCUSDm,ETHUSDm,USTECm,US500m,JP225m,AUS200m,DXY";
+          "XAUUSDm,XAGUSDm,BTCUSDm,ETHUSDm,USTECm,US500m,JP225m,AUS200m,"
+          "UK100m,STOXX50m,XPTUSDm,USDCNHm,HK50m,EURGBPm,EURJPYm,DE30m,FR40m,"
+          "DXY";
 }
 
 //--- exporte un TF pour TOUS les symboles de la liste (skip propre si pas d'historique) ---
