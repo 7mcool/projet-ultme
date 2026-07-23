@@ -76,20 +76,25 @@ async def _rows(sql: str, params: dict | None = None) -> list[dict]:
 async def dashboard() -> dict | None:
     if not available():
         return None
+    # 23/07 : repointé du flux LEGACY forward_trades (périmé, arrêté au 28/06) vers les VRAIS trades
+    # v2 exécutés (omni_trades) + les events v2 (omni_execution_events). C'est ce qui rendait le
+    # tableau de bord / historique / signaux « faux ».
     agg = await _rows(
         """
         SELECT
-          count(*) FILTER (WHERE reason LIKE 'ENTER%')                    AS entered,
-          count(*) FILTER (WHERE reason='CLOSE')                          AS closed,
-          count(*) FILTER (WHERE reason='CLOSE' AND profit>0)             AS wins,
-          coalesce(round(sum(profit) FILTER (WHERE reason='CLOSE')::numeric,2),0) AS pnl24
-        FROM forward_trades WHERE ingest_at >= now()-interval '24 hours'
+          (SELECT count(*) FROM omni_execution_events
+             WHERE ingested_at >= now()-interval '24 hours'
+               AND (reason LIKE 'ENTER%' OR reason LIKE 'ZONE_PENDING%'))              AS entered,
+          count(*) FILTER (WHERE closed_at >= now()-interval '24 hours')               AS closed,
+          count(*) FILTER (WHERE closed_at >= now()-interval '24 hours' AND profit>0)  AS wins,
+          coalesce(round(sum(profit) FILTER (WHERE closed_at >= now()-interval '24 hours')::numeric,2),0) AS pnl24
+        FROM omni_trades
         """
     )
     alltime = await _rows(
-        "SELECT coalesce(round(sum(profit) FILTER (WHERE reason='CLOSE')::numeric,2),0) AS cum,"
-        " max(ingest_at) AS last_ingest FROM forward_trades"
+        "SELECT coalesce(round(sum(profit)::numeric,2),0) AS cum FROM omni_trades WHERE closed_at IS NOT NULL"
     )
+    last = await _rows("SELECT max(ingested_at) AS last_ingest FROM omni_execution_events")
     a = agg[0] if agg else {}
     b = alltime[0] if alltime else {}
     return {
@@ -98,52 +103,54 @@ async def dashboard() -> dict | None:
         "wins": a.get("wins", 0),
         "pnl24": a.get("pnl24", 0),
         "cumulative": b.get("cum", 0),
-        "last_ingest": b.get("last_ingest"),
+        "last_ingest": last[0].get("last_ingest") if last else None,
     }
 
 
 async def recent_entries(limit: int = 8) -> list[dict]:
+    # v2 : ordres posés/entrées, depuis les events omni_execution_events (dir est un entier signé).
     return await _rows(
         """
-        SELECT dt, symbol, dir, entry, sl, tp, lot, risk_pct, reason
-        FROM forward_trades
-        WHERE reason LIKE 'ENTER%'
-        ORDER BY dt DESC LIMIT :lim
+        SELECT event_dt AS dt, symbol,
+               CASE WHEN dir >= 0 THEN 'BUY' ELSE 'SELL' END AS dir,
+               entry, sl, tp, lot, risk_pct, reason
+        FROM omni_execution_events
+        WHERE reason LIKE 'ZONE_PENDING%' OR reason LIKE 'ENTER%'
+        ORDER BY event_ms DESC LIMIT :lim
         """,
         {"lim": limit},
     )
 
 
 async def recent_closes(limit: int = 8) -> list[dict]:
+    # v2 : vrais trades fermés (profit réel) depuis omni_trades, pas le journal legacy.
     return await _rows(
         """
-        SELECT dt, symbol, exit_reason, profit, exit_price
-        FROM forward_trades
-        WHERE reason='CLOSE'
-        ORDER BY dt DESC LIMIT :lim
+        SELECT to_char(closed_at, 'YYYY.MM.DD HH24:MI') AS dt, symbol,
+               status AS exit_reason, profit, exit_price
+        FROM omni_trades
+        WHERE closed_at IS NOT NULL
+        ORDER BY closed_at DESC LIMIT :lim
         """,
         {"lim": limit},
     )
 
 
 async def day_realized() -> dict | None:
-    """Réalisé du JOUR (journal forward_trades) : trades fermés + somme des P&L.
+    """Réalisé du JOUR (vrais trades v2 fermés) : nombre + somme des P&L. Sert le rappel matinal.
 
-    Sert le rappel matinal « tes trades + ton compte ». Base absente/lente/en retard → None,
-    et le message se contente alors de ce que l'EA sait dire (mieux qu'un chiffre inventé).
-
-    `dt` est du TEXTE brut du journal EA (format MT5 « YYYY.MM.DD HH:MM », heure broker) — le
-    comparer à un timestamptz levait 42883 en silence et cette fonction rendait TOUJOURS None.
-    Filtre texte sur le jour UTC, même convention (et même dérive broker↔UTC acceptée) que
-    `dt LIKE '$today%'` avec `date -u` dans monitor.sh."""
+    23/07 : repointé du journal LEGACY forward_trades (arrêté au 28/06) vers omni_trades. On compte
+    les trades RÉELLEMENT fermés aujourd'hui (closed_at, timestamptz — plus de bidouille texte). Base
+    absente/lente → None, et le message se rabat sur ce que l'EA sait dire (mieux qu'un chiffre inventé)."""
     if not available():
         return None
     try:
         rows = await _rows(
             "SELECT count(*) AS n, "
             "coalesce(round(sum(profit)::numeric,2),0) AS pnl "
-            "FROM forward_trades "
-            "WHERE reason='CLOSE' AND dt LIKE to_char(now() AT TIME ZONE 'UTC','YYYY.MM.DD') || '%'"
+            "FROM omni_trades "
+            "WHERE closed_at IS NOT NULL "
+            "AND closed_at >= date_trunc('day', now() AT TIME ZONE 'UTC')"
         )
     except Exception:
         return None
@@ -151,11 +158,14 @@ async def day_realized() -> dict | None:
 
 
 async def signals(limit: int = 10) -> list[dict]:
+    # v2 : événements récents du moteur zone (omni_execution_events), pas le journal legacy.
     return await _rows(
         """
-        SELECT dt, symbol, dir, reason, ai_verdict, ai_note
-        FROM forward_trades
-        ORDER BY ingest_at DESC LIMIT :lim
+        SELECT event_dt AS dt, symbol,
+               CASE WHEN dir >= 0 THEN 'BUY' ELSE 'SELL' END AS dir,
+               reason, NULL AS ai_verdict, NULL AS ai_note
+        FROM omni_execution_events
+        ORDER BY event_ms DESC LIMIT :lim
         """,
         {"lim": limit},
     )
@@ -164,15 +174,16 @@ async def signals(limit: int = 10) -> list[dict]:
 async def system() -> dict | None:
     if not available():
         return None
+    # v2 : comptes par motif sur les events du moteur zone (24 h), pas le journal legacy.
     counts = await _rows(
         """
         SELECT reason, count(*) AS n
-        FROM forward_trades
-        WHERE ingest_at >= now()-interval '24 hours'
+        FROM omni_execution_events
+        WHERE ingested_at >= now()-interval '24 hours'
         GROUP BY reason ORDER BY n DESC LIMIT 8
         """
     )
-    last = await _rows("SELECT max(ingest_at) AS last_ingest FROM forward_trades")
+    last = await _rows("SELECT max(ingested_at) AS last_ingest FROM omni_execution_events")
     return {"last_ingest": last[0]["last_ingest"] if last else None, "counts": counts}
 
 
