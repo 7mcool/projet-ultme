@@ -360,7 +360,8 @@ def _verdicts() -> dict:
     return data
 
 
-def _gate_armable(candidates: list[Setup], verdicts: dict, min_n: int = 30) -> list[Setup]:
+def _gate_armable(candidates: list[Setup], verdicts: dict, min_n: int = 30,
+                  require_proof: bool = False) -> list[Setup]:
     """EFFET du juge à l'ARMEMENT (T3) : une brique RÉTROGRADÉE ne produit plus d'ordre.
 
     Ce n'est PAS une suppression — c'est la doctrine shadow de la charte : le setup reste
@@ -373,14 +374,20 @@ def _gate_armable(candidates: list[Setup], verdicts: dict, min_n: int = 30) -> l
         if not isinstance(s.meta, dict):
             s.meta = {}                                 # setup relu d'un cache abîmé : on annote quand même
         scenario = _scenario_of(s)
-        s.meta["gate_note"] = gate_state_mod.brick_note(verdicts, s.kind, scenario, s.tf, min_n)
-        if gate_state_mod.brick_enabled(verdicts, s.kind, scenario, s.tf):
+        engine = str(s.meta.get("engine") or "main")
+        s.meta["gate_note"] = gate_state_mod.brick_note(
+            verdicts, s.kind, scenario, s.tf, min_n, engine=engine,
+            require_proof=require_proof)
+        if gate_state_mod.brick_enabled(
+                verdicts, s.kind, scenario, s.tf, engine=engine,
+                require_proof=require_proof, min_n=min_n):
             s.meta["gate_enabled"] = True
             armable.append(s)
             continue
         s.meta["gate_enabled"] = False
         s.meta["feed_selected"] = False
-        s.meta["feed_selection"] = "gate_disabled"      # mesuré perdant → hors feed, toujours mesuré
+        s.meta["feed_selection"] = (
+            "gate_unproven" if require_proof else "gate_disabled")
     return armable
 
 
@@ -648,16 +655,18 @@ def _block_reason(bridge_dir: str) -> str:
     if (_num("acct_unbounded") or 0) > 0:
         return "BLOCK_ACCOUNT_EXPOSURE"
     zstreak = _num("zstreak")
-    aggregate_r = _num("acct_risk")
+    aggregate_r = _num("acct_committed")
+    if aggregate_r is None:
+        aggregate_r = _num("acct_risk")
+    if aggregate_r is None:
+        aggregate_r = _num("zcommitted")
     if aggregate_r is None:
         aggregate_r = _num("zrisk") or 0.0
     blocked, reason = risk_guards_mod.evaluate_zone(
         _num("zday_loss"), _num("zday_profit"),
         int(zstreak) if zstreak is not None else None,
-        # DÉCISION UTILISATEUR 19/07 : le cap de simultanéité compte les positions REMPLIES
-        # uniquement — un ordre en attente n'est pas un risque et se pose sur toute zone valide
-        # (« placer partout, seuls quelques-uns passeront »). Fin des chaises musicales.
-        open_positions=int(_num("zpos") or 0),
+        # Les ordres en attente réservent déjà du risque : ils comptent dans la capacité.
+        open_positions=int((_num("zpos") or 0) + (_num("zpending") or 0)),
         aggregate_r=aggregate_r,
         daily_stop_pct=DAILY_LOSS_STOP, daily_target_pct=DAILY_TARGET_HALT, loss_streak_max=LOSS_STREAK_MAX,
         cluster_max_positions=int(_brain_overrides().get(
@@ -976,6 +985,25 @@ async def _of_state_for(storage: Storage, symbol: str) -> dict | None:
 async def _ai_followup(storage: Storage, s, row_id: int | None) -> None:
     """Analyse IA structurée, persistée puis notifiée, sans effet d'exécution."""
     try:
+        if s.meta is None:
+            s.meta = {}
+        try:
+            s.meta["historical_evidence"] = await storage.ai_evidence(
+                s.symbol, s.kind, s.tf, s.direction, days=90)
+        except Exception as e:
+            log.warning("preuves IA %s indisponibles: %s", s.symbol, type(e).__name__)
+            s.meta["historical_evidence"] = {
+                "window_days": 90, "scopes": [], "ai_calibration": [],
+                "status": "UNAVAILABLE",
+            }
+        acct = _read_kv(settings.crypto_bridge_dir, "ACCT.txt")
+        s.meta["account_snapshot"] = {
+            k: acct.get(k) for k in (
+                "equity", "balance", "zday_loss", "zday_profit", "zstreak",
+                "zpos", "zpending", "zday_committed", "acct_committed",
+                "acct_unbounded", "zdd",
+            ) if acct.get(k) not in (None, "")
+        }
         deep = int((s.meta or {}).get("stars", 0)) >= settings.strategy_ai_pro_stars
         model = ai_mod.model_for(deep)
         if row_id is not None:
@@ -1330,7 +1358,9 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     if cur_px is not None:
         _price_cache[symbol] = cur_px          # prix MT5 (échelle du setup) pour l'évaluation de clôture
 
-    armable = _gate_armable(poi_setups, _verdicts(), _gate_settings()["min_n"])
+    armable = _gate_armable(
+        poi_setups, _verdicts(), _gate_settings()["min_n"],
+        require_proof=settings.strategy_gate_require_proof_for_live)
     # PLAN DÉJÀ MORT : le prix a franchi le stop → l'EA refuse de le poser (à juste titre). Si on
     # continue de le publier, il le repose et l'annule en boucle : constaté sur GBPUSDm le 21/07,
     # 6 poses/annulations en 5 minutes sur la MÊME cassure. Le même test protège déjà les messages
@@ -1344,16 +1374,23 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                  len(dead), symbol, cur_px)
     # PAUSE APRÈS PERTE (anti revenge-trade, par instrument) : même endroit, même philosophie que
     # PLAN_DEJA_MORT — on retient la POSE, on ne supprime rien. Les autres actifs ne sont pas touchés.
-    # SCÉNARIO B (ordre STOP, tagué NON_ENSEIGNÉ) EN SHADOW (décision user 23/07) : il reste BÂTI,
-    # persisté et résolu (la mesure via omni_setups est INTACTE — la boucle `for s in setups` plus bas
-    # l'insère pareil), mais il n'est PLUS PUBLIÉ au feed tant que strategy_scenario_b_enforce=False
-    # → aucun ordre STOP live, uniquement des limites (fidèle aux cours). enforce=True le remet live.
-    shadow_b = []
-    if not settings.strategy_scenario_b_enforce:
-        shadow_b = [s for s in armable if str((s.meta or {}).get("scenario") or "").upper() == "B"]
-        for s in shadow_b:
-            s.meta["feed_skip"] = "SHADOW_SCENARIO_B"
-    posables = [s for s in armable if s not in dead and s not in shadow_b]   # la pause est déjà annotée plus haut
+    # SHADOW = mesuré mais NON publié au feed (aucun ordre live). Deux sources (décisions user 23/07) :
+    #  • scénario B (ordre STOP, tagué NON_ENSEIGNÉ) tant que strategy_scenario_b_enforce=False ;
+    #  • instruments peu liquides retirés du live (strategy_shadow_symbols : HK50m/XPTUSDm/USDCNHm).
+    # Ils restent BÂTIS, persistés et résolus (mesure via omni_setups INTACTE — la boucle `for s in
+    # setups` plus bas les insère pareil) ; seule la POSE d'un ordre est retenue. Réversible par config.
+    shadow_syms = {x.strip() for x in settings.strategy_shadow_symbols.replace(";", ",").split(",") if x.strip()}
+    shadow_off = []
+    for s in armable:
+        why = ""
+        if not settings.strategy_scenario_b_enforce and str((s.meta or {}).get("scenario") or "").upper() == "B":
+            why = "SHADOW_SCENARIO_B"
+        elif s.symbol in shadow_syms:
+            why = "SHADOW_SYMBOL"
+        if why:
+            s.meta["feed_skip"] = why
+            shadow_off.append(s)
+    posables = [s for s in armable if s not in dead and s not in shadow_off]   # la pause est déjà annotée plus haut
     feed_setups = _select_feed_setups(posables, state, now_ts)
     # LOT 2 : dire au feed si un ordre EXISTE déjà sur cette zone (événement ZONE_PENDING_* reçu).
     # C'est ce qui permet de distinguer « ne pas poser un NOUVEL ordre » (rien à annuler → blocage
@@ -1968,7 +2005,12 @@ async def main() -> None:
         if now - last_health >= 30:
             feeds_mod._atomic_write(
                 os.path.join(bd, "STRATEGY_HEALTH.txt"),
-                f"ts={int(now)}|symbols={len(symbols)}|tracked={len(state)}|cursor={ev_cursor}\n",
+                f"ts={int(now)}|symbols={len(symbols)}|tracked={len(state)}|cursor={ev_cursor}"
+                f"|zone_live={1 if _zone_live_enabled(bd) else 0}"
+                f"|proof_required={1 if settings.strategy_gate_require_proof_for_live else 0}"
+                f"|h4_arm={1 if settings.strategy_h4_only_arm else 0}"
+                f"|range_arm={1 if settings.strategy_range_cours_arm else 0}"
+                f"|scenario_b_arm={1 if settings.strategy_scenario_b_enforce else 0}\n",
             )
             last_health = now
         await asyncio.sleep(settings.strategy_loop_seconds)

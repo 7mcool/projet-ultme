@@ -62,6 +62,12 @@ class Settings(BaseSettings):
     # --- Cerveau stratégie zone-based (service omni-strategy) ---
     strategy_enabled: bool = False
     strategy_symbols: str = ""                 # vide = tous les instruments du registre
+    # 23/07 (décision user « retirer juste les problématiques ») : instruments SUIVIS et MESURÉS
+    # (cartographiés, persistés, résolus en shadow) mais RETIRÉS DU LIVE — leurs setups ne sont pas
+    # publiés au feed → aucun ordre réel. Peu liquides / à souci : HK50m (lot<min), XPTUSDm, USDCNHm.
+    # Vider la liste les remettrait tous en live. Orthogonal à strategy_symbols (qui, lui, décide qui
+    # est PROCESSÉ tout court).
+    strategy_shadow_symbols: str = "HK50m,XPTUSDm,USDCNHm"
     strategy_loop_seconds: int = 5             # ré-arme rapide (crypto order flow)
     strategy_refresh_seconds: int = 300        # recartographie zones/biais (clôture H4/D1)
     strategy_zone_expiry_hours: int = 48
@@ -260,13 +266,15 @@ class Settings(BaseSettings):
     strategy_gate_hour_utc: int = 6            # heure UTC du jugement quotidien (-1 = off ; borne bot 0-23)
     strategy_gate_min_n: int = 30              # trades résolus requis AVANT tout verdict (borne bot 10-200)
     strategy_gate_days: int = 90               # profondeur de la fenêtre de mesure (jours)
+    # Sans preuve suffisante, une famille reste mesurée en Shadow mais ne peut pas engager le compte.
+    strategy_gate_require_proof_for_live: bool = True
 
     # --- Futures crypto : OBSERVATION shadow (OI / funding / liquidations). Requiert crypto_market=futures_usdt ---
     crypto_futures_observe: bool = False       # True = souscrit @forceOrder + @markPrice et poll openInterest (shadow).
     crypto_oi_poll_seconds: int = 60           # cadence de sondage REST de l'open interest.
 
     # --- Moteur RANGE en SHADOW silencieux (mesure trend vs range) : jamais exécuté, jamais notifié ---
-    strategy_regime_shadow: bool = False       # True = collecte les contrefactuels range (tag RANGE_SHADOW) en base
+    strategy_regime_shadow: bool = True        # collecte les contrefactuels range, sans exécution
     # FENÊTRE (heures) du bilan trend/range. Ce n'était PAS un interrupteur utile : à -1 le bilan
     # ne partait jamais, et il était de toute façon coincé dans le bloc mort du digest. Il repart
     # désormais AVEC le juge, une fois par jour, et ne parle que s'il a des setups résolus à montrer.
@@ -278,7 +286,7 @@ class Settings(BaseSettings):
     # viser l'equilibrium. On n'arme QUE le bras A_bornes (séquence COMPLÈTE : sweep+cassure confirmés) ;
     # le bras C_obstacle (« sans biais », doctrine contradictoire SMC:331 vs DTP:513) reste en shadow.
     # La direction vient de l'ÉVÉNEMENT (borne atteinte), JAMAIS d'une prédiction (SMC:186). Journalisé.
-    strategy_range_cours_arm: bool = True
+    strategy_range_cours_arm: bool = False
     strategy_range_cours_risk_mult: float = 0.5   # « risque très faible » en range (DTP:492-501) : moitié
     strategy_d1_shadow: bool = True            # zones D1 en MESURE SHADOW pure (tag D1_ZONE_SHADOW, jamais armé/notifié)
     strategy_v1_shadow: bool = True            # ancien edge v1 (CHoCH H4 + filtre sweep) remesuré en SHADOW pure
@@ -296,7 +304,7 @@ class Settings(BaseSettings):
     # cours (« on suit le 4h ») et JOURNALISÉ (meta.engine=h4_only_armed). Le veto « 4h OPPOSÉ au Jour »
     # reste FERMÉ (règle des cours, edge mesuré CONTRA PF 0.705). Quand ON, le shadow « 4h seul » du même
     # actif ne double pas (le biais publié n'est plus veto → h4_only_shadow_bias renvoie None).
-    strategy_h4_only_arm: bool = True
+    strategy_h4_only_arm: bool = False
 
     binance_api_key: str = ""
     binance_api_secret: str = ""
