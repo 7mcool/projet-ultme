@@ -53,7 +53,10 @@ def test_court_contient_toutes_les_lignes_demandees():
     assert "🎯 TP2 : 121000.00 (R2)" in lignes
     assert any(l.startswith("⚖️ Risque/Rendement") for l in lignes)
     assert any(l.startswith("🔥") and "82/100" in l for l in lignes)
-    assert "⭐⭐⭐ 3/5" in lignes
+    # 23/07 : les étoiles ont été REMPLACÉES par la qualité MESURÉE (elles ne prédisaient pas
+    # l'issue). Ce test suivait encore l'ancien contrat — il suit désormais le nouveau, et la
+    # ligne dit POURQUOI (les facteurs mesurés présents), pas juste une note.
+    assert "✅ Qualité mesurée : BONNE — segment mesuré gagnant (2/3) · confirmé + Order Block" in lignes
     assert "📅 swing (~2 jours) · H4" in lignes                      # horizon + UT (icône non doublée)
     assert "🌍 Biais Jour haussier ✅ · 4h haussier" in lignes       # ✅ car D1 aligné
 
@@ -71,8 +74,18 @@ def test_court_dit_quand_il_ny_a_pas_de_deuxieme_palier():
     assert "🎯 TP2 : aucun palier au-delà" in m.splitlines()
 
 
-def test_court_sans_etoile_reste_explicite():
-    assert "◽ sans étoile (0/5)" in notify.format_signal_court(_setup(meta={"stars": 0}))
+def test_court_naffiche_jamais_detoile():
+    """CONTRAT DU 23/07 (décision utilisateur) : les étoiles sont RETIRÉES de l'affichage — mesuré,
+    elles ne prédisent pas l'issue (4-5⭐ = les PIRES segments), elles perturbaient l'analyse.
+
+    Ce test est un VERROU, pas une formalité : la note continue d'être calculée et persistée
+    (annotation shadow, pour re-calibrer un jour), donc rien n'empêche un futur refactor de la
+    remettre à l'écran par inadvertance. Vérifié pour stars=0 comme pour stars=5 : aucune étoile,
+    aucune notation « /5 » — c'est la qualité MESURÉE qui parle."""
+    for n in (0, 3, 5):
+        m = notify.format_signal_court(_setup(meta={"stars": n}))
+        assert "⭐" not in m and "/5" not in m and "étoile" not in m, n
+        assert "Qualité mesurée" in m, n
 
 
 def test_court_biais_non_aligne_na_pas_la_coche():

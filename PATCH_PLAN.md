@@ -1,5 +1,50 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-29 (~22h50 UTC) : « FAUT TOUT RÉPARER » — les 3 défauts du soir sont réparés.**
+> *(541 tests verts, 0 échec · aucun code de trading modifié · 0 ordre touché)*
+>
+> - **1️⃣ LA SUITE ÉTAIT ROUGE, ELLE EST VERTE.** 4 tests réclamaient encore les étoiles et le libellé
+>   « Signal standard », retirés ce matin par le commit du nouveau score de qualité mesurée. La
+>   décision produit était bonne ; c'est le filet de sécurité qui était resté en arrière. Les tests
+>   suivent maintenant le contrat réel. **Et j'ai ajouté le verrou qui manquait** : un test qui exige
+>   qu'**aucune étoile n'apparaisse jamais**, pour stars=0 comme stars=5, dans les DEUX messages. Ta
+>   décision du 23/07 est désormais un contrat testé, plus un choix qu'un refactor peut annuler en
+>   silence. Nettoyé au passage : `n_stars`/`stars_txt` étaient encore calculés et jamais utilisés —
+>   du texte d'étoiles prêt à l'emploi qui traînait dans l'affichage, c'est-à-dire une rechute qui
+>   attendait son occasion.
+>
+> - **2️⃣ LE PALIER D'ESCALADE DU RISQUE ÉTAIT EN PANNE — c'est le plus grave des trois.** Le procès
+>   « quand la démo aura fait 100 vrais trades, on décide si on monte le risque » comptait dans
+>   `forward_trades`, le cahier de l'ancien EA : **plus une seule clôture depuis le 19/07**, gelé à
+>   n=56, il **n'aurait jamais sonné**. Rebranché sur `omni_trades` (le vrai journal). *(Défaut
+>   annexe confirmé : `forward_trades.dt` est du TEXTE à formats mélangés — « 7.22 13:42 » à côté de
+>   « 2026.07.29 19:05 », certains avec BOM — donc l'ancien filtre de date était de toute façon
+>   faux. Il disparaît.)*
+> - **Les paliers du 14/07 sont recopiés MOT POUR MOT** (monter si espérance ≥ +0.10 R et creux ≤ 14 R
+>   et réussite ≥ 40-43 %). Rebrancher une source n'est pas renégocier un critère — sinon je choisis
+>   mes seuils après avoir vu les chiffres, ce qui est exactement l'inverse du protocole.
+> - **Ta décision « les deux, bien séparés » appliquée. Lecture INDICATIVE des 73 vrais trades déjà
+>   faits — interdite de justifier une hausse de risque** : espérance **−0.073 R**, Σ −5.30 R,
+>   **−122.33 $**, pire creux 12.98 R, réussite 42 % sur les 50 derniers. **Verdict indicatif : AUCUNE
+>   escalade** (l'espérance est négative) et le creux frôle déjà la barre d'arrêt de 14 R. Le vrai
+>   procès, lui, compte à partir du 30/07, seuil n≥100 — seul autorisé à décider.
+> - **⚠️ Le fait le plus important de la soirée** : l'exécution RÉELLE est **perdante (−122 $)** alors
+>   que la mesure shadow du moteur vivant affiche **+34.8 R**. Le shadow et le réel ne racontent pas
+>   la même histoire. Je ne sais pas encore pourquoi — c'est instrumenté (`shadow_real_divergence`)
+>   et ça mérite d'être la prochaine question, avant toute idée d'augmenter quoi que ce soit.
+> - **Procès « flux d'exécution TV » CLOS, sans objet** : il comptait une étiquette (`gate_src=TV`)
+>   qui n'existe que dans l'ancien chemin. En architecture zone, TV est une annotation qui ne commande
+>   aucune exécution — il n'y a plus de flux à juger. Je ne le rebranche PAS : ce serait inventer un
+>   flux qui n'existe pas. La question reste dite, avec ses chiffres : TV est à l'envers (TV− +25.8 R
+>   contre TV+ +7.0 R).
+>
+> - **3️⃣ LES DEUX COLONNES FANTÔMES qui m'ont fait crier au loup.** `omni_setups.ea_ticket` et
+>   `forward_trade_id` n'existent que dans le DDL : jamais écrites, jamais lues, NULL sur 2458 lignes.
+>   Elles m'ont fait annoncer ce matin un trou de mesure **qui n'existe pas**. Annotées en toutes
+>   lettres dans le schéma, avec le pointeur vers le VRAI lien (`omni_trades.setup_row_id`) — pas
+>   supprimées : un `DROP COLUMN` sur la base de mesure vivante est irréversible et n'apporte rien.
+>   **Et la correction est écrite noir sur blanc dans l'entrée de 15h35, pas réécrite en douce.**
+>
 > **>>> 2026-07-29 (~15h35 UTC) : LES VERDICTS SHADOW, ET 3 PROCÈS PRÉ-INSCRITS (session, scénario B, CHoCH).**
 > *(0 ordre et 0 position pendant toute l'intervention — objectif du jour déjà atteint, voir plus bas)*
 >
@@ -47,13 +92,17 @@
 >   la plus forte, **le CHoCH intrazone (≥0.85), est la SEULE négative** (n=49, −4.1 R, PF 0.84),
 >   alors que 0.50-0.84 fait PF 1.40. C'est ça qui part en procès (3).
 >
-> - **🔎 DEUX TROUS DE MESURE trouvés en route — signalés, PAS réparés en douce** (ils changeraient
->   un échantillon de procès, c'est ta décision) :
->   **(a)** `forward_trades` **n'a plus reçu une seule clôture depuis le 19/07** (le flux zone écrit
->   dans `omni_trades`, qui lui est à jour). Or les verdicts #8 « 100 trades réels démo » et #11
->   « flux TV » comptent `forward_trades` : ils sont **gelés à n=56 et n=8 et ne tomberont jamais**.
->   **(b)** `omni_setups.ea_ticket` et `forward_trade_id` sont **NULL sur les 2458 lignes** : le lien
->   setup ↔ ticket broker n'est jamais écrit, on ne peut confronter aucun plan à son remplissage réel.
+> - **🔎 DEUX TROUS DE MESURE trouvés en route** — **RÉPARÉS le soir même, voir l'entrée du 29/07
+>   ~22h50.** Et **une de mes deux alertes était fausse, je le dis clairement** :
+>   **(a) VRAI défaut** — `forward_trades` **n'a plus reçu une seule clôture depuis le 19/07** (le
+>   flux zone écrit dans `omni_trades`, à jour). Les verdicts #8 « 100 trades réels démo » et #11
+>   « flux TV » comptaient `forward_trades` : **gelés à n=56 et n=8, ils n'auraient jamais sonné**.
+>   **(b) FAUSSE ALERTE de ma part** — j'ai écrit que « le lien setup ↔ ticket broker n'est jamais
+>   écrit, on ne peut confronter aucun plan à son remplissage réel ». **C'est faux.** Le lien existe
+>   et il est complet : `omni_trades.setup_row_id` rattache **73/73** vrais trades à leur setup, un
+>   rattrapage récupère même les orphelins, et le juge lit déjà le résultat RÉEL par cette jointure.
+>   Ce qui est mort, ce sont deux colonnes inutilisées de `omni_setups` — du cosmétique. Je m'étais
+>   alarmé sur la mauvaise table.
 >
 > - **ℹ️ 0 ordre en ce moment = la RÈGLE, pas une panne** : `zday_profit=1.19 %` ≥ objectif 1 %/jour
 >   → `BLOCK_DAILY_TARGET`. Le flux zone a réalisé **+116 $ ce matin** (ETH +79, US500 +67, USTEC

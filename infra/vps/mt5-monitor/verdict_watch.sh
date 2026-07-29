@@ -87,11 +87,32 @@ for g in GATE_V213 GATE_ALIGNED GATE_GOOD_FRESH; do
   check "gate_ab_${g}_250" 250 "${n:-0}" "PORTE $g (proces A/B OOS)" "$det"
 done
 
-# 8. ESCALADE REEL (etape 4) : 100 trades reels demo RESOLUS (CLOSE) depuis le 14/07.
-#    Paliers figes : monter si avg>=+0.10R ET maxDD<=14R ET winrate50>=40-43% ; stop si DD>14R ou WR<35%/50.
-n=$(PGC "SELECT count(*) FROM forward_trades WHERE reason='CLOSE' AND dt>='2026.07.14';")
-det=$(PGC "SELECT 'pnl_total='||round(sum(profit)::numeric,2)||' wins='||count(*) FILTER (WHERE profit>0)||'/'||count(*) FROM forward_trades WHERE reason='CLOSE' AND dt>='2026.07.14';")
-check exec_real_100 100 "${n:-0}" "100 TRADES REELS DEMO RESOLUS (palier etape 4)" "$det"
+# 8. ESCALADE REEL (etape 4) — REBRANCHE le 29/07 sur le BON journal.
+#
+#    CE QUI ETAIT CASSE : ce proces comptait `forward_trades`, le journal de l'ANCIEN EA. Ce journal
+#    recoit encore les lignes de garde-fou, mais PLUS AUCUNE entree ni cloture depuis le 19/07 :
+#    l'execution est passee au chemin zone, qui ecrit dans `omni_trades`. Le compteur etait donc
+#    GELE a n=56 et n'aurait JAMAIS sonne — le palier d'escalade du risque etait en panne sans que
+#    personne le sache. (Defaut annexe : `forward_trades.dt` est du TEXTE a formats melanges
+#    — « 7.22 13:42 », « 2026.07.29 19:05 », certains avec BOM — donc le filtre dt>='2026.07.14'
+#    etait de toute facon non fiable. Il disparait ici.)
+#
+#    LES PALIERS NE CHANGENT PAS. Ils datent du 14/07 et sont recopies mot pour mot : monter si
+#    avg>=+0.10R ET maxDD<=14R ET winrate50>=40-43% ; stop si DD>14R ou WR<35%/50. Rebrancher une
+#    source de donnees n'est pas renegocier un critere.
+#
+#    DECISION UTILISATEUR (29/07) « les deux, bien separes » : (a) une lecture INDICATIVE des trades
+#    deja enregistres, affichee mais INTERDITE de justifier une hausse de risque (on les a deja
+#    regardes ensemble : s'appuyer dessus serait du surajustement) ; (b) le VRAI proces, sur la
+#    fenetre OOS >= 2026-07-30, seul autorise a decider d'une escalade.
+ZTRADES="omni_trades WHERE status='CLOSED' AND result_r IS NOT NULL"
+echo "[verdict] --- lecture INDICATIVE (in-sample, NE PEUT PAS justifier une hausse de risque) ---"
+PGC "SELECT 'trades reels deja enregistres : n='||count(*)||' esperance='||round(avg(result_r)::numeric,3)||'R sum='||round(sum(result_r)::numeric,2)||'R argent='||coalesce(round((SELECT sum(profit) FROM omni_trades WHERE status='CLOSED')::numeric,2),0)||'USD' FROM $ZTRADES;"
+n=$(PGC "SELECT count(*) FROM $ZTRADES AND closed_at >= '2026-07-30 00:00+00';")
+det=$(PGC "SELECT 'n='||count(*)||' esperance='||coalesce(round(avg(result_r)::numeric,3),0)||'R sum='||coalesce(round(sum(result_r)::numeric,2),0)||'R gagnants='||count(*) FILTER (WHERE result_r>0)||' argent='||coalesce(round(sum(profit)::numeric,2),0)||'USD' FROM $ZTRADES AND closed_at >= '2026-07-30 00:00+00';")
+check exec_reel_zone_100 100 "${n:-0}" "100 TRADES REELS DEMO (palier etape 4, journal zone, OOS)" "$det
+Paliers du 14/07 INCHANGES : monter si avg>=+0.10R ET maxDD<=14R ET WR50>=40-43%.
+Seule cette fenetre OOS peut justifier une hausse de risque — pas les trades anterieurs."
 
 # 9. FILE DE RE-MESURE ONE-SHOT (etape 5, vue v_shadow_remeasure, donnees POST-etude >= 15/07) :
 #    un test chacun, seuil ecrit AVANT la mesure, verdict binaire, pas de repechage.
@@ -107,13 +128,18 @@ n=$(PGC "SELECT count(*) FROM v_shadow_tv WHERE status IN ('TP_HIT','SL_HIT','EX
 det=$(PGC "SELECT tv_alignment||' n='||n||' avg='||coalesce(avg_r,0)||' pf='||coalesce(pf,0) FROM v_shadow_kpi_by_tv;" | paste -sd';' -)
 check tv_join_300 300 "${n:-0}" "NOTES TRADINGVIEW (equivalent TC vps-natif)" "$det"
 
-# 11. FLUX D'EXECUTION TV (v2.16, PRE-ENREGISTRE 15/07 avant toute donnee — decision
-#     utilisateur "faire partie de l'orchestre" avec etiquetage) : chaque trade reel porte
-#     gate_src=TC|TV|BOTH. Jugement du flux TV SEUL a n>=50 entrees : s'il est mesure perdant
-#     net, on le retire — avec des chiffres, pas un dogme.
-n=$(PGC "SELECT count(*) FROM forward_trades WHERE reason LIKE 'ENTER%' AND ea_context LIKE '%gate_src=TV%';")
-det=$(PGC "SELECT 'TC='||count(*) FILTER (WHERE ea_context LIKE '%gate_src=TC%')||' TV='||count(*) FILTER (WHERE ea_context LIKE '%gate_src=TV%')||' BOTH='||count(*) FILTER (WHERE ea_context LIKE '%gate_src=BOTH%') FROM forward_trades WHERE reason LIKE 'ENTER%' AND dt>='2026.07.15';")
-check tv_exec_50 50 "${n:-0}" "FLUX EXECUTION TV (2e porte, jugement separe)" "$det"
+# 11. FLUX D'EXECUTION TV (pre-enregistre 15/07) — PROCES CLOS LE 29/07, SANS OBJET.
+#
+#     Il comptait les entrees portant `gate_src=TV` dans `forward_trades`. Cette etiquette
+#     n'existe QUE dans l'ancien chemin d'execution, arrete depuis le 19/07. En architecture zone,
+#     TV est une ANNOTATION qui ne commande aucune execution : il n'y a physiquement plus de « flux
+#     d'execution TV » a juger. Le compteur etait gele a n=8 et n'aurait jamais sonne.
+#
+#     On ne le rebranche PAS sur le journal zone : ce serait inventer un flux qui n'existe pas.
+#     La question « TV apporte-t-il quelque chose ? » se juge desormais comme annotation, sur
+#     `omni_setups.shadow->>'tv'` — et la mesure du 29/07 dit qu'il est A L'ENVERS (TV- +25.8R
+#     contre TV+ +7.0R sur n=628). Aucune alerte n'est due ici : rien a attendre, rien a trancher.
+echo "[verdict] tv_exec_50 : PROCES CLOS (sans objet — le flux d'execution TV n'existe plus en architecture zone)"
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 # PROCES DU MOTEUR ZONE (PRE-INSCRITS le 29/07 AVANT la fenetre OOS).

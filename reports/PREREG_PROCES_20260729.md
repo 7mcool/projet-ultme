@@ -157,6 +157,58 @@ du bruit.
 
 ---
 
+## PROCÈS 4 — ESCALADE DU RISQUE (100 trades réels démo) — *rebranché, pas rouvert*
+
+**Ce n'est pas un procès neuf.** Il a été pré-inscrit le **14/07** avec ses paliers. Ce qui change le
+29/07, c'est la **source de données** : il comptait `forward_trades`, le journal de l'ancien EA, qui
+ne reçoit plus **aucune entrée ni clôture depuis le 19/07** (l'exécution est passée au chemin zone,
+qui écrit dans `omni_trades`). Le compteur était **gelé à n=56 et n'aurait jamais sonné** : le palier
+d'escalade du risque était en panne sans que personne le sache.
+
+**Les paliers du 14/07 sont recopiés MOT POUR MOT** — monter le risque si `avg ≥ +0.10 R` **ET**
+`maxDD ≤ 14 R` **ET** `winrate(50 derniers) ≥ 40-43 %` ; arrêter si `DD > 14 R` ou `WR < 35 %`.
+Rebrancher une source n'est pas renégocier un critère.
+
+### (a) Lecture INDICATIVE des trades déjà enregistrés — **ne peut pas justifier une hausse de risque**
+
+Décision utilisateur du 29/07 : « les deux, bien séparés ». Voici la lecture, étiquetée non fiable.
+
+| n | espérance | Σ R | argent réel | pire creux | réussite (50 derniers) |
+|---|---|---|---|---|---|
+| 73 | **−0.073 R** | −5.30 R | **−122.33 $** | 12.98 R | 42.0 % |
+
+Contre les paliers : **l'espérance est NÉGATIVE → aucune escalade**, et le creux de 12.98 R frôle
+déjà la barre d'arrêt de 14 R. **Pourquoi ces 73 ne peuvent pas décider** : on les a regardés
+ensemble avant d'écrire le seuil. S'appuyer dessus pour monter le risque serait exactement le
+surajustement que la charte interdit.
+
+**Le fait le plus important de cette lecture** : l'exécution RÉELLE est légèrement **perdante**
+(−122 $) alors que la mesure shadow du moteur vivant affiche **+34.8 R**. Cet écart réel/shadow est à
+suivre — il est déjà instrumenté (`storage.shadow_real_divergence`).
+
+### (b) Le procès, propre
+
+**Fenêtre OOS** : trades `omni_trades` avec `status='CLOSED'` et `closed_at ≥ 2026-07-30 00:00 UTC`.
+**Seuil** : n ≥ **100**. **Seule cette fenêtre peut autoriser une hausse de risque.**
+
+**Ce qu'on ne fera pas** : additionner les trades de l'ancien EA et ceux du chemin zone dans un même
+verdict. Deux systèmes différents dans un même échantillon, c'est la faute que ce rebranchement répare.
+
+---
+
+## PROCÈS CLOS — FLUX D'EXÉCUTION TV (pré-inscrit le 15/07)
+
+**Clos le 29/07, sans objet.** Il comptait les entrées portant `gate_src=TV`, une étiquette qui
+n'existe que dans l'ancien chemin d'exécution (arrêté le 19/07). En architecture zone, **TV est une
+annotation qui ne commande aucune exécution** : il n'y a physiquement plus de « flux d'exécution TV »
+à juger. Le compteur était gelé à n=8.
+
+**On ne le rebranche pas** : ce serait inventer un flux qui n'existe pas. La question « TV apporte-t-il
+quelque chose ? » se juge désormais comme annotation — et la mesure du 29/07 dit qu'il est **à
+l'envers** : TV− +25.8 R contre TV+ +7.0 R sur n=628. C'est dit, ce n'est pas enterré.
+
+---
+
 ## Ce qui N'EST PAS jugé ici (et pourquoi)
 
 - **Les briques du juge** (`GATE_VERDICTS.json`) suivent déjà leur propre protocole à n≥30, écrit

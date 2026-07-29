@@ -63,6 +63,9 @@ CREATE TABLE IF NOT EXISTS omni_setups (
   risk_pct double precision, confirm_mode text, confirm_score double precision,
   guard_reason text, fingerprint text, tag text DEFAULT 'SHADOW démo — non prouvé',
   shadow jsonb,
+  -- ⚠️ COLONNES MORTES (constate le 29/07) : jamais ecrites, jamais lues, NULL partout. Le VRAI lien
+  -- setup <-> ticket broker est `omni_trades.setup_row_id` -> `omni_setups.id`. Ne pas lire leur NULL
+  -- comme un lien manquant. Conservees (un DROP sur la base de mesure vivante est irreversible).
   ea_ticket bigint, forward_trade_id bigint,
   status text DEFAULT 'PENDING_FILL', fill_dt timestamptz,
   result_r double precision, mfe_r double precision, mae_r double precision,

@@ -66,6 +66,13 @@ CREATE TABLE IF NOT EXISTS omni_setups (
   variant_results jsonb,
   ai_shadow jsonb, ai_model text,
   ai_requested_at timestamptz, ai_completed_at timestamptz,
+  -- ⚠️ COLONNES MORTES (constate le 29/07). Rien ne les ECRIT, rien ne les LIT : NULL sur les 2458
+  -- lignes. Vestiges du design legacy. NE PAS conclure d'un `ea_ticket IS NULL` que le lien entre un
+  -- setup et son ticket broker manque — ce serait faux, et ca m'a fait annoncer un trou de mesure
+  -- inexistant. LE VRAI LIEN est `omni_trades.setup_row_id` -> `omni_setups.id` : 73/73 des trades
+  -- reels y sont rattaches, un rattrapage recupere meme les orphelins (voir la requete plus bas), et
+  -- le juge lit deja le resultat REEL par cette jointure (`brick_verdicts`). Conservees plutot que
+  -- supprimees : un DROP COLUMN sur la base de mesure vivante est irreversible et n'apporte rien.
   ea_ticket bigint, forward_trade_id bigint,
   status text DEFAULT 'PENDING_FILL', fill_dt timestamptz,
   result_r double precision, mfe_r double precision, mae_r double precision,
@@ -171,16 +178,114 @@ ALTER TABLE omni_trades ADD COLUMN IF NOT EXISTS lot double precision;
 ALTER TABLE omni_trades ADD COLUMN IF NOT EXISTS risk_pct double precision;
 ALTER TABLE omni_trades ADD COLUMN IF NOT EXISTS zone_key text;
 ALTER TABLE omni_trades ADD COLUMN IF NOT EXISTS setup_id text;
+ALTER TABLE omni_trades ADD COLUMN IF NOT EXISTS setup_row_id bigint;
 ALTER TABLE omni_trades ADD COLUMN IF NOT EXISTS opened_event_ms bigint;
 CREATE INDEX IF NOT EXISTS ix_omni_trades_closed ON omni_trades(closed_at DESC) WHERE status='CLOSED';
+CREATE INDEX IF NOT EXISTS ix_omni_trades_setup_row ON omni_trades(setup_row_id)
+  WHERE setup_row_id IS NOT NULL;
+
+-- Session du REMPLISSAGE reel, derivee de opened_at UTC avec les memes tranches que Shadow.
+-- Elle est calculee : l'historique existant devient mesurable sans migration destructive.
+CREATE OR REPLACE VIEW v_omni_live_trade_context AS
+SELECT
+  t.*,
+  CASE
+    WHEN extract(hour FROM t.opened_at AT TIME ZONE 'UTC') >= 23
+      OR extract(hour FROM t.opened_at AT TIME ZONE 'UTC') < 7 THEN 'asia'
+    WHEN extract(hour FROM t.opened_at AT TIME ZONE 'UTC') < 12 THEN 'london'
+    WHEN extract(hour FROM t.opened_at AT TIME ZONE 'UTC') < 16 THEN 'overlap'
+    ELSE 'newyork'
+  END AS fill_session,
+  (t.opened_at AT TIME ZONE 'UTC') + interval '1 hour' AS opened_local_gmt1,
+  coalesce(s.tf, '?') AS setup_tf,
+  coalesce(s.kind, '?') AS setup_kind,
+  coalesce(s.shadow->>'engine', 'MAIN') AS setup_engine,
+  coalesce(s.shadow->>'scenario',
+           CASE WHEN t.setup_id LIKE '%:B' THEN 'B' ELSE 'A' END) AS setup_scenario
+FROM omni_trades t
+LEFT JOIN omni_setups s ON s.id=t.setup_row_id;
+
+CREATE OR REPLACE VIEW v_omni_live_kpi_by_session AS
+SELECT
+  fill_session AS session,
+  count(*) AS trades,
+  count(*) FILTER (WHERE result_r>0) AS winners,
+  round((100.0*count(*) FILTER (WHERE result_r>0)/nullif(count(*),0))::numeric,1) AS win_pct,
+  round(avg(result_r)::numeric,3) AS avg_r,
+  round(sum(result_r)::numeric,3) AS sum_r,
+  round((sum(result_r) FILTER (WHERE result_r>0)
+    / nullif(abs(sum(result_r) FILTER (WHERE result_r<0)),0))::numeric,3) AS pf_r,
+  round(sum(profit)::numeric,2) AS profit,
+  round(avg(risk_pct)::numeric,3) AS avg_risk_pct
+FROM v_omni_live_trade_context
+WHERE status='CLOSED' AND result_r IS NOT NULL
+GROUP BY fill_session;
+
+CREATE OR REPLACE VIEW v_omni_live_kpi_by_session_context AS
+SELECT
+  fill_session AS session, symbol, setup_engine, setup_kind, setup_tf, setup_scenario,
+  count(*) AS trades,
+  count(*) FILTER (WHERE result_r>0) AS winners,
+  round(avg(result_r)::numeric,3) AS avg_r,
+  round(sum(result_r)::numeric,3) AS sum_r,
+  round((sum(result_r) FILTER (WHERE result_r>0)
+    / nullif(abs(sum(result_r) FILTER (WHERE result_r<0)),0))::numeric,3) AS pf_r
+FROM v_omni_live_trade_context
+WHERE status='CLOSED' AND result_r IS NOT NULL
+GROUP BY fill_session, symbol, setup_engine, setup_kind, setup_tf, setup_scenario;
 
 -- Journal brut et idempotent de chaque transition MQL5 : preuve scientifique et reprise après incident.
 CREATE TABLE IF NOT EXISTS omni_execution_events (
   event_key text PRIMARY KEY, event_ms bigint, event_dt text, symbol text, reason text, dir int,
   entry double precision, sl double precision, tp double precision, lot double precision,
-  ref text, risk_pct double precision, zone_key text, ingested_at timestamptz DEFAULT now()
+  ref text, risk_pct double precision, zone_key text, setup_row_id bigint,
+  ingested_at timestamptz DEFAULT now()
 );
+ALTER TABLE omni_execution_events ADD COLUMN IF NOT EXISTS setup_row_id bigint;
 CREATE INDEX IF NOT EXISTS ix_omni_exec_events_symbol ON omni_execution_events(symbol, event_ms DESC);
+CREATE INDEX IF NOT EXISTS ix_omni_exec_events_zone_time
+  ON omni_execution_events(zone_key, event_ms DESC) WHERE zone_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_omni_exec_events_setup_row
+  ON omni_execution_events(setup_row_id) WHERE setup_row_id IS NOT NULL;
+
+-- Répare l'historique sans l'effacer. setup_id/zone_id est stable et peut revenir plusieurs jours :
+-- on choisit donc la DERNIÈRE observation créée avant la pose exacte de l'ordre.
+WITH ranked AS (
+  SELECT e.event_key, s.id,
+         row_number() OVER (
+           PARTITION BY e.event_key
+           ORDER BY coalesce(s.signal_dt,s.created_at) DESC, s.id DESC) AS rn
+  FROM omni_execution_events e
+  JOIN omni_setups s ON s.setup_id=e.ref
+  WHERE e.setup_row_id IS NULL
+    AND e.reason LIKE 'ZONE_PENDING_%'
+    AND coalesce(s.signal_dt,s.created_at)
+        <= coalesce(to_timestamp(e.event_ms::double precision/1000.0),e.ingested_at)
+           + interval '5 minutes'
+)
+UPDATE omni_execution_events e
+SET setup_row_id=r.id
+FROM ranked r
+WHERE e.event_key=r.event_key AND r.rn=1;
+
+WITH ranked AS (
+  SELECT t.position_id, e.setup_row_id, s.setup_id,
+         row_number() OVER (
+           PARTITION BY t.position_id
+           ORDER BY e.event_ms DESC NULLS LAST, e.ingested_at DESC) AS rn
+  FROM omni_trades t
+  JOIN omni_execution_events e
+    ON e.zone_key=t.zone_key
+   AND e.reason LIKE 'ZONE_PENDING_%'
+   AND e.setup_row_id IS NOT NULL
+   AND (t.opened_event_ms IS NULL OR e.event_ms IS NULL OR e.event_ms<=t.opened_event_ms)
+  JOIN omni_setups s ON s.id=e.setup_row_id
+  WHERE t.setup_row_id IS NULL
+)
+UPDATE omni_trades t
+SET setup_row_id=r.setup_row_id, setup_id=coalesce(t.setup_id,r.setup_id)
+FROM ranked r
+WHERE t.position_id=r.position_id AND r.rn=1;
 
 -- DÉCISIONS HUMAINES prises depuis Telegram sur un signal d'étude (prendre / modifier / ignorer).
 -- C'est la mesure de la MAIN de l'utilisateur, à côté de la mesure du robot : sans elle, on ne
@@ -379,6 +484,72 @@ class Storage:
                 int(row_id), payload, model)
             return changed is not None
 
+    async def ai_evidence(self, symbol: str, kind: str, tf: str,
+                          direction: str, days: int = 90) -> dict:
+        """Preuves historiques fournies a DeepSeek avant son avis Shadow.
+
+        Trois populations restent separees : configuration exacte, paire entiere,
+        puis famille+unite de temps. Aucun petit echantillon n'est presente comme
+        une certitude ; le nombre d'observations accompagne chaque statistique.
+        """
+        if not self.pool:
+            return {"window_days": int(days), "scopes": [], "ai_calibration": []}
+        async with self.pool.acquire() as con:
+            rows = await con.fetch(
+                """
+                WITH resolved AS (
+                  SELECT symbol, kind, tf, dir, result_r, ai_shadow
+                  FROM omni_setups
+                  WHERE result_r IS NOT NULL
+                    AND coalesce(resolved_at,updated_at,created_at)
+                        >= now() - make_interval(days => $5::int)
+                ), scoped AS (
+                  SELECT 'exact'::text scope, result_r FROM resolved
+                   WHERE symbol=$1 AND kind=$2 AND tf=$3 AND dir=$4
+                  UNION ALL
+                  SELECT 'pair', result_r FROM resolved WHERE symbol=$1
+                  UNION ALL
+                  SELECT 'family_tf', result_r FROM resolved WHERE kind=$2 AND tf=$3
+                )
+                SELECT scope, count(*) n,
+                  count(*) FILTER (WHERE result_r>0) wins,
+                  avg(result_r) avg_r, sum(result_r) sum_r,
+                  sum(result_r) FILTER (WHERE result_r>0)
+                    / nullif(abs(sum(result_r) FILTER (WHERE result_r<0)),0) pf
+                FROM scoped GROUP BY scope ORDER BY
+                  CASE scope WHEN 'exact' THEN 1 WHEN 'pair' THEN 2 ELSE 3 END
+                """,
+                symbol, kind, tf, direction, int(days),
+            )
+            calibration = await con.fetch(
+                """
+                SELECT coalesce(ai_shadow->>'verdict','UNKNOWN') verdict,
+                  count(*) n, count(*) FILTER (WHERE result_r>0) wins,
+                  avg(result_r) avg_r,
+                  sum(result_r) FILTER (WHERE result_r>0)
+                    / nullif(abs(sum(result_r) FILTER (WHERE result_r<0)),0) pf
+                FROM omni_setups
+                WHERE result_r IS NOT NULL AND ai_shadow IS NOT NULL
+                  AND coalesce(resolved_at,updated_at,created_at)
+                      >= now() - make_interval(days => $1::int)
+                GROUP BY 1 ORDER BY n DESC
+                """,
+                int(days),
+            )
+        by_scope = {str(r["scope"]): dict(r) for r in rows}
+        scopes = [
+            by_scope.get(name, {
+                "scope": name, "n": 0, "wins": 0,
+                "avg_r": None, "sum_r": None, "pf": None,
+            })
+            for name in ("exact", "pair", "family_tf")
+        ]
+        return {
+            "window_days": int(days),
+            "scopes": scopes,
+            "ai_calibration": [dict(r) for r in calibration],
+        }
+
     async def mark_setup_lifecycle_closed(self, zone_id: str, reason: str, closed_ts: float) -> bool:
         """Fige la fin de validité du dernier setup correspondant avant sa résolution OHLC.
 
@@ -413,13 +584,38 @@ class Storage:
             except (TypeError, ValueError):
                 return None
         async with self.pool.acquire() as con:
+            try:
+                event_ms = int(e.get("event_ms") or 0) or None
+            except (TypeError, ValueError):
+                event_ms = None
+            reason = str(e.get("reason") or "")
+            ref = e.get("setup_id")
+            zone_key = e.get("zone_key") or None
+            setup_row_id = None
+            if reason.startswith("ZONE_PENDING_") and ref:
+                setup_row_id = await con.fetchval(
+                    "SELECT id FROM omni_setups WHERE setup_id=$1 "
+                    "AND coalesce(signal_dt,created_at) <= "
+                    "coalesce(to_timestamp($2::bigint::double precision/1000.0),now()) "
+                    "+ interval '5 minutes' "
+                    "ORDER BY coalesce(signal_dt,created_at) DESC,id DESC LIMIT 1",
+                    ref, event_ms)
+            elif zone_key:
+                setup_row_id = await con.fetchval(
+                    "SELECT setup_row_id FROM omni_execution_events "
+                    "WHERE zone_key=$1 AND setup_row_id IS NOT NULL "
+                    "AND reason LIKE 'ZONE_PENDING_%' "
+                    "AND ($2::bigint IS NULL OR event_ms IS NULL OR event_ms<=$2::bigint) "
+                    "ORDER BY event_ms DESC NULLS LAST,ingested_at DESC LIMIT 1",
+                    zone_key, event_ms)
             row = await con.fetchrow(
                 "INSERT INTO omni_execution_events(event_key,event_ms,event_dt,symbol,reason,dir,entry,sl,tp,"
-                "lot,ref,risk_pct,zone_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) "
+                "lot,ref,risk_pct,zone_key,setup_row_id) "
+                "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) "
                 "ON CONFLICT (event_key) DO NOTHING RETURNING event_key",
-                event_key, int(e.get("event_ms") or 0) or None, e.get("dt"), e.get("symbol"), e.get("reason"),
+                event_key, event_ms, e.get("dt"), e.get("symbol"), reason,
                 int(e.get("dir") or 0), _num("entry"), _num("sl"), _num("tp"), _num("lot"),
-                e.get("setup_id"), _num("risk_pct"), e.get("zone_key") or None)
+                ref, _num("risk_pct"), zone_key, setup_row_id)
             return row is not None
 
     async def insert_trade_open(self, position_id: int, symbol: str, dir_: str,
@@ -432,21 +628,28 @@ class Storage:
             return False
         async with self.pool.acquire() as con:
             setup_id = None
+            setup_row_id = None
             if zone_key:
-                setup_id = await con.fetchval(
-                    "SELECT ref FROM omni_execution_events WHERE zone_key=$1 "
-                    "AND reason LIKE 'ZONE_PENDING_%' ORDER BY event_ms DESC NULLS LAST, ingested_at DESC LIMIT 1",
-                    zone_key)
+                matched = await con.fetchrow(
+                    "SELECT ref,setup_row_id FROM omni_execution_events WHERE zone_key=$1 "
+                    "AND symbol=$2 AND reason LIKE 'ZONE_PENDING_%' "
+                    "AND ($3::bigint IS NULL OR event_ms IS NULL OR event_ms<=$3::bigint) "
+                    "ORDER BY event_ms DESC NULLS LAST, ingested_at DESC LIMIT 1",
+                    zone_key, symbol, event_ms)
+                if matched:
+                    setup_id = matched["ref"]
+                    setup_row_id = matched["setup_row_id"]
             row = await con.fetchrow(
-                "INSERT INTO omni_trades(position_id,symbol,dir,entry,sl,tp,lot,risk_pct,zone_key,setup_id,"
+                "INSERT INTO omni_trades(position_id,symbol,dir,entry,sl,tp,lot,risk_pct,zone_key,setup_id,setup_row_id,"
                 # $11 servait À LA FOIS de bigint (colonne) et de double precision (to_timestamp) :
                 # Postgres n'arrivait pas à en déduire UN type → AmbiguousParameterError, l'insertion
                 # échouait, le curseur d'événements repartait en arrière et rejouait la même ligne en
                 # boucle (772 fois le 20/07). Un cast explicite de chaque usage lève l'ambiguïté.
-                "opened_event_ms,opened_at,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::bigint,"
-                "coalesce(to_timestamp($11::bigint::double precision/1000.0),now()),'OPEN') "
+                "opened_event_ms,opened_at,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::bigint,"
+                "coalesce(to_timestamp($12::bigint::double precision/1000.0),now()),'OPEN') "
                 "ON CONFLICT (position_id) DO NOTHING RETURNING position_id",
-                position_id, symbol, dir_, entry, sl, tp, lot, risk_pct, zone_key, setup_id, event_ms)
+                position_id, symbol, dir_, entry, sl, tp, lot, risk_pct, zone_key, setup_id,
+                setup_row_id, event_ms)
             return row is not None
 
     async def update_trade_close(self, position_id: int, exit_price: float, profit: float,
@@ -822,18 +1025,21 @@ class Storage:
                 # remplis = moyenne de ses deux jambes, cohérent avec le R par idée).
                 "SELECT coalesce(s.tag,'') tag, coalesce(s.kind,'?') kind, coalesce(s.tf,'H4') tf, "
                 "       coalesce(s.shadow->>'scenario','') scenario, coalesce(s.zone_id,'') zone_id, "
+                "       coalesce(s.shadow->>'engine','main') engine, "
                 "       coalesce(r.reel_r, s.result_r) AS result_r, "
                 "       (r.reel_r IS NOT NULL) AS execute_reel "
                 "FROM omni_setups s "
                 "LEFT JOIN LATERAL ("
-                "  SELECT avg(t.result_r) AS reel_r FROM omni_trades t "
-                "  WHERE t.setup_id = s.setup_id AND t.status='CLOSED' AND t.result_r IS NOT NULL"
+                "  SELECT avg(t.result_r) AS reel_r, max(t.closed_at) AS reel_closed_at "
+                "  FROM omni_trades t "
+                "  WHERE t.setup_row_id = s.id AND t.status='CLOSED' AND t.result_r IS NOT NULL"
                 ") r ON true "
                 # Compté par le juge si : shadow résolu (contrefactuel) OU exécuté pour de vrai.
                 # BOTH_HIT_SAME_BAR = perte tranchée −1R : l'exclure biaisait chaque brique à l'optimiste.
                 "WHERE ((s.status IN ('TP_HIT','SL_HIT','EXPIRED','BOTH_HIT_SAME_BAR') "
                 "        AND s.result_r IS NOT NULL) OR r.reel_r IS NOT NULL) "
-                "AND coalesce(s.resolved_at, s.updated_at) > now() - ($1||' days')::interval", str(days))
+                "AND coalesce(r.reel_closed_at,s.resolved_at,s.updated_at) "
+                "    > now() - ($1||' days')::interval", str(days))
         return gate_state_mod.group_by_brick([dict(r) for r in rows])
 
     async def shadow_real_divergence(self, days: int = 90) -> dict:
@@ -847,7 +1053,7 @@ class Storage:
             row = await con.fetchrow(
                 "WITH j AS ("
                 "  SELECT s.result_r shadow_r, avg(t.result_r) reel_r "
-                "  FROM omni_setups s JOIN omni_trades t ON t.setup_id = s.setup_id "
+                "  FROM omni_setups s JOIN omni_trades t ON t.setup_row_id = s.id "
                 "  WHERE t.status='CLOSED' AND t.result_r IS NOT NULL AND s.result_r IS NOT NULL "
                 "    AND coalesce(s.resolved_at, s.updated_at) > now() - ($1||' days')::interval "
                 "  GROUP BY s.id, s.result_r) "

@@ -1,6 +1,9 @@
-"""Le message doit être un SIGNAL D'ÉTUDE : étoiles, date, nature de zone, confluences, sources —
-et AUCUN discours d'exécution EA (décision utilisateur 20/07). Une seule ligne discrète dit que le
-robot travaille aussi la zone, et uniquement dans ce cas."""
+"""Le message doit être un SIGNAL D'ÉTUDE : qualité MESURÉE, date, nature de zone, confluences,
+sources — et AUCUN discours d'exécution EA (décision utilisateur 20/07). Une seule ligne discrète dit
+que le robot travaille aussi la zone, et uniquement dans ce cas.
+
+23/07 : les étoiles ont été retirées de l'affichage (mesurées NON prédictives) et remplacées par la
+qualité mesurée. Ces tests suivent le nouveau contrat et VERROUILLENT l'absence d'étoiles."""
 import re
 
 from orderflow.strategy import notify
@@ -30,11 +33,13 @@ def _setup(**over):
     return Setup(**base)
 
 
-def test_signal_detude_contient_etoiles_date_zone_confluences_sources():
+def test_signal_detude_contient_qualite_date_zone_confluences_sources():
     m = notify.format_signal(_setup())
     assert "SIGNAL D'ÉTUDE" in m
     assert re.search(r"\d{2}/\d{2} \d{2}:\d{2}", m)                # date/heure locale lisible
-    assert "⭐⭐" in m and "(2/5)" in m                              # étoiles TOUJOURS visibles
+    # 23/07 : les étoiles ont été remplacées par la QUALITÉ MESURÉE (voir
+    # test_signal_messages.test_court_naffiche_jamais_detoile pour le verrou).
+    assert "◽ Qualité mesurée : standard (1/3) · confirmé" in m
     assert "44/100" in m                                           # bande /100 conservée
     assert "EURUSDm" in m and "ACHAT" in m and "H4" in m
     assert "FVG" in m and "discount" in m                          # nature de zone en clair
@@ -62,9 +67,13 @@ def test_ligne_discrete_seulement_si_le_robot_a_lordre():
     assert "OMNI a aussi un ordre" not in notify.format_signal(_setup(), auto_taken=False)
 
 
-def test_etoile_zero_reste_affichee_en_signal_standard():
-    m = notify.format_signal(_setup(meta={"stars": 0}))
-    assert "Signal standard" in m
+def test_qualite_standard_reste_affichee_et_jamais_detoile():
+    """Un signal sans facteur mesuré porteur reste ANNONCÉ comme standard — on ne le déguise pas en
+    bon signal par omission. Et le détail non plus n'affiche jamais d'étoile (contrat du 23/07)."""
+    for n in (0, 2, 5):
+        m = notify.format_signal(_setup(meta={"stars": n}))
+        assert "Qualité mesurée : standard" in m, n
+        assert "⭐" not in m and "/5" not in m and "étoile" not in m, n
 
 
 def test_bloc_en_mesure_nomme_le_moteur():
