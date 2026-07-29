@@ -29,29 +29,42 @@ log = logging.getLogger("orderflow.strategy.notify")
 TAG = "🧪 OMNI v2 · signal expérimental, pas un conseil. Son résultat sera mesuré automatiquement."
 
 
-# Paliers de qualité. 0 = SANS étoile (la majorité) → les étoiles restent rares et lisibles.
-_QUAL = {
-    0: "◽ Signal standard — à surveiller (sans étoile)",
-    1: "⭐ Signal correct (1/5)",
-    2: "⭐⭐ Signal intéressant (2/5)",
-    3: "⭐⭐⭐ Bon signal (3/5)",
-    4: "⭐⭐⭐⭐ Très bon signal (4/5)",
-    5: "💎 ⭐⭐⭐⭐⭐ SIGNAL RARE — confluence maximale (5/5)",
+# QUALITÉ MESURÉE (23/07) — REMPLACE les étoiles (retirées : mesuré NON prédictives, 4-5⭐ = les PIRES).
+# Bâtie sur les 3 SEULS facteurs qui prédisent réellement le gain (mesuré sur le moteur vivant, hors XAU
+# manuel) : confirmation FRANCHE (confirm_score>=0.5), Order Block (vs FVG), horizon H1/day. Relation
+# MONOTONE mesurée : grade 0-1 = -0.05R (standard), grade 2 = +0.34R, grade 3 = +0.50R. Transparente :
+# on affiche POURQUOI (les facteurs présents), pas un score opaque. À re-mesurer quand l'échantillon grossit.
+_GRADE_FR = {
+    0: "◽ Qualité mesurée : standard",
+    1: "◽ Qualité mesurée : standard",
+    2: "✅ Qualité mesurée : BONNE — segment mesuré gagnant",
+    3: "💎 Qualité mesurée : EXCELLENTE — rare, segment mesuré gagnant",
 }
 
 
-def _quality_line(n: int) -> str:
-    return _QUAL.get(max(0, min(5, int(n or 0))), _QUAL[0])
+def _measured_grade(s, m) -> tuple[int, list[str]]:
+    """(grade 0-3, facteurs présents). QUE des facteurs MESURÉS prédictifs — aucune formule à la main."""
+    reasons: list[str] = []
+    g = 0
+    try:
+        if float(getattr(s, "confirm_score", 0) or 0) >= 0.5:
+            g += 1
+            reasons.append("confirmé")
+    except (TypeError, ValueError):
+        pass
+    if getattr(s, "kind", "") == "OB":
+        g += 1
+        reasons.append("Order Block")
+    if str((m or {}).get("horizon") or "").lower() == "day":
+        g += 1
+        reasons.append("H1")
+    return g, reasons
 
 
-def _banner(n: int) -> str:
-    """Bannière visible seulement pour les setups rares → l'œil les repère tout de suite."""
-    n = int(n or 0)
-    if n >= 5:
-        return "💎 Confluence maximale à observer\n"
-    if n == 4:
-        return "🔥 Setup de haute qualité\n"
-    return ""
+def _grade_line(s, m) -> str:
+    g, reasons = _measured_grade(s, m)
+    line = f"{_GRADE_FR.get(g, _GRADE_FR[0])} ({g}/3)"
+    return line + (f" · {' + '.join(reasons)}" if reasons else "")
 
 
 def _fmt(v, digits: int | None = None) -> str:
@@ -465,6 +478,7 @@ def format_signal_court(s: Setup, when_ts: float | None = None) -> str:
         f"⚖️ Risque/Rendement : <b>1R</b> visé sur le plan · palier le plus loin ≈ {best_r}R\n"
         f"\n"
         f"🔥 {pastille} <b>{score}/100</b> — {texte}\n"
+        f"{_grade_line(s, m)}\n"
         f"{_horizon_line(m, s.tf)}\n"
         f"🌍 Biais Jour {_fr_bias(s.bias_d1)}{d1_ok} · 4h {_fr_bias(s.bias_h4)}\n"
         f"\n"
@@ -550,7 +564,8 @@ def format_signal_detail(s: Setup, auto_taken: bool = False, when_ts: float | No
     when = _fr_when(when_ts)
     entete = (f"📡 <b>2/2 — le détail du même signal</b> ({s.symbol} · {when})\n"
               f"SIGNAL D'ÉTUDE — suite du message 1/2\n"
-              f"{_score_line(score)}")
+              f"{_score_line(score)}\n"
+              f"{_grade_line(s, m)}")
     blocs = [entete, plan, paliers, confluences, contexte, mesure, TAG]
     return "\n\n".join(b for b in blocs if b)
 

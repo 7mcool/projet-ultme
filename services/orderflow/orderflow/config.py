@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     # Vider la liste les remettrait tous en live. Orthogonal à strategy_symbols (qui, lui, décide qui
     # est PROCESSÉ tout court).
     strategy_shadow_symbols: str = "HK50m,XPTUSDm,USDCNHm"
+    # 23/07 (mesuré) — HORIZONS retirés du LIVE mais gardés en shadow. Le M15 (intraday) est le flux le
+    # plus FAIBLE (mesuré avg -0.028R sur 289 setups vs H1 +0.128R) et le plus bruyant, et le boulet du
+    # backtest (-3000R scalp/sweep M15). On le mesure encore mais on ne pose plus d'ordre live dessus.
+    # Valeurs = labels d'horizon (meta['horizon']) : intraday=M15, day=H1, swing=H4. Vider = tous live.
+    strategy_shadow_horizons: str = "intraday"
     strategy_loop_seconds: int = 5             # ré-arme rapide (crypto order flow)
     strategy_refresh_seconds: int = 300        # recartographie zones/biais (clôture H4/D1)
     strategy_zone_expiry_hours: int = 48

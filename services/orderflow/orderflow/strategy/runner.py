@@ -1382,6 +1382,7 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     # Ils restent BÂTIS, persistés et résolus (mesure via omni_setups INTACTE — la boucle `for s in
     # setups` plus bas les insère pareil) ; seule la POSE d'un ordre est retenue. Réversible par config.
     shadow_syms = {x.strip() for x in settings.strategy_shadow_symbols.replace(";", ",").split(",") if x.strip()}
+    shadow_horizons = {x.strip().lower() for x in settings.strategy_shadow_horizons.replace(";", ",").split(",") if x.strip()}
     shadow_off = []
     for s in armable:
         why = ""
@@ -1389,6 +1390,8 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             why = "SHADOW_SCENARIO_B"
         elif s.symbol in shadow_syms:
             why = "SHADOW_SYMBOL"
+        elif str((s.meta or {}).get("horizon") or "").lower() in shadow_horizons:
+            why = "SHADOW_HORIZON"          # 23/07 : M15 intraday retiré du live (mesuré faible), gardé en shadow
         if why:
             s.meta["feed_skip"] = why
             shadow_off.append(s)
