@@ -14,6 +14,16 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 
+# ANTI-EMPILEMENT (23/07) — un seul exemplaire de CE job à la fois. Sans ce verrou, un cron qui dépasse
+# son intervalle (VPS chargé) laissait le suivant démarrer PAR-DESSUS → empilement : constaté 6+
+# monitor.sh à ~400 Mo qui ont saturé la RAM et fait CASCADER les CRON FAIL. flock NON bloquant : si une
+# instance tourne déjà, on saute proprement (exit 0, AUCUNE fausse alerte). Sans flock (rare), on continue.
+LOCK_FILE="/tmp/cron_notify.$(printf '%s' "$LABEL" | tr -c 'A-Za-z0-9_.-' '_').lock"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$LOCK_FILE" || true
+  flock -n 9 2>/dev/null || { echo "[cron_notify] ${LABEL} deja en cours -> execution sautee ($(date -u '+%FT%TZ'))" >&2; exit 0; }
+fi
+
 TG_TOKEN="${TELEGRAM_BOT_TOKEN:-${TELEGRAM_TOKEN:-}}"
 TG_CHAT="${TELEGRAM_CHAT_ID:-${TELEGRAM_CHAT:-}}"
 HOST="$(hostname 2>/dev/null || echo vps)"

@@ -1,7 +1,7 @@
 """Notification Telegram via le bot OMNI (toi + oncle). DEUX flux clairs, données COMPLÈTES + utiles,
 jargon gardé mais expliqué en FRANÇAIS SIMPLE pour étudier soi-même :
 - ✅ TRADE EXÉCUTÉ (démo) : ce qui a été pris sur la démo + scénarios multi-TP (pivots S/R, style Exness).
-- 📡 SIGNAL À ÉTUDIER : note ⭐ graduée + contexte ACTUEL (prix/distance/statut) + pivots + synergie TC/TV
+- 📡 SIGNAL À ÉTUDIER : score de QUALITÉ MESURÉE (confirmé + OB + H1) + contexte ACTUEL (prix/distance/statut) + pivots + synergie TC/TV
   + scénarios multi-TP → décision humaine. (+ commentaire IA en message séparé.)
 Ancrage honnête : tag obligatoire, pas un conseil.
 """
@@ -450,7 +450,6 @@ def format_signal_court(s: Setup, when_ts: float | None = None) -> str:
     m = s.meta or {}
     dg = _digits_of(s)
     score = int(m.get("score100", 0) or 0)
-    n_stars = int(m.get("stars", 0) or 0)
     pastille, texte = _score_band(score)
 
     sc = m.get("tp_scenarios") or []
@@ -459,7 +458,9 @@ def format_signal_court(s: Setup, when_ts: float | None = None) -> str:
            else "aucun palier au-delà")
     best_r = max((t.get("r") or 0) for t in sc[:3]) if sc else 1.0
 
-    stars_txt = ("⭐" * n_stars + f" {n_stars}/5") if n_stars else "◽ sans étoile (0/5)"
+    # 29/07 : `n_stars` / `stars_txt` étaient encore CALCULÉS ici et dans le message détaillé, mais
+    # plus jamais utilisés depuis le retrait des étoiles du 23/07. Du texte d'étoiles prêt à l'emploi
+    # qui traîne dans une fonction d'affichage, c'est une rechute qui attend son refactor : retiré.
     d1_ok = " ✅" if s.bias_d1 == s.direction else ""
     return (
         # 23/07 — SYSTÈME D'ÉTOILES RETIRÉ de l'affichage (demande user) : les étoiles ne prédisent PAS
@@ -501,7 +502,6 @@ def format_signal_detail(s: Setup, auto_taken: bool = False, when_ts: float | No
     m = s.meta or {}
     dg = _digits_of(s)
     score = int(m.get("score100", 0) or 0)
-    n_stars = int(m.get("stars", 0) or 0)
     cur, dist, status = m.get("cur_price"), m.get("dist_atr"), m.get("status", "")
 
     _h = _horizon_txt(m)
