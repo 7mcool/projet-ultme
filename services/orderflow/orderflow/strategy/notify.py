@@ -449,7 +449,9 @@ def format_signal_court(s: Setup, when_ts: float | None = None) -> str:
     stars_txt = ("⭐" * n_stars + f" {n_stars}/5") if n_stars else "◽ sans étoile (0/5)"
     d1_ok = " ✅" if s.bias_d1 == s.direction else ""
     return (
-        f"{_banner(n_stars)}"
+        # 23/07 — SYSTÈME D'ÉTOILES RETIRÉ de l'affichage (demande user) : les étoiles ne prédisent PAS
+        # l'issue (mesuré : 4-5⭐ = les PIRES) → elles perturbaient l'analyse. La note reste calculée et
+        # persistée (annotation shadow, pour re-calibrer un jour) mais n'est PLUS montrée.
         # Les DEUX messages d'un signal sont explicitement liés : « 1/2 » ici, « 2/2 » sur le détail.
         f"📡 <b>1/2 — l'essentiel</b> · SIGNAL D'ÉTUDE · {_fr_when(when_ts)}\n"
         f"\n"
@@ -463,7 +465,6 @@ def format_signal_court(s: Setup, when_ts: float | None = None) -> str:
         f"⚖️ Risque/Rendement : <b>1R</b> visé sur le plan · palier le plus loin ≈ {best_r}R\n"
         f"\n"
         f"🔥 {pastille} <b>{score}/100</b> — {texte}\n"
-        f"{stars_txt}\n"
         f"{_horizon_line(m, s.tf)}\n"
         f"🌍 Biais Jour {_fr_bias(s.bias_d1)}{d1_ok} · 4h {_fr_bias(s.bias_h4)}\n"
         f"\n"
@@ -547,10 +548,8 @@ def format_signal_detail(s: Setup, auto_taken: bool = False, when_ts: float | No
     ])
 
     when = _fr_when(when_ts)
-    entete = (f"{_banner(n_stars)}"
-              f"📡 <b>2/2 — le détail du même signal</b> ({s.symbol} · {when})\n"
+    entete = (f"📡 <b>2/2 — le détail du même signal</b> ({s.symbol} · {when})\n"
               f"SIGNAL D'ÉTUDE — suite du message 1/2\n"
-              f"{_quality_line(n_stars)}\n"
               f"{_score_line(score)}")
     blocs = [entete, plan, paliers, confluences, contexte, mesure, TAG]
     return "\n\n".join(b for b in blocs if b)
