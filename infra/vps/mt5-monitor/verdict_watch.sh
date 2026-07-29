@@ -115,4 +115,38 @@ n=$(PGC "SELECT count(*) FROM forward_trades WHERE reason LIKE 'ENTER%' AND ea_c
 det=$(PGC "SELECT 'TC='||count(*) FILTER (WHERE ea_context LIKE '%gate_src=TC%')||' TV='||count(*) FILTER (WHERE ea_context LIKE '%gate_src=TV%')||' BOTH='||count(*) FILTER (WHERE ea_context LIKE '%gate_src=BOTH%') FROM forward_trades WHERE reason LIKE 'ENTER%' AND dt>='2026.07.15';")
 check tv_exec_50 50 "${n:-0}" "FLUX EXECUTION TV (2e porte, jugement separe)" "$det"
 
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+# PROCES DU MOTEUR ZONE (PRE-INSCRITS le 29/07 AVANT la fenetre OOS).
+# Contrat complet, criteres figes : reports/PREREG_PROCES_20260729.md
+# Fenetre OOS commune : setups crees a partir du 2026-07-30 00:00 UTC. Les setups anterieurs sont
+# IN-SAMPLE et sont volontairement EXCLUS de ces comptages — c'est ce qui rend le verdict opposable.
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+OOS="created_at >= '2026-07-30 00:00+00'"
+VIVANT="tag = 'SHADOW démo — non prouvé'"
+ZRES="result_r IS NOT NULL"
+
+# 12. PROCES 1 — FILTRE DE SESSION (fin de seance toxique). Seuil n>=150 setups newyork resolus.
+#     Adoption UNIQUEMENT si les 4 conditions du contrat passent : avg_r<=-0.05 ET pf<=0.90 ET le
+#     retrait ameliore la somme R ET le phenomene est reparti sur >=5 jours distincts.
+n=$(PGC "SELECT count(*) FROM omni_setups WHERE $ZRES AND $VIVANT AND $OOS AND shadow->>'session_utc'='newyork';")
+det=$(PGC "SELECT coalesce(shadow->>'session_utc','?')||' n='||count(*)||' avg='||round(avg(result_r)::numeric,3)||' sum='||round(sum(result_r)::numeric,2)||' jours='||count(DISTINCT created_at::date) FROM omni_setups WHERE $ZRES AND $VIVANT AND $OOS GROUP BY 1 ORDER BY count(*) DESC;" | paste -sd' ; ' -)
+check proces1_session_150 150 "${n:-0}" "PROCES 1 — FILTRE DE SESSION (newyork)" "$det
+Contrat : reports/PREREG_PROCES_20260729.md — 4 conditions, aucune ne se negocie."
+
+# 13. PROCES 2 — SCENARIO B (ordre STOP, NON ENSEIGNE). Seuil n>=250 setups B resolus en OOS.
+#     Critere fige : PF >= 1.25 APRES glissement de 10 % du risque (donc PF brut >= ~1.53), et
+#     toujours devant A. La ligne de detail donne DEJA le PF ajuste, pour ne pas juger sur le brut.
+n=$(PGC "SELECT count(*) FROM omni_setups WHERE $ZRES AND $VIVANT AND $OOS AND shadow->>'scenario'='B';")
+det=$(PGC "SELECT coalesce(shadow->>'scenario','?')||' n='||count(*)||' pf_brut='||coalesce(round((sum(result_r) FILTER (WHERE result_r>0)/nullif(abs(sum(result_r) FILTER (WHERE result_r<0)),0))::numeric,3),0)||' pf_slip10='||coalesce(round((0.9*count(*) FILTER (WHERE result_r>0))::numeric/nullif(1.1*count(*) FILTER (WHERE result_r<0),0),3),0)||' sum='||round(sum(result_r)::numeric,2) FROM omni_setups WHERE $ZRES AND $VIVANT AND $OOS GROUP BY 1 ORDER BY 1;" | paste -sd' ; ' -)
+check proces2_scenario_b_250 250 "${n:-0}" "PROCES 2 — SCENARIO B (stop cassure)" "$det
+Juger sur pf_slip10 (>=1.25), PAS sur le brut : un ordre STOP glisse, une limite non."
+
+# 14. PROCES 3 — HIERARCHIE DU SCORE DE CONFIRMATION. La porte P1 elle-meme n'est PAS en proces
+#     (mesuree bonne sur le scenario A : recale PF 0.60 vs admis PF 1.20). Ce qui est juge, c'est la
+#     bande >=0.85 (CHoCH intrazone), seule bande NEGATIVE au 29/07. Seuil n>=120 en OOS.
+n=$(PGC "SELECT count(*) FROM omni_setups WHERE $ZRES AND $VIVANT AND $OOS AND confirm_mode='price_action' AND confirm_score>=0.85;")
+det=$(PGC "SELECT CASE WHEN confirm_score>=0.85 THEN 'CHoCH>=0.85' WHEN confirm_score>=0.5 THEN '0.50-0.84' ELSE '<0.50 (recale)' END||' n='||count(*)||' avg='||round(avg(result_r)::numeric,3)||' pf='||coalesce(round((sum(result_r) FILTER (WHERE result_r>0)/nullif(abs(sum(result_r) FILTER (WHERE result_r<0)),0))::numeric,3),0) FROM omni_setups WHERE $ZRES AND $VIVANT AND $OOS AND confirm_mode='price_action' GROUP BY 1 ORDER BY 1;" | paste -sd' ; ' -)
+check proces3_choch_120 120 "${n:-0}" "PROCES 3 — CHoCH intrazone (bande >=0.85)" "$det
+Si PF<1.00 a n>=120 : le CHoCH cesse d'etre la confirmation la plus forte (poids ramene a 0.5)."
+
 echo "[verdict_watch] fin $(date -u +%H:%M:%SZ)"

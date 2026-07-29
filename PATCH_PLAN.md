@@ -1,5 +1,68 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-29 (~15h35 UTC) : LES VERDICTS SHADOW, ET 3 PROCÈS PRÉ-INSCRITS (session, scénario B, CHoCH).**
+> *(0 ordre et 0 position pendant toute l'intervention — objectif du jour déjà atteint, voir plus bas)*
+>
+> - **⚖️ CE QUI EST TOMBÉ, formellement** (juge à n≥30, seuil écrit d'avance). **RÉTROGRADÉES** :
+>   *FVG repli @M15* (n=216, PF 0.87), *moteur RANGE des cours* (n=68, **PF 0.096** — désastre),
+>   *moteur RANGE shadow* (n=114, PF 0.82). **PORTEUSES** : *FVG cassure @M15* (n=127, PF 1.25),
+>   *OB cassure @M15* (n=36, PF 1.25), *OB repli @M15* (n=55, PF 1.20), *FVG repli @H1* (n=53,
+>   PF 1.008 — porteur de justesse, c'est du bruit). Tout le H4 swing est encore sous les 30 trades.
+>   Moteur vivant global : **n=628, +34.8 R, PF ≈ 1.13** — pile sur le plafond honnête de la charte.
+>
+> - **🕐 SESSIONS : un seul segment est franchement toxique, la FIN DE SÉANCE.** `late` (≥19h locale)
+>   n=112 **−28.0 R PF 0.60** ; session `newyork` n=121 −17.9 R PF 0.74. Deux découpages indépendants,
+>   même fenêtre. À l'inverse `overlap` n=70 **+23.0 R PF 2.00**. **Et la killzone que les cours
+>   privilégient (08h-12h) n'apporte rien : PF 1.12, sous la moyenne du système** ; le « creux de
+>   midi » qu'ils déconseillent est le meilleur segment. Honnêteté : aucun seuil n'avait été écrit
+>   avant → ces chiffres ouvrent un procès, ils ne le tranchent pas.
+> - **⚠️ Et j'ai trouvé pourquoi on ne pouvait rien juger : la porte session était INERTE.**
+>   `strategy_session_veto_list` était vide → `session_veto_observed=false` sur **479/479** setups.
+>   On annotait depuis le 22/07 sans jamais rien simuler. **Corrigé** : liste armée sur `newyork`,
+>   `enforce=false` (annotation seule, aucune zone retirée). Conteneur recréé — *piège rencontré :
+>   `docker restart` ne relit PAS `env_file`, il fallait `compose up -d`, sinon je t'annonçais un
+>   changement qui n'avait pas pris.* **Vérifié : 0 ordre avant = 0 ordre après.**
+>
+> - **📐 3 PROCÈS PRÉ-INSCRITS** (`reports/PREREG_PROCES_20260729.md`, seuils figés AVANT la fenêtre
+>   OOS qui démarre le 30/07 ; le veilleur Telegram alerte quand le n tombe) :
+>   **(1) filtre de session** — n≥150 `newyork`, adopté seulement si 4 conditions passent ensemble ;
+>   **(2) scénario B** — n≥250 ; **(3) hiérarchie du score de confirmation** — n≥120 sur le CHoCH.
+>
+> - **🔁 SCÉNARIO B (stop cassure, NON ENSEIGNÉ) : l'écart est réel, mais il ne survit pas au
+>   glissement.** B n=233 **+33.9 R PF 1.34** contre A n=387 −5.1 R PF 0.97. J'ai cherché à le
+>   casser : l'avantage survit au correctif du résolveur STOP du 21/07, survit à la fenêtre récente
+>   (PF 1.48 depuis le 23/07), tient sur les 3 horizons, et A comme B sont résolus en M1 (pas de
+>   biais de granularité ; `BOTH_HIT_SAME_BAR` : A=2, B=0). **MAIS aucun glissement n'est simulé** —
+>   or un ordre STOP glisse précisément là où il se remplit, une limite non. Test de résistance :
+>   PF 1.22 à 5 % du risque, 1.10 à 10 %, **1.00 à 14.7 %**. **L'edge de B meurt à ~15 % de
+>   glissement**, et B n'a jamais été exécuté pour de vrai. Donc : **rien n'est changé**, le live
+>   reste en LIMITES seules, et le procès juge B sur son PF *après* 10 % de glissement (≥1.25).
+>
+> - **✅ PORTE DE CONFIRMATION P1 : je me suis trompé ce matin, elle est BONNE — je corrige.**
+>   J'avais lu « recalés PF 1.44 > admis PF 1.27, donc la porte coûte ». Faux : **ce panier recalé
+>   est entièrement porté par le scénario B**. Sur le scénario A — le seul qui pose vraiment des
+>   ordres — la porte **écarte un panier à PF 0.60 (−7.9 R) et garde un panier à PF 1.20 (+10 R)**.
+>   Elle fait exactement son travail. **Elle reste active**, aucun procès sur son existence.
+> - **Le vrai défaut est ailleurs : le score de confirmation n'est pas monotone.** La bande réputée
+>   la plus forte, **le CHoCH intrazone (≥0.85), est la SEULE négative** (n=49, −4.1 R, PF 0.84),
+>   alors que 0.50-0.84 fait PF 1.40. C'est ça qui part en procès (3).
+>
+> - **🔎 DEUX TROUS DE MESURE trouvés en route — signalés, PAS réparés en douce** (ils changeraient
+>   un échantillon de procès, c'est ta décision) :
+>   **(a)** `forward_trades` **n'a plus reçu une seule clôture depuis le 19/07** (le flux zone écrit
+>   dans `omni_trades`, qui lui est à jour). Or les verdicts #8 « 100 trades réels démo » et #11
+>   « flux TV » comptent `forward_trades` : ils sont **gelés à n=56 et n=8 et ne tomberont jamais**.
+>   **(b)** `omni_setups.ea_ticket` et `forward_trade_id` sont **NULL sur les 2458 lignes** : le lien
+>   setup ↔ ticket broker n'est jamais écrit, on ne peut confronter aucun plan à son remplissage réel.
+>
+> - **ℹ️ 0 ordre en ce moment = la RÈGLE, pas une panne** : `zday_profit=1.19 %` ≥ objectif 1 %/jour
+>   → `BLOCK_DAILY_TARGET`. Le flux zone a réalisé **+116 $ ce matin** (ETH +79, US500 +67, USTEC
+>   +13, contre AUDUSD −15 et EURJPY −27) puis s'est arrêté comme prévu. Ça se lève à minuit GMT.
+> - **⚠️ Suite de tests : 537 passés, 4 ÉCHECS que je n'ai pas causés** — `test_signal_messages` et
+>   `test_signal_study` attendent encore les étoiles et le libellé « Signal standard », supprimés
+>   ce matin par le commit « nouveau score de QUALITÉ MESURÉE ». Les tests n'ont pas suivi. Je ne
+>   les ai pas touchés (branche partagée), mais une suite rouge cache les régressions : à réparer.
+>
 > **>>> 2026-07-22 (~16h30 UTC) : US500/AUS200 armés via le moteur RANGE des cours + le rattachement EA s'avère INUTILE.**
 > - **US500 & AUS200 débloqués** (les 2 derniers muets) : leur Jour ET leur 4h sont en range, donc ni
 >   le moteur normal ni le suivi-4h ne peuvent les trader. On arme désormais le **moteur range fidèle
@@ -6025,3 +6088,753 @@ Decision utilisateur definitive:
 5. Le nouvel OMNI autonome ne doit pas etre archive ni transforme en simple bot de notifications.
 
 Toute evolution future doit respecter cette separation.
+
+## INCIDENT DE PERTES ET CORRECTION STRUCTURELLE - 23/07/2026
+
+### Verdict executif
+
+La serie de pertes n'est pas une preuve que toutes les regles de marche etaient mauvaises. Elle
+revele surtout que le moteur Zone pouvait respecter chaque limite locale tout en accumulant un
+risque global non mesure:
+
+1. les ordres en attente n'entraient pas dans le calcul d'exposition;
+2. un meme scenario pouvait etre annule puis repose de nombreuses fois;
+3. chaque graphique pouvait annuler les ordres des autres graphiques;
+4. des familles encore experimentales avaient ete autorisees en execution;
+5. le suivi Shadow associait parfois plusieurs occurrences au meme identifiant stable;
+6. le moniteur de compte lisait une ancienne valeur de perte journaliere.
+
+Les protections limitaient donc certaines pertes individuelles, mais elles ne bornaient pas
+correctement l'ensemble des engagements en attente. Les regles ont aussi une autre limite
+fondamentale: elles peuvent reduire une perte, mais elles ne peuvent pas garantir qu'un signal a
+plus de chances de gagner que de perdre. Cette probabilite doit etre demontree separement pour
+chaque moteur, strategie, horizon et contexte.
+
+Il n'est pas possible de garantir le retour d'une serie de gains. En revanche, les causes
+techniques qui amplifiaient la serie de pertes ont ete corrigees et les variantes non prouvees ont
+ete remises en Shadow.
+
+### Chiffres verifies de l'incident
+
+Jour analyse: 23/07/2026.
+
+| Mesure | Resultat |
+|---|---:|
+| Trades clotures | 11 |
+| Trades gagnants | 3 |
+| Resultat normalise | -5.00 R |
+| Resultat financier | -231.19 |
+| Moteur principal | 7 trades, -3.00 R |
+| Branche H4 autorisee trop tot | 4 trades, -2.00 R |
+| Placements d'ordres en attente | 186 |
+| Idees distinctes concernees | 41 |
+| Repetitions maximales d'une meme idee | 15 |
+| Risque recycle cumule par les placements | 77.10% |
+
+Le chiffre de 77.10% ne signifie pas que 77.10% du compte etait expose simultanement. Il mesure
+le risque repasse successivement dans les ordres annules et reposes. Il prouve une activite
+anormale de recyclage et explique pourquoi les controles ponctuels donnaient une fausse impression
+de securite.
+
+Les pertes du jour ont touche plusieurs familles et actifs. Les gains EURUSD, EURJPY et USDCHF
+n'ont pas compense les pertes FR40, BTC, AUS200, JP225, UK100, US500 et HK50. Il ne s'agit donc pas
+d'une seule paire defectueuse.
+
+### Pourquoi les regles semblaient respectees
+
+Chaque ordre pouvait respecter son stop, sa taille et son plafond individuel. Toutefois:
+
+- un ordre en attente ne comptait pas dans l'exposition;
+- la perte journaliere ne reservait pas le risque des ordres armes;
+- plusieurs ordres pouvaient donc devenir executables avant que la limite globale ne les voie;
+- les annulations globales lancees par plusieurs graphiques recreaient ensuite les ordres;
+- le plafond final par trade ne pouvait pas corriger cette omission de portefeuille.
+
+Le probleme n'etait donc pas seulement le niveau du plafond. Monter ou baisser
+`RiskPercentMax` sans compter les engagements aurait laisse la faille ouverte.
+
+### Reponse exacte apportee par Shadow
+
+L'ancien rapprochement Shadow/reel n'etait pas fiable: `setup_id` identifie une zone stable et
+peut etre reutilise plusieurs jours. Une jointure sur ce seul identifiant attribuait parfois un
+resultat a plusieurs occurrences. La base utilise maintenant l'identifiant exact de la ligne et
+son horodatage.
+
+Apres correction, Shadow montre bien des familles qui ont mieux fonctionne que l'execution, mais
+aucune n'a encore assez d'observations pour justifier une promesse de rentabilite:
+
+| Famille exacte | Shadow | Execution | Interpretation |
+|---|---:|---:|---|
+| Principal, OB B, intraday | 15 cas, +5.00 R, PF 2.00 | 3 cas, +1.00 R, PF 2.00 | Positif mais echantillon insuffisant |
+| Principal, OB A, day | 4 cas, +1.08 R, PF 2.08 | 3 cas, +1.00 R, PF 2.00 | Positif mais beaucoup trop petit |
+| Principal, OB A, intraday | 21 cas, +1.00 R, PF 1.10 | 2 cas, 0.00 R, PF 1.00 | Avantage trop faible pour conclure |
+| H4 Shadow, FVG A, intraday | 13 cas, +3.00 R, PF 1.60 | Aucun cas equivalent | A conserver et mesurer en Shadow |
+| Principal, FVG B, intraday | 55 cas, +1.90 R, PF 1.07 | 8 cas, -0.05 R, PF 0.99 | Avantage quasi nul |
+| Principal, FVG A, day | 21 cas, +1.88 R, PF 1.21 | 13 cas, -2.66 R, PF 0.67 | Divergence importante a etudier |
+| Principal, FVG A, intraday | 80 cas, 0.00 R, PF 1.00 | 15 cas, -3.60 R, PF 0.63 | Aucun avantage Shadow demontre |
+| Principal, FVG A, swing | 10 cas, -3.00 R, PF 0.50 | 6 cas, -2.00 R, PF 0.50 | Defavorable dans les deux modes |
+| Range cours, A, swing | 8 cas, -8.00 R | Non retenu | Branche clairement non prete |
+
+Sur 52 occurrences exactement comparables, le resultat Shadow moyen est `-0.019 R` et le resultat
+execute moyen `-0.076 R`. L'execution a donc ete plus mauvaise, mais Shadow n'etait pas lui-meme
+globalement positif sur cet echantillon.
+
+Conclusion Shadow:
+
+- oui, certaines variantes OB auraient mieux resiste;
+- non, les donnees ne permettent pas encore de dire qu'une strategie est durablement rentable;
+- les variantes perdantes ne sont pas supprimees: elles restent mesurees sans execution;
+- aucune paire ou strategie n'est abandonnee sur une seule semaine;
+- le passage en execution exige une preuve propre a la famille, au moteur et a l'horizon.
+
+### Correctifs appliques au moteur
+
+Fichier principal: `src/OmniZoneExec.mqh`.
+
+1. Un seul graphique maitre, BTC, gere les ordres Zone et les evenements d'execution. Les autres
+   graphiques continuent d'alimenter leurs donnees, sans concurrence sur les ordres.
+2. Les positions et les ordres en attente sont tous inclus dans le risque engage.
+3. Un stop absent ou invalide rend le risque non borne et bloque le nouvel engagement.
+4. La telemetrie separe maintenant risque rempli, risque en attente, risque engage et budget
+   journalier engage.
+5. Avant chaque nouvel ordre:
+   `pertes realisees + risque positions + risque ordres en attente + candidat`
+   doit rester inferieur ou egal a la limite journaliere Zone.
+6. Une zone dont l'entree a deja ete depassee est memorisee afin de ne pas etre reposee en boucle.
+7. Le plafond d'exposition bloque le nouveau candidat sans annuler globalement les ordres deja
+   presents.
+8. `ZONE_LIVE.txt` est lu de maniere atomique: absent ou `0` arrete les nouvelles executions;
+   une lecture temporairement incomplete ne declenche aucun changement.
+
+### Correctifs appliques a la preuve Shadow
+
+Fichiers:
+
+- `services/orderflow/orderflow/config.py`;
+- `services/orderflow/orderflow/storage.py`;
+- `services/orderflow/orderflow/strategy/gate_state.py`;
+- `services/orderflow/orderflow/strategy/runner.py`.
+
+Regles deployees:
+
+- le moteur principal, H4 seul et Range ont des statistiques et verdicts distincts;
+- une famille sans preuve ou avec trop peu de cas reste mesurable mais n'est pas autorisee en live;
+- H4 seul et Range continuent en Shadow;
+- H4 seul et Range ne peuvent plus armer d'ordre;
+- la capacite utilisee inclut les ordres en attente;
+- les trades et evenements sont relies a l'occurrence exacte du setup;
+- le recalcul du gate a desactive les familles suffisamment mesurees sans avantage demontre:
+  `FVG A intraday`, `FVG B intraday` et `RANGE_SHADOW`;
+- les familles prometteuses mais inferieures au minimum de 30 observations restent en Shadow.
+
+Migration PostgreSQL appliquee sans suppression:
+
+| Controle | Resultat |
+|---|---:|
+| Setups presents | 975 |
+| Trades presents | 63 |
+| Evenements presents | 1612 |
+| Evenements en attente relies a une occurrence | 634 |
+| Trades relies a une occurrence | 63 |
+| Evenements en attente non relies | 0 |
+| Trades non relies | 0 |
+| Identifiants incoherents | 0 |
+
+### Surveillance corrigee
+
+`infra/vps/mt5-monitor/account_guard.sh` lit maintenant:
+
+- la vraie perte journaliere Zone `zday_loss`;
+- le budget journalier engage `zday_committed`;
+- le risque de compte engage, positions et ordres en attente;
+- le nombre d'ordres en attente.
+
+Le script est execute toutes les cinq minutes. Le dernier controle manuel a correctement detecte
+une perte journaliere d'environ 1.9%, un budget engage de 2.64%, une position et aucun ordre en
+attente. L'ancienne valeur erronee restait a zero et n'est plus prioritaire.
+
+### Validation technique
+
+| Verification | Resultat |
+|---|---|
+| Tests automatises Orderflow | 533 passes |
+| Compilation `EA_OMNI.mq5` | 0 erreur, 0 avertissement |
+| Verification de format Git | Propre |
+| Syntaxe du moniteur VPS | Valide |
+| Schema PostgreSQL | Migre et coherent |
+| Services `orderflow` et `omni-strategy` | Demarres et sains |
+| Source et EX5 du VPS | Identiques aux fichiers locaux |
+| Ordres en attente apres confinement | 0 |
+
+Le redemarrage du conteneur MT5 a charge le nouvel EX5. La position ouverte a ete conservee par le
+serveur du courtier et reste protegee par son stop et son objectif.
+
+### Etat de confinement au moment de l'audit
+
+- `ZONE_LIVE.txt=0`: nouvelles executions Zone desactivees;
+- aucun ordre en attente;
+- une position FR40 Zone encore ouverte et protegee;
+- H4 seul et Range: Shadow uniquement;
+- les moteurs continuent de produire les observations necessaires;
+- meme si le fichier live etait active par erreur, le budget journalier engage actuel bloquerait
+  un nouveau candidat;
+- l'EA natif et les idees Telegram restent des circuits separes.
+
+### Decision technique recommandee au moment de l'audit
+
+**NO-GO recommande a ce stade pour reactiver l'execution Zone.**
+
+Le code corrige est operationnel, mais la preuve statistique n'est pas encore suffisante. La
+reprise ne devra pas etre decidee sur une nouvelle petite serie de gains. Conditions minimales:
+
+1. laisser Shadow accumuler au moins 30 resultats resolus par famille exacte;
+2. exiger un PF net superieur a 1 et une esperance positive apres couts;
+3. verifier que les conclusions tiennent sur plusieurs sessions et regimes;
+4. n'autoriser qu'une famille prouvee a la fois en micro-execution demo;
+5. conserver la limite journaliere engagee et le comptage des ordres en attente;
+6. ne jamais confondre score de confluence, probabilite de gain et rentabilite observee.
+
+Les garde-fous empechent maintenant la repetition de l'accumulation cachee observee le 23/07. Ils
+ne creent pas une strategie gagnante a eux seuls. L'avantage de chaque branche devra etre demontre
+par les nouvelles mesures Shadow exactes.
+
+### Risques restants
+
+1. Aucun modele, IA, TC ou ensemble de cours ne garantit une serie de gains.
+2. Les variantes OB positives ont encore moins de 30 observations resolues.
+3. Le graphique BTC est le point de commande unique du moteur Zone. C'est necessaire pour eviter
+   les courses entre graphiques, mais son activite doit rester surveillee par les controles de
+   fraicheur et le watchdog existants.
+4. Certaines notifications Telegram en HTML peuvent etre refusees par Telegram; le repli en texte
+   fonctionne et a livre les alertes.
+5. La position FR40 existante conserve son risque jusqu'a sa fermeture par stop, objectif ou
+   decision explicite de l'administrateur.
+
+### Liste exacte des fichiers modifies pour cet incident
+
+- `PATCH_PLAN.md`;
+- `infra/vps/mt5-monitor/account_guard.sh`;
+- `services/orderflow/orderflow/config.py`;
+- `services/orderflow/orderflow/storage.py`;
+- `services/orderflow/orderflow/strategy/gate_state.py`;
+- `services/orderflow/orderflow/strategy/runner.py`;
+- `services/orderflow/tests/test_carte_fraiche.py`;
+- `services/orderflow/tests/test_gate_state.py`;
+- `services/orderflow/tests/test_h4_only_shadow.py`;
+- `services/orderflow/tests/test_loss_pause.py`;
+- `services/orderflow/tests/test_range_cours.py`;
+- `src/EA_OMNI.ex5`;
+- `src/OmniZoneExec.mqh`.
+
+Sauvegardes creees sur le VPS avant deploiement:
+
+- `/opt/orderflow/pre-incident-fix-20260723.tgz`;
+- `/opt/orderflow/pre-incident-mql-20260723.tgz`;
+- `/opt/mt5-monitor/account_guard.sh.pre-incident-20260723`.
+
+## REPRISE ZONE DEMO ET VERDICTS TELEGRAM - 23/07/2026
+
+### Decision utilisateur appliquee
+
+Apres lecture du diagnostic, l'utilisateur a demande une reprise `ZONE_LIVE=1` en mode normal afin
+d'observer aussi les defauts qui n'apparaissent que pendant une vraie execution demo.
+
+Cette decision remplace le NO-GO recommande plus haut, sans supprimer les protections obligatoires.
+Le sens exact de "normal sans restriction" applique ici est:
+
+- les familles principales encore en mesure peuvent piloter un ordre demo sans attendre 30 cas;
+- une famille deja mesuree perdante et retrogradee reste bloquee;
+- H4 seul, Range et le scenario B restent en Shadow pour fournir un groupe de comparaison;
+- le verrou compte demo, les stops, le plafond par trade, le risque engage, le budget journalier,
+  la fraicheur des donnees, les news et les gardes de drawdown restent actifs;
+- aucune option ne peut rendre le risque non borne.
+
+Le reglage de deploiement explicite est:
+
+`STRATEGY_GATE_REQUIRE_PROOF_FOR_LIVE=false`
+
+La valeur par defaut du code reste `true`. Le mode plus permissif est donc un choix visible du
+deploiement demo, pas une degradation silencieuse de la valeur sure par defaut.
+
+### Ce que signifie reellement ZONE_LIVE
+
+`ZONE_LIVE` n'active pas directement toutes les strategies. Il autorise l'EA MetaTrader a
+synchroniser les ordres presents dans les feeds `POI_<SYMBOLE>.txt`.
+
+La chaine exacte est:
+
+`prix MT5 -> zones et scenarios -> filtres et gardes -> juge -> feed POI -> ZONE_LIVE -> ordre MT5`
+
+Ainsi:
+
+- `ZONE_LIVE=0`: les plans sont calcules, affiches et mesures, mais l'EA ne pose aucun nouvel ordre
+  Zone;
+- `ZONE_LIVE=1`: l'EA peut poser les seuls plans encore presents dans le feed apres tous les
+  controles;
+- le switch ne contourne jamais les plafonds de risque ni le verrou demo;
+- une branche Shadow n'entre pas dans le feed executable.
+
+La formule precedente "un interrupteur ouvrant toutes les strategies" etait donc imprecise. Il
+s'agit d'une autorisation finale d'executer les plans deja selectionnes.
+
+### Telegram: bilan Shadow et verdicts exacts
+
+Deux vues distinctes sont maintenant deployees:
+
+- `/shadow`: bilan global des idees suivies, resultats termines, gains/pertes en R, cas en attente,
+  annules ou ambigus;
+- `/verdicts`: une ligne par famille et horizon avec nombre de cas resolus, facteur de profit,
+  esperance, distance au verdict et droit actuel de piloter ou non un ordre.
+
+Le menu Shadow contient aussi:
+
+- `Verdicts Shadow detailles`;
+- `Toutes les mesures`;
+- `Explique-moi ce rapport`.
+
+Le rapport `/verdicts` affiche en tete l'etat reel publie toutes les 30 secondes:
+
+- execution Zone active ou arretee;
+- preuve obligatoire ou execution demo permise pendant la mesure;
+- statut H4, Range et scenario B;
+- famille validee, encore en mesure ou retrogradee.
+
+Une famille encore en mesure est decrite sans ambiguite:
+
+- en mode preuve obligatoire: aucun ordre avant verdict;
+- dans le mode demo actuel: elle peut piloter un ordre demo;
+- une branche Shadow: observation uniquement;
+- une famille retrogradee: aucun ordre, mesure continue.
+
+### Etat verifie apres activation
+
+Etat observe apres redemarrage et propagation:
+
+| Element | Etat |
+|---|---|
+| `ZONE_LIVE` | `1` |
+| Politique de preuve avant execution | desactivee explicitement pour le test demo |
+| Moteur principal | execution demo autorisee |
+| H4 seul | Shadow |
+| Range | Shadow |
+| Scenario B | Shadow |
+| Familles retrogradees | toujours bloquees |
+| `orderflow` | running, healthy |
+| `omni-strategy` | running, healthy |
+| Bot Telegram | running, 0 redemarrage en erreur |
+| Position Zone existante | 1 |
+| Ordres Zone en attente | 0 |
+| Risque engage courant | environ 0.70% |
+| Risque non borne | 0 |
+| Budget journalier engage | environ 2.64% |
+
+Le budget journalier engage depasse actuellement le plafond de 2%. Par consequent, l'activation
+est bien reconnue mais aucun nouveau candidat ne peut etre pose tant que cette garde n'est pas
+revenue sous sa limite. Il ne faut pas contourner ce blocage: il prouve que la correction du risque
+engage fonctionne.
+
+### Validation
+
+- tests Orderflow: **533 passes**;
+- tests Telegram ciblant Shadow, verdicts, menus et voix: **74 passes**;
+- compilation Python des fichiers Telegram modifies: valide;
+- suite Telegram complete sur le VPS: **243 passes, 2 echecs preexistants** dans
+  `tests/test_remarks.py`, sans rapport avec Shadow ni les ordres;
+- services reconstruits et redemarres;
+- aucun `Traceback` ni erreur de demarrage dans les journaux apres activation.
+
+### Fichiers modifies pour cette reprise
+
+- `PATCH_PLAN.md`;
+- `services/orderflow/.env.example`;
+- `services/orderflow/orderflow/strategy/runner.py`;
+- `services/omni-telegram-bot/bot/gate_view.py`;
+- `services/omni-telegram-bot/bot/handlers/commands.py`;
+- `services/omni-telegram-bot/bot/handlers/dashboard.py`;
+- `services/omni-telegram-bot/bot/keyboards.py`;
+- `services/omni-telegram-bot/bot/main.py`;
+- `services/omni-telegram-bot/bot/texts.py`;
+- `services/omni-telegram-bot/tests/test_gate_view.py`;
+- `services/omni-telegram-bot/tests/test_menus.py`.
+
+Etat de deploiement modifie sans exposer les secrets:
+
+- `/opt/orderflow/.env`: ajout de
+  `STRATEGY_GATE_REQUIRE_PROOF_FOR_LIVE=false`;
+- `ZONE_LIVE.txt`: passage atomique de `0` a `1`.
+
+Sauvegardes ajoutees:
+
+- `/opt/orderflow/.env.pre-zone-normal-20260723`;
+- `/opt/omni-telegram-bot/pre-verdicts-20260723.tgz`.
+
+## ENERGIES, TC ET IA CONTEXTUELLE MESURABLE - 23/07/2026
+
+### Verdict immediat sur l'absence de nouvel ordre
+
+OMNI n'etait pas en panne. Les controles live ont trouve:
+
+| Controle | Valeur verifiee |
+|---|---:|
+| `ZONE_LIVE` | `1` |
+| Marches suivis par le cerveau | 27 |
+| Position ouverte | 1 |
+| Ordre en attente | 0 |
+| Risque de la position ouverte | 0,7003% |
+| Position sans stop mesurable | 0 |
+| Risque journalier deja engage | 2,6445% |
+| Plafond journalier engage | 2,00% |
+
+Des candidats valides existaient, mais la garde `BLOCK_DAILY_COMMITTED` les a refuses. Le plafond
+ne doit pas etre contourne: il empeche d'empiler de nouveaux risques alors que le budget de la
+journee est deja depasse. La position existante reste geree normalement.
+
+### Brent et gaz naturel: chaine complete
+
+Les noms broker ont ete verifies depuis l'interpreteur Python connecte au terminal MT5:
+
+| Marche | Symbole broker | Digits | Point | Historique H1 |
+|---|---|---:|---:|---|
+| Brent | `UKOILm` | 3 | 0,001 | disponible |
+| Gaz naturel | `XNGUSDm` | 4 | 0,0001 | disponible |
+
+Les cinq exports `D1`, `H4`, `H1`, `M15` et `M1` existent maintenant pour les deux marches. Le
+cerveau a deja produit des hypotheses Shadow. Les horizons intraday ont ete correctement declares
+perimes pendant la pause quotidienne des contrats au lieu de fabriquer un ordre depuis un prix
+arrete.
+
+Le branchement est complet dans:
+
+- le registre des instruments et la gestion des news USD;
+- l'export multi-marche de l'EA;
+- TradingView (`FX:UKOIL` et `OANDA:NATGASUSD`);
+- Trading Central (`0#LCO:` et `0#NG:`);
+- les appels IA par paire;
+- la persistance et la resolution Shadow.
+
+La verification TradingView live a produit `UKOIL=+0,4000` et `XNGUSD=-0,0879`.
+
+### Trading Central: erreur platine corrigee
+
+Le code `.XPT` etait une mauvaise interpretation. Le fichier passif de couverture TC contient le
+Brent et le gaz naturel, mais aucun instrument platine. Le platine est donc publie comme:
+
+`score_action=NO_COVERAGE|tc_coverage=none|bias=0.000`
+
+Ce statut est distinct de `TC_STALE`, `TC_MISSING` et d'une contradiction. Il ne peut ni bloquer ni
+amplifier un signal. Il reste visible dans les mesures.
+
+La session Playwright locale est actuellement expiree: profil present, mais aucun jeton ni flux TC
+connecte. `TC_FETCH_STATUS` indique donc `complete=0`, `auth=missing`, tous les instruments
+recuperables en echec, et seulement `XPTUSD` en `NO_COVERAGE`. Aucun ancien fichier n'est presente
+comme un rafraichissement reussi.
+
+Aucun VPN/proxy residentiel operationnel n'a ete prouve sur le VPS. La collecte fraiche reste
+dependante de la reconnexion locale Playwright. Le code sait utiliser un proxy configure, mais
+aucun contournement non verifie de Cloudflare n'a ete active.
+
+### IA rendue plus utile sans pouvoir aveugle
+
+Deux niveaux IA sont maintenant separes:
+
+1. l'IA de contexte par paire peut encore reduire ou moduler la taille via `AI_RISK_<PAIR>.txt`,
+   toujours sous les plafonds durs;
+2. l'IA de chaque setup reste Shadow et produit des variables a mesurer, sans ouvrir un ordre.
+
+L'IA par paire ne retourne plus seulement un chiffre et une phrase. Elle ecrit aussi
+`AI_CONTEXT_<PAIR>.json` avec:
+
+- regime de marche;
+- biais directionnel Shadow de -1 a +1;
+- priorite de la paire de 0 a 100;
+- confiance dans l'analyse, distincte d'une probabilite de gain;
+- qualite des donnees;
+- action Shadow (`FAVOR`, `NEUTRAL`, `REDUCE`, `AVOID`, `WAIT`);
+- these, cas contraire, invalidation et prochaine variable a surveiller;
+- lecture prudente de l'historique mesure;
+- facteur propose, facteur reellement applique et raison du plafonnement.
+
+Les donnees fournies a DeepSeek comprennent maintenant TC et son age, TradingView H1 et son age,
+FairEconomy, FRED, l'etat live du compte, les trades OMNI reels et les resultats Shadow de la paire.
+Une source absente ou perimee n'empeche pas une analyse ni une reduction, mais interdit toute
+amplification au-dessus de 1.
+
+Exemple live verifie pour le Brent:
+
+| Champ | Resultat |
+|---|---|
+| Regime | `RANGE` |
+| Biais Shadow | `+0,20` |
+| Priorite | `30/100` |
+| Confiance d'analyse | `40/100` |
+| Qualite | `PARTIAL` |
+| Action | `NEUTRAL` |
+| Facteur propose / applique | `0,70 / 0,70` |
+| Garde | TC ancien et source externe incomplete |
+
+L'avis explique le leger biais TradingView, l'anciennete de TC, l'absence d'historique Brent
+resolu et la performance recente negative. Il n'invente donc ni probabilite de gain ni avantage
+statistique.
+
+Pour chaque setup, l'IA recoit en plus trois preuves separees sur 90 jours:
+
+- meme setup exact (paire, famille, timeframe et direction);
+- ensemble des resultats de la paire;
+- famille et timeframe sur toutes les paires.
+
+Elle doit produire `KEEP`, `REDUCE`, `SKIP`, `WAIT` ou `INSUFFICIENT_DATA`, le regime, le cas
+contraire et les prochaines observations. Les rapports journalier et d'audit compareront ensuite
+les resultats resolus par verdict et par action IA: nombre, taux de gain, R moyen, R total et PF.
+
+Les premiers historiques IA sont encore trop petits et parfois contre-intuitifs. Les champs
+directionnels et les actions restent donc Shadow. Leur utilite devra etre prouvee avant de leur
+donner un effet d'execution.
+
+### Familles perdantes
+
+Les familles deja retrogradees restent exclues des ordres mais continuent a etre calculees,
+persistees et resolues en Shadow:
+
+| Famille | Cas resolus | PF | Esperance R | Ordre |
+|---|---:|---:|---:|---|
+| `FVG|A@intraday` | 84 | 0,986 | -0,007 | bloque |
+| `RANGE_SHADOW:RANGE|A@swing` | 31 | 0,348 | -0,484 | bloque |
+| `FVG|B@intraday` | 57 | 0,995 | -0,003 | bloque |
+
+Une famille n'est donc ni supprimee ni oubliee. Elle peut etre reparee et mesuree sous une nouvelle
+version, mais sa version perdante ne pilote plus un ordre.
+
+### Compilation, tests et deploiement
+
+| Verification | Resultat |
+|---|---|
+| Compilation `EA_OMNI.mq5` | 0 erreur, 0 avertissement |
+| Tests Orderflow apres enrichissement IA | 540 passes |
+| Compilation Python TC/probe | valide |
+| Syntaxe Bash des scripts deployes | valide |
+| `git diff --check` | valide |
+| `orderflow` | healthy |
+| `omni-strategy` | healthy |
+| MT5 apres redemarrage | actif, exports frais |
+| `STRATEGY_HEALTH` | 27 symboles, `zone_live=1` |
+
+Le source, le binaire EX5 et l'include deployes dans le conteneur MT5 correspondaient exactement
+aux fichiers locaux au moment du deploiement.
+
+### Risques restants et prochaine observation
+
+1. La session TC doit etre reconnectee localement avant d'obtenir de nouveaux niveaux TC.
+2. La couverture TC d'un instrument ne garantit pas qu'une analyse soit publiee a chaque instant.
+3. Brent et gaz naturel ont encore zero resultat Shadow resolu; aucune rentabilite ne peut etre
+   affirmee.
+4. Les avis IA riches commencent seulement a etre calibres. Ils ne doivent pas declencher seuls
+   un ordre.
+5. Le cron IA toutes les trois heures utilisera le nouveau format uniquement pour les marches
+   ouverts; la garde de marche evite les appels Forex inutiles pendant la fermeture.
+6. Le budget journalier engage reste au-dessus de 2%; aucun nouvel ordre ne doit etre attendu avant
+   retour sous la limite ou remise a zero de la nouvelle journee.
+
+### Fichiers modifies pour ce lot
+
+- `PATCH_PLAN.md`;
+- `infra/vps/monitor.env.example`;
+- `infra/vps/mt5-monitor/digest_shadow.sh`;
+- `infra/vps/mt5-monitor/shadow_audit_report.sh`;
+- `infra/vps/mt5-monitor/tv_ratings.sh`;
+- `services/orderflow/orderflow/storage.py`;
+- `services/orderflow/orderflow/strategy/ai.py`;
+- `services/orderflow/orderflow/strategy/instruments.py`;
+- `services/orderflow/orderflow/strategy/news.py`;
+- `services/orderflow/orderflow/strategy/runner.py`;
+- `services/orderflow/orderflow/strategy/synergy.py`;
+- `services/orderflow/orderflow/strategy/zone_registry.py`;
+- `services/orderflow/tests/test_ai_shadow.py`;
+- `services/orderflow/tests/test_macro.py`;
+- `services/orderflow/tests/test_news.py`;
+- `services/orderflow/tests/test_registry.py`;
+- `src/EA_OMNI.ex5`;
+- `src/OmniZoneExec.mqh`;
+- `tools/ai_pairs.sh`;
+- `tools/mt5_symbol_probe.py`;
+- `tools/mt5_symbol_probe.sh`;
+- `tools/tc_fetch_pw.py`.
+
+## CORRECTION DE `/sources` - 23/07/2026
+
+Le tableau confondait une panne avec deux situations normales:
+
+- `NO_COVERAGE` TC etait affiche comme source absente;
+- une bougie sans nouvelle cotation etait affichee comme donnee cassee.
+
+Le contrat et le bot distinguent maintenant:
+
+- `OK`: flux frais;
+- `STALE`: information externe reellement ancienne;
+- `MISSING`: source reellement absente;
+- `N/A`: source ne couvrant pas cet instrument;
+- `WAITING`: attente de la prochaine cotation/bougie.
+
+Etat live apres deploiement:
+
+- flux centraux operationnels: **6/6**;
+- TC: 16 analyses fraiches, 9 anciennes, 2 instruments non couverts;
+- TradingView: 27/27 frais;
+- macro, calendrier, DXY et IA: operationnels;
+- Brent H1/M15: attente de cotation, pas une panne.
+
+Une actualisation TC reussie signifie que la collecte fonctionne. Elle ne peut pas rendre recente
+une analyse que Trading Central n'a pas republiee. Les neuf marques TC orange restent donc
+volontairement visibles et ne sont pas des faux negatifs.
+
+Validation:
+
+- Orderflow: **541 tests passes**;
+- `/sources`: **18 tests cibles passes**;
+- rendu live: 2 183 caracteres, sous la limite Telegram;
+- `orderflow`, `omni-strategy` et `omni-telegram-bot`: actifs apres deploiement.
+
+Fichiers modifies pour ce correctif:
+
+- `PATCH_PLAN.md`;
+- `services/orderflow/orderflow/strategy/sources_index.py`;
+- `services/orderflow/tests/test_sources_index.py`;
+- `services/omni-telegram-bot/bot/sources_index.py`;
+- `services/omni-telegram-bot/tests/test_sources_index.py`.
+
+## TC, ORDRES EN ATTENTE ET MESURE LIVE PAR SESSION - 24/07/2026
+
+### Rafraichissement Trading Central depuis Telegram
+
+Le bouton Telegram fonctionnait jusqu'au drapeau, mais une garde locale pouvait ensuite annoncer
+un succes sans lancer de collecte si le dernier fetch datait de moins de 50 minutes. Cette
+incoherence est corrigee:
+
+- une demande explicite Telegram lance maintenant `tc_fetch_task.cmd force`;
+- le mode `force` contourne uniquement l'anti-doublon de collecte, jamais une garde de trading;
+- le veilleur local controle le drapeau toutes les 2 minutes au lieu de 10;
+- le message Telegram annonce correctement cette cadence.
+
+Test de bout en bout: demande prise a `01:20` heure locale, collecte terminee a `01:24`,
+`27/27` instruments traites, aucun echec. Le statut VPS est `complete=1`; `USOIL` et `XPTUSD`
+restent marques `NO_COVERAGE`, ce qui est normal et neutre.
+
+### Pourquoi exactement trois ordres LIMIT
+
+Etat verifie:
+
+| Ordre | Type | Entree | Stop Loss | Take Profit |
+|---|---|---:|---:|---:|
+| USDCHFm | BUY LIMIT | 0.81168 | 0.81020 | 0.81315 |
+| BTCUSDm | BUY LIMIT | 63409.97 | 63114.24 | 63705.71 |
+| XNGUSDm | SELL LIMIT | 2.9207 | 2.9448 | 2.8966 |
+
+Il ne faut pas confondre `ordre STOP` et `Stop Loss`: les trois ordres ont bien un Stop Loss.
+Ils sont de type LIMIT parce que le scenario A attend un retour du prix dans la zone. Le scenario B
+de cassure produit des BUY STOP/SELL STOP, mais il est actuellement construit, persiste et mesure
+en Shadow seulement (`strategy_scenario_b_enforce=false`).
+
+Le nombre trois vient du plafond journalier engage:
+
+- position FR40 ouverte: environ `0.70%`;
+- trois ordres en attente: environ `1.28%`;
+- total courant: environ `1.983%`;
+- plafond: `2.00%`.
+
+Un nouvel ordre ne dispose donc plus que d'environ `0.017%`, insuffisant pour un lot broker valide.
+Le candidat USTEC avait une qualite `60/100`, mais demandait `0.70%` et a ete journalise
+`BLOCK_DAILY_COMMITTED`. XNG demandait seulement `0.21%` avant arrondi broker et a pu tenir dans
+le reliquat.
+
+Limite restante identifiee: l'EA parcourt les symboles dans une liste fixe et remplit le budget
+avec les candidats admissibles; il ne resout pas encore une optimisation globale qualite/risque
+avant la pose. Ces trois ordres ne doivent donc pas etre presentes comme les trois meilleurs
+scores absolus. Aucun ordre existant n'a ete annule ou remplace pendant ce diagnostic.
+
+### Resultats reels mesures par session
+
+La session du remplissage est maintenant derivee de `opened_at` pour chaque trade reel Zone.
+L'historique existant est donc retroactivement exploitable. Deux vues PostgreSQL separent:
+
+- resultat global par session;
+- resultat par session + paire + moteur + famille + timeframe + scenario.
+
+Premiers chiffres sur les 62 trades reels termines:
+
+| Session de remplissage | Trades | Reussite | Somme R | PF | P&L |
+|---|---:|---:|---:|---:|---:|
+| Londres + New York | 12 | 58.3% | +2.048 R | 1.410 | +33.78 |
+| New York | 13 | 53.8% | +1.073 R | 1.169 | +84.43 |
+| Asie | 22 | 40.9% | -4.382 R | 0.671 | -207.09 |
+| Londres | 15 | 33.3% | -5.037 R | 0.496 | -152.06 |
+
+Ces chiffres sont descriptifs, pas encore une autorisation de doser les lots. L'echantillon est
+petit et les paires/strategies ne sont pas reparties pareil entre les sessions. Une modulation ne
+sera defendable qu'apres assez de cas dans le meme contexte exact et avec confirmation hors
+echantillon. Pour l'instant, les lots et filtres live restent inchanges.
+
+Le rapport Shadow HTML et `shadow_audit_report.sh` incluent maintenant ce tableau live. Les
+services `orderflow`, `omni-strategy` et `omni-telegram-bot` sont actifs et sains apres deploiement.
+
+### Fichiers modifies
+
+- `PATCH_PLAN.md`;
+- `tools/tc_fetch_task.cmd`;
+- `tools/tc_watchdog.ps1`;
+- `services/omni-telegram-bot/bot/sources_index.py`;
+- `services/omni-telegram-bot/tests/test_sources_index.py`;
+- `services/orderflow/orderflow/storage.py`;
+- `infra/vps/mt5-monitor/shadow_audit_report.sh`;
+- `infra/vps/mt5-monitor/digest_shadow.sh`.
+
+## PLAFOND DE RISQUE ENGAGE A 7% - 24/07/2026
+
+Decision utilisateur appliquee immediatement sur la demo:
+
+- plafond de perte journaliere realisee/flottante conserve a `2%`;
+- plafond cumule du risque aux stops, positions + ordres en attente, passe a `7%`;
+- budget journalier engage passe egalement a `7%`;
+- risque maximal de chaque ordre Zone conserve a `1%`;
+- compte reel toujours bloque sur l'instance active (`AllowDemoOnly=true`);
+- position ou ordre sans stop continue de bloquer toute nouvelle exposition.
+
+L'ancien parametre `ZoneMaxDailyLossPct` melangeait perte journaliere et budget engage. Le nouveau
+parametre explicite `ZoneMaxCommittedRiskPctV2` les separe. Son nom neuf garantit que le defaut
+`7.0` est charge par le graphique existant, meme si MT5 avait memorise l'ancien input.
+
+Profils:
+
+- actif `EA_OMNI_VPS_FREQ_H1`: `7%`;
+- `EA_OMNI_ALL`, `AUTO`, `XAU`: `7%`;
+- `SAFE_DEMO` et `MICRO_DEMO`: `2%`;
+- `USER_ACCEPTED_ADVANCED`: `15%`;
+- `RESEARCH_AGGRESSIVE`: `20%`.
+
+Compilation MetaEditor: `0 erreur, 0 avertissement`. Source, include et EX5 locaux/VPS ont des
+SHA-256 identiques. Le conteneur MT5 a redemarre et le terminal est actif.
+
+Verification runtime dans `ACCT.txt`:
+
+`day_loss_cap=2.0000|day_committed_cap=7.0000|risk_cap=7.0000`
+
+Etat apres activation:
+
+- 1 position ouverte et 9 ordres en attente, tous avec stop;
+- risque engage environ `5.998% / 7%`;
+- budget journalier engage environ `6.002% / 7%`;
+- aucune exposition non bornee;
+- aucune alerte du moniteur.
+
+Le budget libere a ete utilise automatiquement par des plans deja admissibles dans les feeds.
+Le moteur n'a pas force le risque a 7%; il s'est arrete sous le plafond faute de candidat
+supplementaire admissible dans le reliquat.
+
+Fichiers modifies:
+
+- `PATCH_PLAN.md`;
+- `src/EA_OMNI.mq5`;
+- `src/OmniZoneExec.mqh`;
+- `src/EA_OMNI.ex5`;
+- `infra/vps/mt5-monitor/account_guard.sh`;
+- `infra/vps/monitor.env.example`;
+- `tools/audit_omni_sets.py`;
+- les huit profils `EA_OMNI*.set`.
