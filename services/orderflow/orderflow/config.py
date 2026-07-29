@@ -114,6 +114,12 @@ class Settings(BaseSettings):
     # est touchée. C'est la confirmation que les cours enseignent (DEEP_SMART_MONEY_CONCEPTS.md:65).
     # Shadow d'abord : quand True, le CHoCH bonus le score mais son absence ne bloque pas l'entrée.
     strategy_require_choch_intrazone: bool = False        # True = exiger CHoCH intrazone
+    # 23/07 — SEUIL MINIMAL DE CONFIRMATION (mesuré en shadow, hors XAU manuel) : n'armer la limite que
+    # si la réaction au POI est FRANCHE (confirm_score >= seuil). Mesure sur 361 setups du moteur vivant :
+    # confirm_score < 0.5 => -7R (perdant) ; >= 0.5 => +6R (gagnant, edge porté par CHoCH 0.85 / sweep 0.5 /
+    # rejet de corps franc). Corrige la porte P1 relâchée (le code armait sur une mèche molle). 0.0 = OFF
+    # (ancien comportement). Réversible ; la zone reste CARTOGRAPHIÉE et MESURÉE même non armée (shadow).
+    strategy_confirm_min_score: float = 0.5
 
     strategy_sl_variable_enabled: bool = False           # True = SL piloté par la zone (pas 1.0 ATR fixe)
     strategy_sl_zone_mult: float = 2.0                   # coefficient multiplicateur largeur de zone

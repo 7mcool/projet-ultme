@@ -357,7 +357,8 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                session_veto_enforce: bool = False,
                # Phase C (22/07) — SL variable + CHoCH intrazone
                sl_variable_enabled: bool = False,
-               require_choch: bool = False) -> tuple[Bias, list[Zone], list[Setup]]:
+               require_choch: bool = False,
+               confirm_min_score: float = 0.0) -> tuple[Bias, list[Zone], list[Setup]]:
     """`h4` = bougies de CARTOGRAPHIE (H4 swing, H1 day, M15 intraday — cf. contrat K5).
     `bias_bars` = bougies servant au BIAIS : le VETO reste D1→H4 pour les TROIS horizons (charte),
     donc les passes H1/M15 passent les vraies H4 ici. Absent = biais calculé sur `h4` (ancien
@@ -525,8 +526,18 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                         of_veto_enabled=of_veto_enabled, of_arm_min=of_arm_min,
                         require_choch=require_choch)
         z.armed = conf.armed
+        # PORTE CONFIRMATION MINIMALE (mesuré 23/07, hors XAU manuel) — PRICE_ACTION UNIQUEMENT : un rejet
+        # FAIBLE (confirm_score sous le seuil) n'est pas la vraie confirmation des cours et perd en mesure
+        # (confirm<0.5 → -7R ; >=0.5 → +6R, edge porté par CHoCH 0.85 / sweep 0.5 / rejet de corps franc).
+        # RESTREINT au forex/métaux : le crypto (order_flow) et le direct posent confirm_score=0.0 PAR
+        # DESIGN (armement par défaut, charte) — les gater tuerait ces flux à tort. La zone reste KEPT
+        # (cartographiée + mesurée) ; seule la POSE est retenue. Réversible via strategy_confirm_min_score=0.0.
+        if (z.armed and confirm_min_score > 0 and ins.confirm_mode == "price_action"
+                and (z.confirm_score or 0.0) < confirm_min_score):
+            z.armed = False
+            z.status = "confirm_faible"
         kept.append(z)
-        if not conf.armed:
+        if not z.armed:
             continue
 
         # En shadow, le veto reste un contre-factuel mesurable : il est annoté
@@ -629,6 +640,8 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                 "macro_risk": (synergy or {}).get("macro_risk"),
                 "news_risk": (synergy or {}).get("news"),
                 "ai_risk": (synergy or {}).get("ai_risk"),
+                "ai_reason": (synergy or {}).get("ai_reason"),
+                "ai_context": (synergy or {}).get("ai_context"),
             },
             "synergy_veto_observed": bool(syn["veto"]),
             "synergy_veto_enforced": bool(syn["veto"] and synergy_veto),

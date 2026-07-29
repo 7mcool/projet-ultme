@@ -1130,7 +1130,9 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                               session_veto_enforce=settings.strategy_session_veto_enforce,
                               # Phase C (22/07) — SL variable + CHoCH intrazone
                               sl_variable_enabled=settings.strategy_sl_variable_enabled,
-                              require_choch=settings.strategy_require_choch_intrazone)
+                              require_choch=settings.strategy_require_choch_intrazone,
+                              # 23/07 — seuil minimal de confirmation (n'arme que sur réaction franche, mesuré)
+                              confirm_min_score=settings.strategy_confirm_min_score)
         if bias is None or tf == "H4":
             bias = b                       # le BIAIS publié reste celui du top-down D1→H4
         zones += z
