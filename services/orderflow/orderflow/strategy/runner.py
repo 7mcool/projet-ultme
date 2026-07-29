@@ -668,7 +668,12 @@ def _block_reason(bridge_dir: str) -> str:
         # Les ordres en attente réservent déjà du risque : ils comptent dans la capacité.
         open_positions=int((_num("zpos") or 0) + (_num("zpending") or 0)),
         aggregate_r=aggregate_r,
-        daily_stop_pct=DAILY_LOSS_STOP, daily_target_pct=DAILY_TARGET_HALT, loss_streak_max=LOSS_STREAK_MAX,
+        daily_stop_pct=DAILY_LOSS_STOP,
+        # OBJECTIF JOURNALIER pilotable à CHAUD (BRAIN_OVERRIDES.json) : permet de le désactiver
+        # "juste pour aujourd'hui" (mettre une valeur haute) sans redéploiement, et de le réactiver
+        # en retirant la clé. Défaut = DAILY_TARGET_HALT (1%). Mesuré : monter au-dessus de 1% EMPIRE.
+        daily_target_pct=float(_brain_overrides().get("strategy_daily_target_pct", DAILY_TARGET_HALT)),
+        loss_streak_max=LOSS_STREAK_MAX,
         cluster_max_positions=int(_brain_overrides().get(
             "strategy_cluster_max_positions", settings.strategy_cluster_max_positions)),
         max_aggregate_r=float(_brain_overrides().get(
