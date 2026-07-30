@@ -61,6 +61,7 @@ _bias_obs: dict[str, dict] = {}       # symbole → {d1,h4,veto} : dit POURQUOI 
 _news_hold: dict[str, tuple[float, str]] = {}   # symbole → (fin de fenêtre news, raison) : HYSTÉRÉSIS (LOT 2)
 _news_hold_logged: set[str] = set()   # symboles dont le maintien news est déjà journalisé (1 ligne/fenêtre)
 _feed_hold_logged: dict[str, str] = {}   # symbole → dernière issue de maintien journalisée (1 ligne/changement)
+_drop_logged: dict[str, str] = {}         # zone_id → dernière raison de retrait journalisée (1 ligne/changement)
 # MÉMOIRE PAR INSTRUMENT (anti revenge-trade) : symbole → {"last_loss_ts", "streak", "last_event"}.
 # Jusqu'ici le système n'avait AUCUNE mémoire par actif — seul un compteur global (zstreak, côté EA)
 # existait — donc un actif stoppé pouvait être rejoué dans la minute (USDCHFm, 21/07).
@@ -1027,6 +1028,55 @@ async def _ai_followup(storage: Storage, s, row_id: int | None) -> None:
         log.warning("ai followup %s: %s", s.symbol, type(e).__name__)
 
 
+def _explain_feed_drops(symbol: str, statut_zone: dict, poi_setups: list, armable: list,
+                        dead: list, shadow_off: list, posables: list, feed_setups: list,
+                        state: dict) -> None:
+    """DIT pourquoi une zone qui PORTE DÉJÀ UN ORDRE quitte le flux. Diagnostic seul, aucune décision.
+
+    Pourquoi (30/07) : côté EA, toutes ces situations produisent le MÊME événement `ZONE_CANCEL_ABSENT`
+    — zone retirée de la carte, zone désarmée, porte de mesure fermée, autre zone préférée, flux périmé.
+    Indiscernables dans le journal, donc impossible de répondre à « pourquoi mon ordre est parti ? »
+    autrement qu'en devinant. Constaté : US500m annulé à 06h29 puis reposé à 07h18 sur la MÊME zone —
+    elle n'était pas morte, elle avait juste disparu un moment, et rien ne disait pourquoi.
+
+    On ne journalise QUE les zones qui portaient un ordre réel (le reste est du bruit), et seulement au
+    CHANGEMENT de raison (cycle de 5 min : sinon une même cause écrirait une ligne toutes les 5 min).
+    """
+    try:
+        placed = {zid for zid, st in (state or {}).items()
+                  if st.get("symbol") == symbol
+                  and (st.get("placed_notified") or zid in _placed_notified)}
+        if not placed:
+            return
+        present = {s.zone_id for s in feed_setups}
+        par_zid = {s.zone_id: s for s in poi_setups}
+        for zid in sorted(placed - present):
+            s = par_zid.get(zid)
+            if s is None:
+                # La zone n'a produit AUCUN setup ce cycle : son statut dit pourquoi (le registre garde
+                # toutes les zones, vivantes et mortes). `:B` = scénario jumeau, même zone physique.
+                statut = statut_zone.get(zid) or statut_zone.get(zid.removesuffix(":B"))
+                raison = f"zone {statut}" if statut else "zone plus cartographiée (aucun setup ce cycle)"
+            elif s in dead:
+                raison = "plan déjà mort (stop franchi)"
+            elif s in shadow_off:
+                raison = f"shadow — {(s.meta or {}).get('feed_skip')}"
+            elif s not in armable:
+                raison = f"porte de mesure — {(s.meta or {}).get('feed_selection')}"
+            elif s in posables:
+                raison = f"non retenue au flux — {(s.meta or {}).get('feed_selection')}"
+            else:
+                raison = "écartée (cause non identifiée)"
+            if _drop_logged.get(zid) != raison:
+                _drop_logged[zid] = raison
+                log.info("ORDRE VA ETRE ANNULE %s zone=%s : %s", symbol, zid, raison)
+        for zid in list(_drop_logged):          # la zone est revenue : on réarme le journal
+            if zid in present:
+                _drop_logged.pop(zid, None)
+    except Exception as e:                      # noqa: BLE001 — un diagnostic ne casse jamais un cycle
+        log.warning("explication des retraits de flux %s : %s", symbol, type(e).__name__)
+
+
 def _hold_and_log(symbol: str, reason: str, max_hold_s: float | None = feeds_mod._HOLD_MAX_S) -> str:
     """Maintient le feed d'un symbole non recalculé ce cycle, et DIT ce qu'il a fait.
 
@@ -1449,6 +1499,9 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     for s in poi_setups:
         s.meta["order_placed"] = bool(s.zone_id in _placed_notified
                                       or (state.get(s.zone_id) or {}).get("placed_notified"))
+    # DIAGNOSTIC (30/07) : avant d'écrire, dire pourquoi une zone qui porte un ordre quitte le flux.
+    _explain_feed_drops(symbol, statut_zone, poi_setups, armable, dead, shadow_off,
+                        posables, feed_setups, state)
     feeds_mod.write_feeds(settings.crypto_bridge_dir, symbol, bias, feed_setups, expiry_ts,
                           block_reason=block_reason)
     # REGISTRE DES SIGNAUX : le clavier Telegram ne porte qu'un token ; le plan exact vit ici.
