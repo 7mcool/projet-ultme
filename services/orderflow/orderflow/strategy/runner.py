@@ -60,6 +60,7 @@ _sources_obs: dict[str, dict] = {}    # symbole → {synergy, bars} : matière d
 _bias_obs: dict[str, dict] = {}       # symbole → {d1,h4,veto} : dit POURQUOI les autres symboles sont muets
 _news_hold: dict[str, tuple[float, str]] = {}   # symbole → (fin de fenêtre news, raison) : HYSTÉRÉSIS (LOT 2)
 _news_hold_logged: set[str] = set()   # symboles dont le maintien news est déjà journalisé (1 ligne/fenêtre)
+_feed_hold_logged: dict[str, str] = {}   # symbole → dernière issue de maintien journalisée (1 ligne/changement)
 # MÉMOIRE PAR INSTRUMENT (anti revenge-trade) : symbole → {"last_loss_ts", "streak", "last_event"}.
 # Jusqu'ici le système n'avait AUCUNE mémoire par actif — seul un compteur global (zstreak, côté EA)
 # existait — donc un actif stoppé pouvait être rejoué dans la minute (USDCHFm, 21/07).
@@ -1026,6 +1027,33 @@ async def _ai_followup(storage: Storage, s, row_id: int | None) -> None:
         log.warning("ai followup %s: %s", s.symbol, type(e).__name__)
 
 
+def _hold_and_log(symbol: str, reason: str, max_hold_s: float | None = feeds_mod._HOLD_MAX_S) -> str:
+    """Maintient le feed d'un symbole non recalculé ce cycle, et DIT ce qu'il a fait.
+
+    Le silence était le vrai défaut : une zone retirée par décision (mitigée, biais contraire) et un
+    symbole simplement muet (bougies STALE, marché fermé, OSError) produisaient le MÊME événement côté
+    EA — `ZONE_CANCEL_ABSENT` — sans rien dans le journal pour les distinguer. On ne journalise qu'au
+    CHANGEMENT d'issue (cycle de 5 min : sinon un marché fermé écrirait une ligne toutes les 5 min)."""
+    # max_hold_s=None → maintien NON borné (marché fermé) : `expiry=`, laissé intact, reste le garde-fou.
+    borne = float("inf") if max_hold_s is None else float(max_hold_s)
+    try:
+        issue = feeds_mod.hold_feed(settings.crypto_bridge_dir, symbol, reason, max_hold_s=borne)
+    except Exception as e:                           # noqa: BLE001 — un maintien ne doit JAMAIS casser le cycle
+        log.warning("maintien du feed %s impossible : %s", symbol, type(e).__name__)
+        return "erreur"
+    marque = f"{issue}:{reason}"
+    if _feed_hold_logged.get(symbol) != marque:
+        _feed_hold_logged[symbol] = marque
+        if issue == "maintenu":
+            log.info("feed MAINTENU %s (%s) : ordre(s) en attente préservé(s), rien de recalculé", symbol, reason)
+        elif issue == "borne":
+            log.warning("feed LÂCHÉ %s (%s) : maintien trop long → l'EA va annuler (aveugle trop longtemps)",
+                        symbol, reason)
+        elif issue == "vide":
+            log.debug("feed %s déjà vide (%s) : rien à maintenir", symbol, reason)
+    return issue
+
+
 async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: float) -> None:
     ins = get(symbol)
     if ins is None:
@@ -1037,6 +1065,11 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         for st in state.values():
             if st.get("symbol") == symbol:
                 st["last_seen_ts"] = now_ts
+        # ... et l'ORDRE déjà posé non plus (30/07). Sans ce maintien, le POI figé se PÉRIMAIT au bout
+        # de 15 min (ZoneFeedMaxAgeMinutes) et l'EA annulait le pending dès le premier tick au retour
+        # du marché : ZONE_CANCEL_ABSENT sans aucune cause réelle. Maintien NON borné ici — rien ne
+        # peut arriver marché fermé, et `expiry=` (intact) reste le vrai garde-fou de péremption.
+        _hold_and_log(symbol, "marche ferme", max_hold_s=None)
         return
     bar_health = {
         tf: bars_mod.file_status(
@@ -1054,11 +1087,17 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         for st in state.values():
             if st.get("symbol") == symbol:
                 st["last_seen_ts"] = now_ts
+        # Même doctrine pour l'ORDRE POSÉ (30/07) : cette sortie précoce n'appelle pas write_feeds,
+        # donc le POI se périmait et l'EA annulait. Ici le maintien est BORNÉ : marché ouvert mais
+        # nous sommes aveugles — au-delà de la borne, mieux vaut lâcher l'ordre que le tenir sans
+        # surveillance. C'est ce chemin qui a annulé STOXX50m/EURJPYm/NZDUSDm dans la nuit du 30/07.
+        _hold_and_log(symbol, f"bougies D1={bar_health['D1']['status']} H4={bar_health['H4']['status']}")
         return
     d1 = bars_mod.read_bars(settings.crypto_bridge_dir, symbol, "D1")
     h4 = bars_mod.read_bars(settings.crypto_bridge_dir, symbol, "H4")
     ltf = bars_mod.read_bars(settings.crypto_bridge_dir, symbol, "M15")
     if len(h4) < 10 or len(d1) < 6:
+        _hold_and_log(symbol, f"historique court (H4={len(h4)} D1={len(d1)})")
         return
     of_state = await _of_state_for(storage, symbol)
 
@@ -1164,6 +1203,7 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
         for st_ in state.values():
             if st_.get("symbol") == symbol:
                 st_["last_seen_ts"] = now_ts
+        _hold_and_log(symbol, "aucun horizon exploitable")   # ne rien décider ≠ annuler (30/07)
         return
     # Photo du biais de CE symbole : elle sert à expliquer, dans le message détaillé d'un AUTRE
     # symbole, pourquoi les instruments muets le sont (D1 en range / H4 contraire = veto).
@@ -1882,7 +1922,13 @@ async def main() -> None:
                 try:
                     await process_symbol(storage, sym, state, now)
                 except Exception as e:  # noqa: BLE001 — une erreur symbole ne tue pas la boucle
-                    log.warning("process %s: %s", sym, type(e).__name__)
+                    # Le MESSAGE, pas seulement le type (30/07) : le journal ne disait que « OSError »
+                    # et cachait « No space left on device » — disque à 97 %, 11 symboles tombés d'un
+                    # coup le 29/07 à 19h17. Un type d'exception seul ne permet aucun diagnostic.
+                    log.warning("process %s: %s: %s", sym, type(e).__name__, e)
+                    # Le symbole a échoué : ne PAS laisser son feed se périmer, sinon l'EA annule les
+                    # ordres en attente pour une panne technique (ZONE_CANCEL_ABSENT sans cause réelle).
+                    _hold_and_log(sym, f"echec du cycle ({type(e).__name__})")
         # RENDEZ-VOUS DES SIGNAUX D'ÉTUDE : APRÈS la passe de tous les symboles, pour que « les
         # meilleurs d'abord » se juge sur la photo complète du marché, pas symbole par symbole.
         try:

@@ -1,5 +1,48 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-07-30 (~03h15 UTC) : « LES ORDRES PLACÉS SONT ENCORE PARTIS » — cause trouvée, ce n'était
+> PAS la stratégie. C'était le DISQUE, puis un silence pris pour une annulation.**
+> *(548 tests verts · correctif déployé · aucun seuil de trading modifié)*
+>
+> - **1️⃣ LA CAUSE RACINE : le disque du VPS était plein à 97 % (3,1 Go libres sur 96).** Quand une
+>   écriture échoue faute de place, le cerveau abandonne le symbole en silence — journal constaté du
+>   29/07 à 19h17 : `process STOXX50m: OSError`, `process EURJPYm: OSError`, **11 symboles tombés d'un
+>   coup**. Libéré **+3,9 Go** sans rien supprimer d'irréversible (cache de build docker, 2 journaux de
+>   conteneurs obèses de 480 Mo et 102 Mo). *À noter honnêtement : la surveillance AVAIT alerté
+>   (`disk_warn` 22h40, `disk_crit` minuit). L'alerte a fonctionné ; personne n'avait relié ce message
+>   aux ordres qui disparaissaient.*
+>
+> - **2️⃣ LE VRAI DÉFAUT DE CONCEPTION : « je n'ai pas d'information fraîche » devenait
+>   silencieusement « annule l'ordre ».** `process_symbol` sort AVANT d'écrire le flux sur 5 chemins
+>   (marché fermé, bougies D1/H4 périmées, historique court, aucun horizon exploitable, exception). Le
+>   fichier `POI_<sym>.txt` restait alors figé, l'EA **périme** toute ligne de plus de 15 min
+>   (`ZoneFeedMaxAgeMinutes`) et annule le pending : `ZONE_CANCEL_ABSENT`, **sans aucune cause réelle**.
+>   C'est exactement le bug du 19/07 23h07 — déjà documenté dans `feeds.py` — revenu par une autre porte.
+>   **Mesuré : 138 `ZONE_CANCEL_ABSENT` sur ~707 poses (20 %)**, et ces derniers jours presque tous les
+>   ordres finissaient ainsi. Corrigé par `feeds.hold_feed()` : quand le cerveau ne peut pas recalculer,
+>   il **rafraîchit le seul champ `generated=`** — aucun plan inventé ni modifié.
+>   - **Les frontières sont testées** (7 tests) : `expiry=` reste intact, donc un setup réellement
+>     expiré meurt ; un flux **vide** n'est jamais ressuscité (une zone mitigée reste retirée) ; marché
+>     ouvert mais aveugle = maintien **borné à 90 min** puis on lâche (tenir un ordre que le cerveau ne
+>     surveille plus serait pire que l'annuler) ; marché fermé = non borné, `expiry` tranche.
+>   - Les protections DURES de l'EA sont intactes : `SL_CROSSED` et `WRONG_SIDE` continuent d'annuler à
+>     chaque tick. Le correctif ne neutralise que l'annulation **molle** par absence.
+>
+> - **3️⃣ LE JOURNAL MENTAIT PAR OMISSION.** L'erreur symbole n'écrivait que le *type* d'exception
+>   (`OSError`) et cachait le message (« No space left on device ») : diagnostic impossible. Le message
+>   est désormais journalisé, et chaque maintien de flux se dit (`feed MAINTENU`/`feed LÂCHÉ`) au
+>   changement d'état.
+>
+> - **⚠️ Ce que je n'ai PAS fait, volontairement.** (a) L'entrée à **−0,70 ATR** a raté STOXX50 de
+>   **0,62 point** : le prix est entré dans la zone (plus bas 6253,99), a rebondi de +26 points, et notre
+>   limite à 6253,37 n'a jamais été touchée. La zone avait RAISON, l'entrée était trop profonde — mais
+>   changer ce seuil sans le mesurer serait du surajustement. À mesurer, pas à bricoler. (b) Le disque
+>   reste à 93 % : les gros postes restants appartiennent à **d'autres projets** (modèles whishper
+>   7,9 Go, banc de backtest 6,7 Go, un volume MT5 orphelin de 3,7 Go). Je ne supprime pas ce que je
+>   n'ai pas créé sans ton accord. (c) Reconstruction de l'image à faire au calme (charge 13, et j'avais
+>   vidé le cache de build) : le correctif est déployé à chaud, **il survit aux redémarrages** (vérifié),
+>   et `/opt/orderflow` est déjà à jour pour la prochaine reconstruction.
+
 > **>>> 2026-07-29 (~22h50 UTC) : « FAUT TOUT RÉPARER » — les 3 défauts du soir sont réparés.**
 > *(541 tests verts, 0 échec · aucun code de trading modifié · 0 ordre touché)*
 >
