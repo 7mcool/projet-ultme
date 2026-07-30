@@ -1,0 +1,15 @@
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# /etc/cron.d/mt5-update-watch — ajoute le 2026-07-30.
+#
+# POURQUOI : MT5 se met a jour SEUL et redemarre le terminal pour l'appliquer, sans rien demander.
+# Constate ce jour : build 6061 telechargee le 25/07 a 16h55, terminal relance a 19h35:54 — et RIEN
+# ne le disait. Le conteneur, lui, n'avait pas bouge (RestartCount=0), donc aucun indicateur existant
+# ne pouvait le reveler. Pendant la coupure (~1-2 min) il n'y a plus de bougies ni d'ACCT.txt : avant
+# le correctif du 30/07 (feeds.hold_feed), le flux POI se perimait et l'EA annulait TOUS les ordres en
+# attente. Le maintien de flux couvre cette fenetre, mais une mise a jour reste un evenement qu'on veut
+# SAVOIR — et de preference CHOISIR (redemarrer marche ferme plutot que le subir en pleine session).
+#
+# Le script n'ecrit rien d'autre qu'une ligne de bilan et ne redemarre JAMAIS rien.
+# Horaire (les mises a jour sont rares), a :23 pour ne croiser aucun autre cron.
+23 * * * * root /opt/mt5-monitor/cron_notify.sh mt5_update_watch.sh /bin/bash /opt/mt5-monitor/mt5_update_watch.sh >> /var/log/mt5-update-watch.log 2>&1

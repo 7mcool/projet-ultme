@@ -33,6 +33,26 @@
 >   est désormais journalisé, et chaque maintien de flux se dit (`feed MAINTENU`/`feed LÂCHÉ`) au
 >   changement d'état.
 >
+> - **5️⃣ LES MISES À JOUR MT5 ÉTAIENT UN ANGLE MORT — désormais surveillées.** MT5 se met à jour
+>   **seul** et **redémarre le terminal** pour l'appliquer, sans rien demander. Constaté : build
+>   **6061** annoncée le 25/07 à 16h55, `terminal64.exe` remplacé à 19h35:50, terminal relancé à
+>   19h35:54 — et **rien ne le disait**. Le conteneur, lui, n'avait pas bougé (`RestartCount=0`) : aucun
+>   indicateur existant ne pouvait le révéler. Pendant la coupure (~1-2 min) il n'y a plus de bougies ni
+>   d'ACCT.txt — c'est-à-dire **exactement le scénario du défaut n°2**, qui annulait tous les ordres en
+>   attente. Le maintien de flux couvre maintenant cette fenêtre. Ajouté : `mt5_update_watch.sh` (cron
+>   horaire) qui dit *« mise à jour EN ATTENTE »* et *« MT5 est passé de la build X à Y »*. **Il ne
+>   redémarre jamais rien** — un redémarrage se choisit, marché fermé.
+>   - **⚠️ CORRECTION D'UNE ERREUR QUE J'AI FAITE.** J'ai d'abord annoncé « mise à jour en attente, pas
+>     encore appliquée » : **c'était faux.** J'avais comparé la date du binaire au démarrage du
+>     *conteneur* (24/07) au lieu du *processus terminal* (25/07 19h35:54). La build 6061 **tourne déjà**
+>     — MT5 l'a confirmé lui-même : `MetaTrader 5 x64 build 6061 started`. Pire, ma première version du
+>     script donnait la bonne réponse **par hasard** (`/proc/<pid>` ne donne pas la date de démarrage :
+>     il renvoyait la date du jour). Réécrit sur la seule source fiable : ce que MT5 **déclare** dans ses
+>     journaux. Deux pièges payés comptant et désormais documentés dans le script : les journaux MT5 sont
+>     en **UTF-16LE** (un `grep` direct ne trouve rien — faux négatif silencieux) et leur chemin contient
+>     des **espaces** (une boucle `for` sur `ls` renvoie du vide). Les 5 cas sont testés, dont « dossier
+>     absent » et « journal illisible » → le script **se tait** au lieu de crier une fausse alerte.
+>
 > - **⚠️ Ce que je n'ai PAS fait, volontairement.** (a) L'entrée à **−0,70 ATR** a raté STOXX50 de
 >   **0,62 point** : le prix est entré dans la zone (plus bas 6253,99), a rebondi de +26 points, et notre
 >   limite à 6253,37 n'a jamais été touchée. La zone avait RAISON, l'entrée était trop profonde — mais
