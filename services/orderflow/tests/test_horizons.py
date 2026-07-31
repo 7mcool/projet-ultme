@@ -21,7 +21,11 @@ from tests._bars import UPTREND_OB, mkbar
 def test_reglages_par_horizon_se_lisent():
     s = Settings()
     assert s.horizon_list == ["H4", "H1", "M15"]
-    assert s.horizon_risk_mult == {"H4": 1.0, "H1": 0.6, "M15": 0.4}
+    # 31/07 : sizing ÉGAL sur les trois horizons (charte « ÉGAL pour tous les setups »). Les valeurs
+    # 0.6/0.4 étaient des bornes de prudence NON mesurées ; elles faisaient peser un trade M15 autant
+    # en R mais un tiers en argent, ce qui rendait le bilan en dollars illisible. Le mécanisme de
+    # multiplicateur, lui, reste en place et testé ci-dessous — seule la valeur change.
+    assert s.horizon_risk_mult == {"H4": 1.0, "H1": 1.0, "M15": 1.0}
     assert s.horizon_max_positions == {"H4": 4, "H1": 3, "M15": 2}
 
 
@@ -222,10 +226,13 @@ def test_les_trois_horizons_tournent_quand_les_bougies_sont_la(tmp_path, monkeyp
 
     zone = {row["tf"]: row for row in storage.setups if row["tag"] != "V1_CHOCH_SHADOW"}
     assert {"H4", "H1", "M15"} <= set(zone)
-    # RISQUE PROPORTIONNÉ : plein en swing, réduit sur les flux courts.
+    # RISQUE ÉGAL SUR LES TROIS HORIZONS (31/07, charte « sizing ÉGAL pour tous les setups »).
+    # Avant : 1.0 / 0.6 / 0.4 — des bornes de prudence NON mesurées. Mesuré sur 81 trades réels, elles
+    # produisaient H4 0.494 %, H1 0.294 %, M15 0.180 % : 67 trades sur 81 sous la fourchette 0.5-1 %
+    # de la charte, et un R qui ne parlait plus la même langue que les dollars.
     assert zone["H4"]["risk_pct"] == 1.0
-    assert zone["H1"]["risk_pct"] == 0.6
-    assert zone["M15"]["risk_pct"] == 0.4
+    assert zone["H1"]["risk_pct"] == 1.0
+    assert zone["M15"]["risk_pct"] == 1.0
 
 
 def test_plafond_horizon_compte_les_positions_pas_les_signaux(tmp_path, monkeypatch):

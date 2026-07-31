@@ -158,8 +158,19 @@ class Settings(BaseSettings):
     # SEUIL IA (contrat L4, 20/07) : l'avis DeepSeek n'est demandé QUE si score100 >= min_score OU
     # stars >= min_stars. Avant : min_stars=0 → ~25 appels/jour sans valeur (l'IA commentait des
     # signaux standards que personne n'étudie). L'IA reste SHADOW : elle ne décide toujours rien.
-    strategy_ai_min_stars: int = 4             # 4⭐ = rareté réelle (0 = tout appeler, ancien défaut)
-    strategy_ai_min_score: int = 75            # OU score de confluence >= 75/100
+    # 31/07 — APPEL PAR SETUP DÉSACTIVÉ (seuils volontairement inatteignables ; 0/0 = tout appeler).
+    # Trois raisons, dans cet ordre :
+    #  1. INJUGEABLE : 53 verdicts écrits sur 1598 setups (3.3 %). À ce taux on ne peut ni la défendre
+    #     ni la condamner — on paie pour une chose qu'on ne mesure pas.
+    #  2. LA PORTE ELLE-MÊME EST CASSÉE : elle s'ouvre sur `stars >= 4`, or l'utilisateur a fait retirer
+    #     les étoiles le 23/07 précisément parce qu'elles trient mal (les 4-5⭐ étaient les pires).
+    #     On sélectionnait donc les setups à commenter avec un critère mesuré à l'envers.
+    #  3. AUCUN PAYOFF : la charte exclut déjà l'IA de la décision d'entrée (filtrage mesuré NUL,
+    #     AUC≈0.50). Même jugée bonne, elle ne pourrait rien décider. Le SEUL rôle IA défendable —
+    #     le sizing 1×/jour (cron ai_pairs.sh) — est ailleurs et reste ACTIF, intact.
+    # Remettre 4 / 75 (ou 0 / 0) suffit à la rallumer si un jour on veut la juger pour de bon.
+    strategy_ai_min_stars: int = 999           # 999 = jamais (désactivé). 4 = ancien seuil « rareté »
+    strategy_ai_min_score: int = 101           # 101 = jamais (le score est borné à 100). 75 = ancien seuil
     strategy_ai_pro_stars: int = 4             # dès 4⭐ → DeepSeek PRO (reasoner) = analyse PROFONDE À FOND (pas un commentaire creux)
     strategy_dedup_daily: bool = False         # OBSOLÈTE (remplacé par le cycle de vie ci-dessous) ; laissé pour compat
     # --- CYCLE DE VIE des signaux d'étude : 1 setup = 1 opportunité (NOUVEAU→MAJ→CLÔTURÉ), jamais répétée ---
@@ -264,7 +275,17 @@ class Settings(BaseSettings):
     # rendrait la mesure du swing illisible. Les valeurs ci-dessous ne sont PAS mesurées — ce sont
     # des bornes de prudence assumées, à réviser quand chaque horizon aura son propre n>=30.
     strategy_horizons: str = "H4,H1,M15"                       # horizons exécutés (ordre = priorité)
-    strategy_horizon_risk_mult: str = "H4:1.0,H1:0.6,M15:0.4"  # multiplicateur du risque par horizon
+    # 31/07 — REMIS À 1.0 PARTOUT. La charte dit « sizing = risque$/distance (0.5–1 %), ÉGAL pour tous
+    # les setups » ; ce n'était pas le cas. Mesuré sur les 81 trades réels : H4 0.494 %, H1 0.294 %,
+    # M15 0.180 % — soit exactement les multiplicateurs ci-dessus. Conséquence : 67 trades sur 81 sous
+    # la fourchette de la charte, 0 au-dessus, et surtout le R et les dollars ne parlaient plus de la
+    # même chose (un trade M15 pesait autant en R mais un tiers en argent), ce qui rendait le bilan en
+    # dollars illisible. Les bornes étaient explicitement provisoires « à réviser quand chaque horizon
+    # aura son propre n>=30 » : on y est (H1 n=72, M15 n=342 setups résolus).
+    # CE QUE ÇA NE FAIT PAS : ça ne change RIEN à l'espérance en R. Ça aligne seulement l'argent sur la
+    # mesure — donc les gains ET les pertes en dollars grossissent à la même vitesse. Les plafonds par
+    # horizon, le cluster, le −2 %/jour et les 3 pertes → pause restent en place et non modifiés.
+    strategy_horizon_risk_mult: str = "H4:1.0,H1:1.0,M15:1.0"  # multiplicateur du risque par horizon
     strategy_horizon_max_positions: str = "H4:4,H1:3,M15:2"    # plafond de signaux suivis par horizon
 
     # --- Cluster / exposition agrégée (garde-fou compte ; défaut = observation seule, décision user 14/07) ---
