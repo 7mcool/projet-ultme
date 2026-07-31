@@ -212,7 +212,20 @@ class Settings(BaseSettings):
     # NON_ENSEIGNÉ (aucune source dans les cours). Par défaut il passe en SHADOW : il reste bâti,
     # persisté et résolu (mesure intacte) mais N'EST PLUS PUBLIÉ au feed → aucun ordre STOP live,
     # uniquement des limites (fidèle aux cours). True le remettrait live (à décider sur mesure).
-    strategy_scenario_b_enforce: bool = False
+    #
+    # 31/07 — REMIS EN LIVE, décision explicite de l'utilisateur (« remets tout ce qui marche même si
+    # ça ne respecte pas les cours »). Ce que la MESURE disait au moment de la décision (moteur vivant,
+    # setups résolus, scénario B contre scénario A sur la MÊME zone) :
+    #     M15 : 58.6 % (n=191) contre 49.4 % (n=342)
+    #     H1  : 57.8 % (n=45)  contre 55.6 % (n=72)
+    #     H4  : 66.7 % (n=24)  contre 46.9 % (n=32)   →  +48 R (B) contre +2 R (A)
+    # C'est la CONSTANCE sur les trois horizons qui rend le signal crédible ; H4 seul (n=24) ne
+    # prouverait rien. Objectif FIXE à 1R → le seuil de rentabilité est 50 % de réussite.
+    # CE QUE ÇA NE DIT PAS : B reste NON ENSEIGNÉ, et une mesure shadow n'est pas une preuve
+    # d'exécution réelle (le réel plafonne à 44.3 % sur 79 trades). Le jumelage A↔B (champ `twin`)
+    # interdit de porter les deux plans d'une même zone à la fois : l'exposition par zone n'augmente
+    # donc PAS. Réversible à tout instant (repasser False).
+    strategy_scenario_b_enforce: bool = True
 
     # --- TROIS HORIZONS EXÉCUTÉS (décision utilisateur 20/07, cadrée par les cours) ---
     # Un même symbole est cartographié sur TROIS unités de temps : H4 = swing (existant),
