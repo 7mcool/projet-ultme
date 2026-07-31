@@ -62,6 +62,15 @@ _news_hold: dict[str, tuple[float, str]] = {}   # symbole → (fin de fenêtre n
 _news_hold_logged: set[str] = set()   # symboles dont le maintien news est déjà journalisé (1 ligne/fenêtre)
 _feed_hold_logged: dict[str, str] = {}   # symbole → dernière issue de maintien journalisée (1 ligne/changement)
 _drop_logged: dict[str, str] = {}         # zone_id → dernière raison de retrait journalisée (1 ligne/changement)
+# PLANS MORTS DÉFINITIVEMENT (31/07). `plan_already_dead` est recalculé à CHAQUE cycle depuis le prix
+# courant : le prix touche le stop → le plan est écarté ; le prix revient → il se RÉARME et l'EA repose
+# l'ordre. Or le cycle de vie, lui, a déjà CLÔTURÉ le signal (« invalidé ») — définitivement. Résultat
+# mesuré : 749 setups clôturés « invalidated » alors que leur zone continuait de poser des ordres, et
+# des trades qui se remplissent des heures plus tard sur un plan officiellement mort, hors de toute
+# mesure (US500m 30/07 : clôturé 04h41, reposé 05h16 et 07h18, REMPLI 09h14).
+# Les cours tranchent dans le même sens : si le prix a traversé le stop structurel, la structure est
+# invalidée — on ne rejoue pas la même idée. La mort devient donc DÉFINITIVE et persistante.
+_plans_morts: dict[str, float] = {}   # zone_id → instant de la mort (purge à l'expiration de zone)
 # MÉMOIRE PAR INSTRUMENT (anti revenge-trade) : symbole → {"last_loss_ts", "streak", "last_event"}.
 # Jusqu'ici le système n'avait AUCUNE mémoire par actif — seul un compteur global (zstreak, côté EA)
 # existait — donc un actif stoppé pouvait être rejoué dans la minute (USDCHFm, 21/07).
@@ -140,6 +149,25 @@ def _load_placed(path: str) -> set[str]:
             return set(d) if isinstance(d, list) else set()
     except (OSError, ValueError):
         return set()
+
+
+def _load_morts(path: str) -> dict[str, float]:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            d = json.load(f)
+            return {str(k): float(v) for k, v in d.items()} if isinstance(d, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _save_morts(path: str, morts: dict[str, float]) -> None:
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(morts, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 def _save_placed(path: str, placed: set[str]) -> None:
@@ -1463,12 +1491,19 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     # 6 poses/annulations en 5 minutes sur la MÊME cassure. Le même test protège déjà les messages
     # (lifecycle.plan_already_dead) ; il manquait ici, à l'autre bout de la chaîne.
     # Le setup n'est PAS supprimé : il reste dans poi_setups, donc cartographié, persisté et mesuré.
-    dead = [s for s in armable if lifecycle_mod.plan_already_dead(s, cur_px)]
+    dead = [s for s in armable
+            if s.zone_id in _plans_morts or lifecycle_mod.plan_already_dead(s, cur_px)]
     if dead:
+        nouveaux = 0
         for s in dead:
-            s.meta["feed_skip"] = "PLAN_DEJA_MORT"
-        log.info("feed : %d plan(s) écarté(s) sur %s (stop déjà franchi, prix=%s)",
-                 len(dead), symbol, cur_px)
+            deja = s.zone_id in _plans_morts
+            s.meta["feed_skip"] = "PLAN_MORT_DEFINITIF" if deja else "PLAN_DEJA_MORT"
+            if not deja:
+                _plans_morts[s.zone_id] = now_ts     # la mort est DÉFINITIVE : plus de réarmement
+                nouveaux += 1
+        if nouveaux:
+            log.info("feed : %d plan(s) MORT(S) DÉFINITIVEMENT sur %s (stop franchi, prix=%s) — "
+                     "ils ne se réarmeront plus", nouveaux, symbol, cur_px)
     # PAUSE APRÈS PERTE (anti revenge-trade, par instrument) : même endroit, même philosophie que
     # PLAN_DEJA_MORT — on retient la POSE, on ne supprime rien. Les autres actifs ne sont pas touchés.
     # SHADOW = mesuré mais NON publié au feed (aucun ordre live). Deux sources (décisions user 23/07) :
@@ -1478,15 +1513,23 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
     # setups` plus bas les insère pareil) ; seule la POSE d'un ordre est retenue. Réversible par config.
     shadow_syms = {x.strip() for x in settings.strategy_shadow_symbols.replace(";", ",").split(",") if x.strip()}
     shadow_horizons = {x.strip().lower() for x in settings.strategy_shadow_horizons.replace(";", ",").split(",") if x.strip()}
+    # 31/07 — LISTE SÉPARÉE POUR LE SCÉNARIO B. Le 23/07, retirer M15 du live visait le scénario A
+    # (mesuré faible). Mais le filtre s'appliquait aux DEUX scénarios : il éteignait donc aussi
+    # M15|B, qui est le PREMIER gisement mesuré du système (+34R sur 211, 57.8 % de réussite, contre
+    # -6R sur 365 pour M15|A). Punir B pour les résultats de A n'a aucun sens : ce sont deux plans
+    # différents sur la même zone. Les deux listes sont désormais indépendantes.
+    shadow_horizons_b = {x.strip().lower() for x in
+                         getattr(settings, "strategy_shadow_horizons_b", "").replace(";", ",").split(",") if x.strip()}
     shadow_off = []
     for s in armable:
         why = ""
-        if not settings.strategy_scenario_b_enforce and str((s.meta or {}).get("scenario") or "").upper() == "B":
+        est_b = str((s.meta or {}).get("scenario") or "").upper() == "B"
+        if not settings.strategy_scenario_b_enforce and est_b:
             why = "SHADOW_SCENARIO_B"
         elif s.symbol in shadow_syms:
             why = "SHADOW_SYMBOL"
-        elif str((s.meta or {}).get("horizon") or "").lower() in shadow_horizons:
-            why = "SHADOW_HORIZON"          # 23/07 : M15 intraday retiré du live (mesuré faible), gardé en shadow
+        elif str((s.meta or {}).get("horizon") or "").lower() in (shadow_horizons_b if est_b else shadow_horizons):
+            why = "SHADOW_HORIZON"          # 23/07 : M15 intraday retiré du live pour A (mesuré faible)
         if why:
             s.meta["feed_skip"] = why
             shadow_off.append(s)
@@ -1932,6 +1975,7 @@ async def main() -> None:
     cursor_path = os.path.join(bd, "ev_cursor.json")
     pending_path = os.path.join(bd, "signal_pending.json")
     loss_pause_path = os.path.join(bd, "loss_pause.json")
+    morts_path = os.path.join(bd, "plans_morts.json")
     state = lifecycle_mod.load(state_path)
     notify_mod.start_worker()                            # UNE file d'envoi : ordre d'arrivée garanti
     _placed_notified.update(_load_placed(placed_path))   # PERSISTÉ → pas de « ORDRE PLACÉ » en double au redémarrage
@@ -1943,6 +1987,7 @@ async def main() -> None:
     # Une pause après perte doit SURVIVRE au redémarrage : c'est justement après un incident qu'on
     # relance le cerveau, et c'est le moment où le revenge-trade coûte le plus cher.
     _loss_pause.update(_load_loss_pause(loss_pause_path))
+    _plans_morts.update(_load_morts(morts_path))
     _signals_index.update(signals_index_mod.load_index(bd))  # les boutons envoyés avant un redémarrage restent cliquables
     # DURÉE D'INDISPONIBILITÉ = temps écoulé depuis la dernière sauvegarde de l'état. C'est la seule
     # mesure honnête de « combien de temps le cerveau a été absent ». On la répercute sur les suivis
@@ -2055,7 +2100,12 @@ async def main() -> None:
         _save_cache(cache_path, _setup_cache)          # #1 : anti-churn survit au redémarrage
         _save_int(cursor_path, ev_cursor)              # #4 : curseur ZONE_EVENTS persisté
         lifecycle_mod.save(pending_path, _pending_signals)   # signaux qui attendent leur rendez-vous
-        _save_loss_pause(loss_pause_path, _loss_pause)       # pause par instrument : survit au redémarrage
+        _save_loss_pause(loss_pause_path, _loss_pause)
+        # purge des plans morts au-dela de la duree de vie d'une zone (borne la taille du fichier)
+        _limite = now - max(1, settings.strategy_zone_expiry_hours) * 3600
+        for _z in [z for z, ts in _plans_morts.items() if ts < _limite]:
+            _plans_morts.pop(_z, None)
+        _save_morts(morts_path, _plans_morts)       # pause par instrument : survit au redémarrage
         if do_refresh:
             last_refresh = now
             try:

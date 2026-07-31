@@ -72,7 +72,16 @@ class Settings(BaseSettings):
     # plus FAIBLE (mesuré avg -0.028R sur 289 setups vs H1 +0.128R) et le plus bruyant, et le boulet du
     # backtest (-3000R scalp/sweep M15). On le mesure encore mais on ne pose plus d'ordre live dessus.
     # Valeurs = labels d'horizon (meta['horizon']) : intraday=M15, day=H1, swing=H4. Vider = tous live.
+    # 31/07 : cette liste ne vaut plus que pour le scénario A (limite). Mesure à cette date, moteur
+    # vivant, issues tranchées : A sur M15 = -6.05R sur 365 (49.0 % WR) → reste en shadow, confirmé
+    # perdant. B sur M15 = +34.47R sur 211 (57.8 % WR) → c'est le premier gisement du système, il
+    # n'avait aucune raison d'être puni pour l'horizon de A. D'où la liste séparée ci-dessous.
     strategy_shadow_horizons: str = "intraday"
+    # 31/07 — HORIZONS en shadow POUR LE SCÉNARIO B uniquement. Vide = B live sur les trois horizons.
+    # Pourquoi vide : B est mesuré positif sur les TROIS (H4 +8.00R/24, H1 +7.00R/47, M15 +34.47R/211),
+    # signe constant, donc aucun horizon à retirer. Séparer les deux listes évite le défaut du 23/07,
+    # où retirer M15 (juste pour A) éteignait aussi le meilleur flux mesuré du système.
+    strategy_shadow_horizons_b: str = ""
     strategy_loop_seconds: int = 5             # ré-arme rapide (crypto order flow)
     strategy_refresh_seconds: int = 300        # recartographie zones/biais (clôture H4/D1)
     strategy_zone_expiry_hours: int = 48
@@ -124,7 +133,14 @@ class Settings(BaseSettings):
     # confirm_score < 0.5 => -7R (perdant) ; >= 0.5 => +6R (gagnant, edge porté par CHoCH 0.85 / sweep 0.5 /
     # rejet de corps franc). Corrige la porte P1 relâchée (le code armait sur une mèche molle). 0.0 = OFF
     # (ancien comportement). Réversible ; la zone reste CARTOGRAPHIÉE et MESURÉE même non armée (shadow).
-    strategy_confirm_min_score: float = 0.5
+    #
+    # 31/07 — REMIS À 0.0 (observation seule). La porte a été RE-MESURÉE sur la base élargie et elle ne
+    # trie RIEN — elle trie même à l'envers : les setups qu'elle REJETTE font 59.8 % (n=82) contre
+    # 55.4 % (n=323) pour ceux qu'elle garde. La mesure du 23/07 (-7R contre +6R sur 361 setups) ne
+    # s'est pas reproduite en élargissant l'échantillon : c'était du bruit, pas un seuil. Règle d'or de
+    # la charte — une porte DURE ne se garde pas sans apport mesuré. Le score reste calculé, journalisé
+    # et mesurable : on peut la remettre le jour où un seuil sépare vraiment.
+    strategy_confirm_min_score: float = 0.0
 
     strategy_sl_variable_enabled: bool = False           # True = SL piloté par la zone (pas 1.0 ATR fixe)
     strategy_sl_zone_mult: float = 2.0                   # coefficient multiplicateur largeur de zone
@@ -225,7 +241,20 @@ class Settings(BaseSettings):
     # d'exécution réelle (le réel plafonne à 44.3 % sur 79 trades). Le jumelage A↔B (champ `twin`)
     # interdit de porter les deux plans d'une même zone à la fois : l'exposition par zone n'augmente
     # donc PAS. Réversible à tout instant (repasser False).
-    strategy_scenario_b_enforce: bool = True
+    #
+    # 31/07, QUELQUES HEURES PLUS TARD — REMIS EN SHADOW. La contre-épreuve adversariale a DÉTRUIT la
+    # justification ci-dessus : l'avantage de B est un ARTEFACT DE SÉLECTION, pas un edge.
+    #   • B se remplit à 68.7 %, A à 41.1 % → ce ne sont pas deux versions du même trade, ce sont deux
+    #     POPULATIONS différentes. Les comparer globalement n'a aucun sens.
+    #   • Sur les 165 zones où LES DEUX se remplissent (seule comparaison honnête), A gagne 64.8 %
+    #     contre B 47.9 % (A gagne seul 35 fois, B gagne seul 7 fois).
+    #   • Et cette inversion tombe à son tour : A se remplit AVANT B, donc A est déjà à ~45 % du chemin
+    #     vers sa cible quand B entre. Aucun des deux sens n'est fiable.
+    # B n'est donc ni prouvé gagnant ni prouvé perdant. Règle d'or : pas de porte dure sans apport
+    # mesuré → retour en shadow, où il continue d'être bâti, persisté et résolu. Ce commentaire reste
+    # pour qu'on ne refasse pas le raisonnement faux : « B bat A » sur des taux bruts est une COMPARAISON
+    # DE POPULATIONS À TAUX DE REMPLISSAGE DIFFÉRENTS, jamais une preuve.
+    strategy_scenario_b_enforce: bool = False
 
     # --- TROIS HORIZONS EXÉCUTÉS (décision utilisateur 20/07, cadrée par les cours) ---
     # Un même symbole est cartographié sur TROIS unités de temps : H4 = swing (existant),
