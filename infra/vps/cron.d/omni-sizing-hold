@@ -1,0 +1,14 @@
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# /etc/cron.d/omni-sizing-hold — ajoute le 2026-07-31.
+#
+# Leve tout GEL TEMPORAIRE de reglage au changement de journee (00:05 UTC, juste apres la remise a
+# zero des compteurs journaliers du courtier). Sans gel en place, le script sort en silence : il ne
+# fait donc AUCUN bruit les jours normaux, et sert de FILET permanent — un gel pose « juste pour
+# aujourd'hui » et oublie est leve tout seul, jamais laisse en place des semaines.
+#
+# Origine : le 31/07, le sizing egal a ete deploye alors que la journee etait a -1.67 % pour un
+# plafond a -2 %. Le plafond bloque les NOUVEAUX ordres mais n'empeche pas le trade en cours de le
+# depasser : une perte a 1 % aurait fait finir la journee vers -2.7 %. D'ou un gel de fin de journee,
+# et la correction qui reprend sur une journee neuve.
+5 0 * * * root /opt/mt5-monitor/cron_notify.sh sizing_hold_release.sh /bin/bash /opt/mt5-monitor/sizing_hold_release.sh >> /var/log/mt5-sizing-hold.log 2>&1
