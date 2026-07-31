@@ -644,9 +644,23 @@ def _zone_events_end(bridge_dir: str) -> int:
     return len(lines) - (1 if (txt and not txt.endswith(("\n", "\r"))) else 0)
 
 
+# CHIFFRES DE LA DERNIÈRE DÉCISION DE PORTE — pure observation, ne décide RIEN.
+# POURQUOI (31/07) : du 26/07 23h au 29/07 01h, BLOCK_CLUSTER a refusé 450 setups d'affilée,
+# 100 % de la production pendant ~50 heures, alors que le compte ne portait que 3 trades. Personne
+# n'a pu dire si le plafond était réellement atteint ou si un compteur était resté figé : la VALEUR
+# de zpos/zpending au moment du refus n'était journalisée NULLE PART. On ne gardait que le verdict,
+# jamais ce qui l'avait produit — un blocage devenait indiscernable d'une panne.
+# Ces chiffres partent dans meta['guard_ctx'] → colonne `shadow` (jsonb), donc interrogeables après
+# coup. Aucune porte ne les lit : les ajouter ne peut RIEN changer au comportement.
+_last_block_ctx: dict = {}
+
+
 def _block_reason(bridge_dir: str) -> str:
     """Double-garde côté Python (le feed porte block=<raison>, l'EA annule/skip les pending).
-    Source UNIQUE des portes compte (zone) = risk_guards.evaluate_zone : loss/target/streak + cluster/exposition."""
+    Source UNIQUE des portes compte (zone) = risk_guards.evaluate_zone : loss/target/streak + cluster/exposition.
+
+    Renseigne au passage `_last_block_ctx` (observation seule) : les compteurs qui ONT servi à
+    trancher, pour qu'un refus puisse être expliqué après coup au lieu d'être cru sur parole."""
     # Le feed exigé reste fail-closed même si le seuil est désactivé.
     require_feed = settings.strategy_news_require_feed
     if settings.strategy_news_kill_below > 0 or require_feed:
@@ -692,11 +706,21 @@ def _block_reason(bridge_dir: str) -> str:
         aggregate_r = _num("zcommitted")
     if aggregate_r is None:
         aggregate_r = _num("zrisk") or 0.0
+    cluster_cap = int(_brain_overrides().get(
+        "strategy_cluster_max_positions", settings.strategy_cluster_max_positions))
+    # Les ordres en attente réservent déjà du risque : ils comptent dans la capacité.
+    open_positions = int((_num("zpos") or 0) + (_num("zpending") or 0))
+    _last_block_ctx.clear()
+    _last_block_ctx.update({
+        "zpos": _num("zpos"), "zpending": _num("zpending"), "open_positions": open_positions,
+        "cluster_cap": cluster_cap, "aggregate_r": aggregate_r,
+        "zday_loss": _num("zday_loss"), "zday_profit": _num("zday_profit"), "zstreak": zstreak,
+        "acct_ts": acct.get("ts") or acct.get("generated") or "",
+    })
     blocked, reason = risk_guards_mod.evaluate_zone(
         _num("zday_loss"), _num("zday_profit"),
         int(zstreak) if zstreak is not None else None,
-        # Les ordres en attente réservent déjà du risque : ils comptent dans la capacité.
-        open_positions=int((_num("zpos") or 0) + (_num("zpending") or 0)),
+        open_positions=open_positions,
         aggregate_r=aggregate_r,
         daily_stop_pct=DAILY_LOSS_STOP,
         # OBJECTIF JOURNALIER pilotable à CHAUD (BRAIN_OVERRIDES.json) : permet de le désactiver
@@ -704,8 +728,7 @@ def _block_reason(bridge_dir: str) -> str:
         # en retirant la clé. Défaut = DAILY_TARGET_HALT (1%). Mesuré : monter au-dessus de 1% EMPIRE.
         daily_target_pct=float(_brain_overrides().get("strategy_daily_target_pct", DAILY_TARGET_HALT)),
         loss_streak_max=LOSS_STREAK_MAX,
-        cluster_max_positions=int(_brain_overrides().get(
-            "strategy_cluster_max_positions", settings.strategy_cluster_max_positions)),
+        cluster_max_positions=cluster_cap,
         max_aggregate_r=float(_brain_overrides().get(
             "strategy_max_aggregate_r", settings.strategy_max_aggregate_r)))
     return reason if blocked else ""
@@ -1397,6 +1420,11 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
             # visible dans les deux cas : rien n'est caché, seule la conséquence change.
             hard, soft = risk_guards_mod.split_block(block_reason, s.guard_reason)
             s.meta["guard_reason"] = s.guard_reason
+            # Un refus doit pouvoir s'EXPLIQUER après coup, pas seulement s'affirmer : on joint les
+            # compteurs qui ont tranché (cf. _last_block_ctx). Sans ça, les 50 h de BLOCK_CLUSTER du
+            # 26-29/07 sont restées indécidables — plafond réellement atteint, ou compteur figé ?
+            if s.guard_reason and _last_block_ctx:
+                s.meta["guard_ctx"] = dict(_last_block_ctx)
             s.meta["block_hard"] = hard
             s.meta["block_soft"] = soft
             s.meta["bar_health"] = bar_health
