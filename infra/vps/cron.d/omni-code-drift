@@ -1,0 +1,10 @@
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# /etc/cron.d/omni-code-drift — ajoute le 2026-07-31.
+#
+# Crie si le cerveau perd les correctifs deployes a chaud (docker cp). Un `docker restart` les
+# conserve ; un `docker compose up` les efface EN SILENCE, et le systeme repartirait avec les bugs
+# des 30-31/07 sans que rien ne le signale : conteneur healthy, ordres qui se posent, et des semaines
+# pour comprendre. Un retour en arriere silencieux est pire qu'une panne franche.
+# Le script ne repare rien -- il DIT. La vraie solution reste la reconstruction de l'image au calme.
+41 * * * * root /opt/mt5-monitor/cron_notify.sh code_drift_watch.sh /bin/bash /opt/mt5-monitor/code_drift_watch.sh >> /var/log/mt5-code-drift.log 2>&1
