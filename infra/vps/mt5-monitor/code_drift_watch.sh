@@ -49,11 +49,10 @@ try:
     # 31/07 : un plan dont le stop etait franchi se rearmait et retradait hors mesure (749 setups).
     if not hasattr(runner, "_plans_morts"):
         manquants.append("runner._plans_morts (plans morts qui se rearment)")
-    # 31/07 : decisions prises apres contre-epreuve adversariale.
-    if s.strategy_scenario_b_enforce:
-        manquants.append("scenario B repasse en LIVE (doit rester en shadow)")
-    if float(s.strategy_confirm_min_score) > 0:
-        manquants.append("porte confirm_min_score reactivee (mesuree a l'envers)")
+    # PAS de controle sur les VALEURS de reglage (scenario B, seuils...) : ce sont des DECISIONS,
+    # elles changent legitimement, et les figer ici transformerait chaque decision de l'utilisateur en
+    # fausse alerte horaire. Ce controle ne surveille que la presence du CODE -- un correctif qui
+    # disparait est toujours une regression, jamais une decision.
 except Exception as e:                       # le cerveau ne s'importe meme pas : c'est pire
     manquants.append(f"import du cerveau impossible: {type(e).__name__}")
 # SENTINELLE : on imprime TOUJOURS. "OK" = controle fait, rien a signaler. Vide = controle NON
