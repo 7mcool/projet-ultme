@@ -32,6 +32,7 @@ import time
 from .config import settings
 
 FILENAME = "GATE_VERDICTS.json"
+HEALTH_FILENAME = "STRATEGY_HEALTH.txt"
 FLAG_FILENAME = "GATE_NOW.flag"
 
 # Seuil par défaut si le fichier ne le dit pas — la même valeur que le défaut du cerveau.
@@ -78,6 +79,10 @@ _NO_VERDICT = ("Le juge n'a pas encore rendu de verdict — il tourne chaque mat
 def path() -> str:
     """`<mt5_files_dir>/GATE_VERDICTS.json` — volume monté en LECTURE SEULE."""
     return os.path.join(settings.mt5_files_dir, FILENAME)
+
+
+def health_path() -> str:
+    return os.path.join(settings.mt5_files_dir, HEALTH_FILENAME)
 
 
 def flag_path() -> str:
@@ -160,6 +165,25 @@ def load() -> dict:
     return {"updated": _int(raw.get("updated")), "min_n": min_n, "verdicts": verdicts}
 
 
+def load_runtime() -> dict:
+    """Etat publie toutes les 30 secondes par le cerveau. Une valeur absente reste inconnue."""
+    try:
+        with open(health_path(), "r", encoding="utf-8-sig") as f:
+            raw = f.read(4096).strip()
+    except OSError:
+        return {}
+    fields: dict[str, str] = {}
+    for part in raw.split("|"):
+        key, sep, value = part.partition("=")
+        if sep:
+            fields[key.strip()] = value.strip()
+    out = {"ts": _int(fields.get("ts"))}
+    for key in ("zone_live", "proof_required", "h4_arm", "range_arm", "scenario_b_arm"):
+        if fields.get(key) in ("0", "1"):
+            out[key] = fields[key] == "1"
+    return out
+
+
 def updated_ts(data: dict | None = None) -> int:
     d = load() if data is None else (data or {})
     return _int(d.get("updated"))
@@ -219,7 +243,7 @@ def horizon_label(row: dict) -> str:
     return HORIZON_FR.get(h, h or "horizon non précisé")
 
 
-def verdict_fr(row: dict) -> str:
+def verdict_fr(row: dict, proof_required: bool | None = None) -> str:
     """Le verdict en français — enabled fait foi, le reste explique.
 
     Un panier SHADOW PUR ne pilote jamais d'ordre : dire « valide, elle pilote » serait un
@@ -231,7 +255,14 @@ def verdict_fr(row: dict) -> str:
         return ("RÉTROGRADÉ : mesuré perdant (ce moteur ne pilotait déjà aucun ordre)"
                 if shadow else "RÉTROGRADÉ : ne pilote plus d'ordre, la mesure continue")
     if rest > 0:
-        return f"EN MESURE : encore {rest} trade{'s' if rest > 1 else ''} avant le verdict"
+        base = f"EN MESURE : encore {rest} trade{'s' if rest > 1 else ''} avant le verdict"
+        if shadow:
+            return base + " ; observation uniquement"
+        if proof_required is True:
+            return base + " ; aucun ordre avant le verdict"
+        if proof_required is False:
+            return base + " ; peut piloter un ordre démo pendant la mesure"
+        return base
     return ("MESURÉ PORTEUR : reste en observation, ce moteur ne pilote aucun ordre"
             if shadow else "VALIDE : la brique garde le droit de piloter un ordre")
 
@@ -278,10 +309,10 @@ def rows(data: dict | None = None) -> list[dict]:
     return sorted(items, key=lambda r: (-_progress(r), -int(r.get("n") or 0), str(r.get("key"))))
 
 
-def _row_lines(row: dict) -> list[str]:
+def _row_lines(row: dict, proof_required: bool | None = None) -> list[str]:
     out = [f"• {label_of(row)} — {horizon_label(row)}",
            f"   {stats_fr(row)}",
-           f"   → {verdict_fr(row)}"]
+           f"   → {verdict_fr(row, proof_required)}"]
     if row.get("reason"):
         out.append(f"   ↳ {row['reason']}")
     out.append("")
@@ -294,7 +325,34 @@ def render_verdicts(data: dict | None = None, now: float | None = None) -> str:
     Ne lève jamais. Fichier absent/cassé → on le DIT, on n'invente aucune ligne.
     """
     d = load() if data is None else (data or {})
+    runtime = load_runtime()
     lines: list[str] = [_TITLE, ""]
+    now_ts = now if now is not None else time.time()
+    runtime_age = now_ts - _int(runtime.get("ts")) if runtime.get("ts") else None
+    runtime_fresh = runtime_age is not None and -30 <= runtime_age <= 120
+    proof_required = runtime.get("proof_required") if runtime_fresh else None
+    if runtime and not runtime_fresh:
+        lines += [
+            "Exécution Zone : ÉTAT INCONNU, le suivi du cerveau est périmé",
+            "Aucun ancien statut n'est présenté comme actuel.",
+            "",
+        ]
+    elif "zone_live" in runtime:
+        lines += [
+            "Exécution Zone : " + (
+                "ACTIVE sur le compte démo" if runtime["zone_live"]
+                else "ARRÊTÉE, Shadow continue"
+            ),
+            "Familles encore en mesure : " + (
+                "bloquées jusqu'au verdict" if proof_required
+                else "autorisées en démo, sauf famille déjà rétrogradée"
+            ) if proof_required is not None else "Règle d'autorisation : inconnue",
+            "Branches séparées : "
+            f"H4 {'exécuté' if runtime.get('h4_arm') else 'Shadow'} · "
+            f"Range {'exécuté' if runtime.get('range_arm') else 'Shadow'} · "
+            f"cassure B {'exécutée' if runtime.get('scenario_b_arm') else 'Shadow'}",
+            "",
+        ]
     if not d:
         lines += [_NO_VERDICT, ""]
         return "\n".join(lines)
@@ -313,7 +371,7 @@ def render_verdicts(data: dict | None = None, now: float | None = None) -> str:
     shadow = [r for r in all_rows if is_shadow(r)]
     if live:
         for row in live:
-            lines += _row_lines(row)
+            lines += _row_lines(row, proof_required)
     else:
         lines += ["• (aucun panier armé n'a encore de trade résolu)", ""]
     if shadow:
@@ -321,7 +379,7 @@ def render_verdicts(data: dict | None = None, now: float | None = None) -> str:
                   "Ces paniers ne pilotent AUCUN ordre, quel que soit leur verdict :",
                   "ils sont mesurés pour savoir, pas pour décider.", ""]
         for row in shadow:
-            lines += _row_lines(row)
+            lines += _row_lines(row, proof_required)
     return "\n".join(lines)
 
 

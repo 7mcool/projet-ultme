@@ -58,6 +58,11 @@ def _write(bridge, payload) -> None:
     (read_dir / gate_view.FILENAME).write_text(text, encoding="utf-8")
 
 
+def _write_health(bridge, text: str) -> None:
+    read_dir, _ = bridge
+    (read_dir / gate_view.HEALTH_FILENAME).write_text(text, encoding="utf-8")
+
+
 # ---------------------------------------------------------------- lecture tolérante
 
 def test_fichier_absent_ne_leve_pas(bridge):
@@ -150,6 +155,35 @@ def test_verdicts_en_francais_et_distance_au_jugement(bridge):
     assert "EN MESURE : encore 27 trades avant le verdict" in out
     assert "RÉTROGRADÉ : ne pilote plus d'ordre, la mesure continue" in out
     assert "VALIDE : la brique garde le droit de piloter un ordre" in out
+
+
+def test_runtime_normal_demo_est_affiche_sans_ambiguite(bridge):
+    _write(bridge, FULL)
+    _write_health(
+        bridge,
+        "ts=1784600000|zone_live=1|proof_required=0|h4_arm=0|range_arm=0|scenario_b_arm=0\n",
+    )
+    out = gate_view.render_verdicts(now=NOW)
+    assert "Exécution Zone : ACTIVE sur le compte démo" in out
+    assert "autorisées en démo, sauf famille déjà rétrogradée" in out
+    assert "peut piloter un ordre démo pendant la mesure" in out
+    assert "H4 Shadow · Range Shadow · cassure B Shadow" in out
+
+
+def test_runtime_preuve_obligatoire_est_affiche(bridge):
+    _write(bridge, FULL)
+    _write_health(bridge, "ts=1784600000|zone_live=0|proof_required=1\n")
+    out = gate_view.render_verdicts(now=NOW)
+    assert "Exécution Zone : ARRÊTÉE, Shadow continue" in out
+    assert "aucun ordre avant le verdict" in out
+
+
+def test_runtime_perime_ne_se_presente_jamais_comme_actuel(bridge):
+    _write(bridge, FULL)
+    _write_health(bridge, "ts=1784599000|zone_live=1|proof_required=0\n")
+    out = gate_view.render_verdicts(now=NOW)
+    assert "ÉTAT INCONNU" in out
+    assert "ACTIVE sur le compte démo" not in out
 
 
 def test_horizons_dits_en_clair(bridge):

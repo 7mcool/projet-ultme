@@ -4,7 +4,7 @@ from __future__ import annotations
 from aiogram import F, Router
 from aiogram.types import CallbackQuery
 
-from .. import keyboards, sources_index, texts, trading
+from .. import gate_view, keyboards, sources_index, texts, trading
 from ..voice import build_shadow_report
 from .common import safe_edit
 
@@ -79,6 +79,22 @@ async def cb_modules(cq: CallbackQuery) -> None:
         await cq.answer()
         return
     await safe_edit(cq, texts.esc(render_modules(snap)), keyboards.shadow_menu())
+    await cq.answer()
+
+
+@router.callback_query(F.data == "view:verdicts")
+async def cb_verdicts(cq: CallbackQuery) -> None:
+    chunks = texts.split_message(gate_view.render_verdicts())
+    await safe_edit(
+        cq,
+        texts.esc(chunks[0]),
+        keyboards.shadow_menu() if len(chunks) == 1 else None,
+    )
+    for index, chunk in enumerate(chunks[1:], start=1):
+        await cq.message.answer(
+            texts.esc(chunk),
+            reply_markup=keyboards.shadow_menu() if index == len(chunks) - 1 else None,
+        )
     await cq.answer()
 
 

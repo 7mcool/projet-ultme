@@ -22,6 +22,12 @@ def test_main_menu_admin_button_visibility():
     assert "view:sources" in _all_callbacks(user)
 
 
+def test_shadow_menu_exposes_verdicts_and_all_measurements():
+    callbacks = _all_callbacks(keyboards.shadow_menu())
+    assert "view:verdicts" in callbacks
+    assert "view:modules" in callbacks
+
+
 def test_chat_menu_has_back():
     cbs = _all_callbacks(keyboards.chat_menu())
     assert "menu:main" in cbs

@@ -43,6 +43,7 @@ HELP = (
     "/menu — menu principal\n"
     "/status — état du système sur 24 heures\n"
     "/shadow — bilan Shadow complet (tous les statuts, rien de caché)\n"
+    "/verdicts — bilan exact de chaque famille observée en Shadow\n"
     "/sources — santé de TC, IA, news et macro\n"
     "/signaux — derniers signaux\n"
     "/positions — dernières entrées journalisées\n"

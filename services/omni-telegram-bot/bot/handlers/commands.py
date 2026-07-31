@@ -3,7 +3,7 @@ from aiogram import Router
 from aiogram.filters import Command
 from aiogram.types import Message
 
-from .. import keyboards, texts, trading
+from .. import gate_view, keyboards, texts, trading
 from ..voice import build_shadow_report
 from .dashboard import build_sources_view, render_system
 
@@ -25,6 +25,16 @@ async def cmd_shadow(message: Message) -> None:
         texts.esc(build_shadow_report(await trading.shadow_snapshot())),
         reply_markup=keyboards.shadow_menu(),
     )
+
+
+@router.message(Command("verdicts"))
+async def cmd_verdicts(message: Message) -> None:
+    chunks = texts.split_message(gate_view.render_verdicts())
+    for index, chunk in enumerate(chunks):
+        await message.answer(
+            texts.esc(chunk),
+            reply_markup=keyboards.shadow_menu() if index == len(chunks) - 1 else None,
+        )
 
 
 @router.message(Command("sources"))

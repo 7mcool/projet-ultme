@@ -13,7 +13,7 @@ Contrat partagé (identique des deux côtés) :
                "dxy": {"status":"STALE","age_h":8.0,"detail":"..."},
                "ia":  {"status":"OK","age_h":2.0,"value":0.71}},
    "symbols": {"EURUSDm": {"tc":"OK","tv":"OK","bars_h4":"OK","bars_h1":"OK","bars_m15":"OK"}}}
-  Statuts autorisés : "OK" | "STALE" | "MISSING". age_h = âge en heures (float).
+  Statuts autorisés : "OK" | "STALE" | "MISSING" | "N/A" | "WAITING".
 
 Pourquoi ce fichier existe : avant, /sources lisait la BASE (le JSON `shadow` du dernier setup),
 donc la vue restait VIDE tant qu'aucun signal n'était produit — et elle mentait par omission.
@@ -40,7 +40,7 @@ SOURCE_LABELS: dict[str, str] = {
     "macro": "Macro par symbole (contexte dollar/risque)",
     "news": "Calendrier économique (kill-switch news)",
     "dxy": "Dollar de référence (DXY)",
-    "ia": "IA de dosage (1×/jour)",
+    "ia": "IA contextuelle et dosage (toutes les 3 h)",
 }
 
 # Statuts du contrat → icône + mot français.
@@ -48,6 +48,8 @@ STATUS_FR: dict[str, tuple[str, str]] = {
     "OK": ("✅", "à jour"),
     "STALE": ("🟠", "périmée"),
     "MISSING": ("⛔", "absente"),
+    "N/A": ("➖", "non couverte"),
+    "WAITING": ("⏳", "en attente de cotation"),
 }
 
 # Colonnes « bougies » de la ligne par symbole.
@@ -241,10 +243,16 @@ def render(index: dict | None, db_rows: list[dict] | None = None,
     if not sources and not symbols:
         return _render_fallback(db_rows)
 
-    lines: list[str] = ["🩺 <b>Santé des sources</b>", "", _relief_line(_int(index.get("updated")), now), ""]
-
     ordered = [k for k in SOURCE_LABELS if k in sources]
     ordered += [k for k in sources if k not in SOURCE_LABELS]
+    healthy = sum(1 for key in ordered if _status((sources.get(key) or {}).get("status")) == "OK")
+    lines: list[str] = [
+        "🩺 <b>Santé des sources</b>",
+        "",
+        f"<b>Flux opérationnels : {healthy}/{len(ordered)}</b>",
+        _relief_line(_int(index.get("updated")), now),
+        "",
+    ]
     if ordered:
         lines += ["<b>Les flux</b>", ""]
         for key in ordered:
@@ -252,7 +260,11 @@ def render(index: dict | None, db_rows: list[dict] | None = None,
             lines.append("")
 
     if symbols:
-        lines += ["<b>Les bougies par symbole</b>", ""]
+        lines += [
+            "<b>Données par marché</b>",
+            "<i>✅ fraîche · 🟠 ancienne · ⏳ attend une cotation · ➖ non couverte</i>",
+            "",
+        ]
         for i, symbol in enumerate(sorted(symbols)):
             if i >= _MAX_SYMBOLS:
                 lines.append(f"… et {len(symbols) - _MAX_SYMBOLS} autre(s) symbole(s).")
@@ -260,11 +272,12 @@ def render(index: dict | None, db_rows: list[dict] | None = None,
             lines.append(_symbol_line(symbol, symbols[symbol] or {}))
         lines.append("")
 
-    lines.append("<i>Une source périmée ou absente n'est pas une panne du trading : "
-                 "le moteur continue sur la géométrie des zones, sans elle.</i>")
+    lines.append("<i>« Flux opérationnel » signifie disponible et frais, pas rentable. "
+                 "⏳ indique généralement une pause de marché ou l'attente de la prochaine bougie; "
+                 "➖ signifie que la source ne couvre pas cet instrument.</i>")
     if can_refresh:
-        lines += ["", "<i>« 🔄 Rafraîchir TC » demande à ton PC d'aller rechercher "
-                      "Trading Central (il regarde toutes les 10 minutes).</i>"]
+        lines += ["", "<i>« 🔄 Rafraîchir TC » demande une vraie nouvelle collecte à ton PC "
+                      "(prise en charge sous 2 minutes).</i>"]
     return "\n".join(lines).rstrip()
 
 
@@ -345,7 +358,7 @@ def request_tc_refresh(now: float | None = None) -> tuple[bool, str]:
         )
     return True, (
         "🔄 <b>Demande envoyée.</b>\n\n"
-        "Ton PC ira chercher Trading Central dans les 10 minutes, puis le relevé se mettra "
-        "à jour tout seul.\n\n"
+        "Ton PC lancera une vraie nouvelle collecte sous 2 minutes, même si une collecte "
+        "récente existe déjà. Le relevé se mettra ensuite à jour tout seul.\n\n"
         "<i>Si ton PC est éteint, la demande attendra qu'il se rallume.</i>"
     )

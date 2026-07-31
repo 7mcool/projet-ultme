@@ -78,7 +78,8 @@ def chat_reply() -> InlineKeyboardMarkup:
 
 def shadow_menu() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(text="🧪 Modules en mesure", callback_data="view:modules")
+    b.button(text="⚖️ Verdicts Shadow détaillés", callback_data="view:verdicts")
+    b.button(text="🧪 Toutes les mesures", callback_data="view:modules")
     b.button(text="🧠 Explique-moi ce rapport", callback_data="chat:explain_shadow")
     b.button(text="⬅️ Retour au menu", callback_data="menu:main")
     b.adjust(1)

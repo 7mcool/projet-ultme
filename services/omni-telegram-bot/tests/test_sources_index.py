@@ -74,6 +74,18 @@ def test_unknown_status_falls_back_to_missing(tmp_path, monkeypatch):
     assert sources_index.load()["sources"]["tc"]["status"] == "MISSING"
 
 
+def test_public_non_coverage_and_waiting_statuses_are_preserved(tmp_path, monkeypatch):
+    payload = {
+        "sources": {"tc": {"status": "OK"}},
+        "symbols": {"XPTUSDm": {"tc": "N/A", "bars_h1": "WAITING"}},
+    }
+    _write(tmp_path, json.dumps(payload), monkeypatch)
+
+    data = sources_index.load()
+
+    assert data["symbols"]["XPTUSDm"] == {"tc": "N/A", "bars_h1": "WAITING"}
+
+
 # ---------------------------------------------------------------- âges lisibles
 
 def test_human_age_is_readable():
@@ -116,6 +128,22 @@ def test_render_is_aerated_and_fits_telegram(tmp_path, monkeypatch):
     assert out.count("\n\n") >= 6
     assert not out.endswith("\n")
     assert len(out) < 4000
+
+
+def test_render_distinguishes_operational_flow_from_market_waiting():
+    index = {
+        "updated": int(NOW),
+        "sources": {"tc": {"status": "OK"}, "tv": {"status": "OK"}},
+        "symbols": {
+            "XPTUSDm": {"tc": "N/A", "tv": "OK", "bars_h1": "WAITING"},
+        },
+    }
+
+    out = sources_index.render(index, now=NOW)
+
+    assert "Flux opérationnels : 2/2" in out
+    assert "➖" in out and "non couverte" in out
+    assert "⏳" in out and "attend une cotation" in out
 
 
 def test_render_without_anything_is_honest():
@@ -172,17 +200,26 @@ def test_database_fallback_query_is_the_corrected_one():
     assert "ORDER BY created_at DESC" in query                     # les plus RÉCENTS, pas A→Z
 
 
-def test_day_realized_compare_dt_en_texte_pas_en_timestamp():
-    """Garde-fou anti-régression : `dt` est du TEXTE (journal EA « YYYY.MM.DD HH:MM »).
+def test_day_realized_lit_les_vrais_trades_fermes_du_jour():
+    """« Réalisé du jour » doit compter les trades RÉELLEMENT fermés aujourd'hui.
 
-    `dt >= date_trunc('day', now())` levait 42883 (text vs timestamptz), avalé par
-    l'except → « Réalisé du jour » n'apparaissait JAMAIS. Le filtre doit rester TEXTE,
-    même convention que `dt LIKE '$today%'` (date -u) dans monitor.sh."""
+    HISTORIQUE — ce test gardait l'invariant INVERSE et il était devenu FAUX. Il datait du
+    journal legacy `forward_trades`, où `dt` était du TEXTE (« YYYY.MM.DD HH:MM ») : comparer
+    `dt >= date_trunc('day', now())` levait 42883 (text contre timestamptz), l'except avalait
+    l'erreur et le chiffre n'apparaissait JAMAIS. Le test interdisait donc `date_trunc`.
+    Le 23/07, `day_realized` a été repointé sur `omni_trades`, dont `closed_at` est un VRAI
+    timestamptz : `date_trunc` y est correct, et c'est le filtre texte qui serait un bug.
+    Le garde-fou survivait à ce qu'il gardait — il criait au loup sur du code sain.
+
+    Ce qui est verrouillé maintenant : la bonne table, la bonne colonne de temps, et le fait
+    qu'on ne compte que des trades effectivement CLOS (un trade ouvert n'a pas de réalisé)."""
     src = (pathlib.Path(__file__).resolve().parents[1] / "bot" / "trading.py").read_text(
         encoding="utf-8")
     query = src.split("async def day_realized", 1)[1].split("async def", 1)[0]
-    assert "date_trunc" not in query                               # le comparateur qui levait 42883
-    assert "dt LIKE to_char(now() AT TIME ZONE 'UTC','YYYY.MM.DD') || '%'" in query
+    assert "FROM omni_trades" in query                             # plus le journal legacy
+    assert "closed_at IS NOT NULL" in query                        # un trade ouvert n'a pas de réalisé
+    assert "date_trunc('day', now() AT TIME ZONE 'UTC')" in query  # borne du jour, en UTC
+    assert "FROM forward_trades" not in query      # le journal mort du 28/06 (cité en docstring, pas lu)
 
 
 # ---------------------------------------------------------------- drapeau TC (K3)
@@ -191,7 +228,8 @@ def test_tc_refresh_writes_the_flag(tmp_path, monkeypatch):
     monkeypatch.setattr(sources_index.settings, "mt5_cmd_dir", str(tmp_path))
     ok, msg = sources_index.request_tc_refresh(now=NOW)
     assert ok is True
-    assert "10 minutes" in msg
+    assert "sous 2 minutes" in msg
+    assert "vraie nouvelle collecte" in msg
     flag = tmp_path / sources_index.TC_FLAG_FILENAME
     assert flag.read_text(encoding="ascii").strip() == str(int(NOW))
     assert not os.path.exists(str(flag) + ".tmp")     # aucun .tmp orphelin

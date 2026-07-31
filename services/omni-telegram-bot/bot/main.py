@@ -32,6 +32,7 @@ async def set_commands(bot: Bot) -> None:
             BotCommand(command="menu", description="Menu principal"),
             BotCommand(command="status", description="État OMNI sur 24 h"),
             BotCommand(command="shadow", description="Bilan Shadow complet"),
+            BotCommand(command="verdicts", description="Verdict de chaque famille Shadow"),
             BotCommand(command="sources", description="Santé TC, IA, news et macro"),
             BotCommand(command="signaux", description="Derniers signaux"),
             BotCommand(command="positions", description="Dernières entrées journalisées"),
