@@ -265,7 +265,28 @@ class Settings(BaseSettings):
     # mesuré → retour en shadow, où il continue d'être bâti, persisté et résolu. Ce commentaire reste
     # pour qu'on ne refasse pas le raisonnement faux : « B bat A » sur des taux bruts est une COMPARAISON
     # DE POPULATIONS À TAUX DE REMPLISSAGE DIFFÉRENTS, jamais une preuve.
-    strategy_scenario_b_enforce: bool = False
+    #
+    # 31/07, FIN DE JOURNÉE — REMIS EN LIVE, sur DEMANDE EXPLICITE ET RÉITÉRÉE de l'utilisateur
+    # (« remets tout ce qui marche même si ça ne respecte pas les cours », puis, après lui avoir
+    # présenté la réfutation ci-dessus et les trois autres options : « remets B en live quand même »).
+    # Décision assumée en Zone 1 (démo = liberté totale, charte). Claude a dit la mesure ; l'utilisateur
+    # tranche. Ce que la mesure dit, une dernière fois, pour que personne ne se raconte d'histoire :
+    #   • comparaison correcte = PAR OPPORTUNITÉ (jumeaux exacts, ordre jamais rempli = 0 R, mêmes
+    #     zones) : sur 368 paires, B fait +0.115 R de mieux que A... pour un bruit de ±0.115 R.
+    #     AU BORD DU BRUIT, PAS AU-DESSUS (1 chance sur 8 à 1 sur 10 de l'obtenir par hasard) ;
+    #   • l'écart naît sur 4 JOURS : 21-27/07 = +0.004 R (zéro absolu, 209 paires) ; 28-31/07 = +0.262 R ;
+    #   • 4 % de glissement sur la jambe stop — UN QUART DE PIP sur EURUSD — l'efface entièrement.
+    #     Le simulateur remplit au prix du déclencheur : l'écart mesuré est plus petit que son erreur ;
+    #   • ce n'est pas « stop contre limite » à conditions égales : A attend un repli de 1.60 ATR,
+    #     B paie 0.26 ATR de continuation. DEUX PARIS DIFFÉRENTS.
+    # Donc : B n'est PAS prouvé gagnant. Il est remis en live pour être mesuré EN EXÉCUTION RÉELLE,
+    # ce qu'aucune mesure shadow ne peut remplacer (le juge ne facture aucun coût, et le stop de
+    # cassure est justement là où le glissement est le pire). Le jumelage A↔B (champ `twin`) interdit
+    # de porter les deux plans d'une même zone à la fois : l'exposition par zone n'augmente PAS.
+    # CONDITION DE MORT, à vérifier sur des setups créés APRÈS aujourd'hui : si B ne tient pas
+    # ≥ 51 % sur n≥100 nouveaux setups, ou si son écart réel avec A reste sous le bruit une fois le
+    # glissement facturé, il repasse en shadow. Réversible à tout instant (repasser False).
+    strategy_scenario_b_enforce: bool = True
 
     # --- TROIS HORIZONS EXÉCUTÉS (décision utilisateur 20/07, cadrée par les cours) ---
     # Un même symbole est cartographié sur TROIS unités de temps : H4 = swing (existant),

@@ -655,6 +655,30 @@ def _zone_events_end(bridge_dir: str) -> int:
 _last_block_ctx: dict = {}
 
 
+def _shadow_skip_reason(s, shadow_syms: set, shadow_horizons: set, shadow_horizons_b: set,
+                        enforce_b: bool) -> str:
+    """Ce setup part-il au feed, ou reste-t-il en SHADOW (mesuré mais sans ordre) ? Raison, ou "".
+
+    Extrait de process_symbol pour être TESTABLE seul : c'est la porte qui décide si un plan touche
+    le compte, et elle s'est déjà trompée une fois (23/07, voir plus bas). Aucune suppression ici —
+    un setup en shadow reste bâti, persisté et résolu ; seule la POSE d'un ordre est retenue.
+
+    Le point qui compte : les horizons retirés du live le 23/07 (M15 « intraday », mesuré faible)
+    visaient le scénario A. Le filtre s'appliquait aux DEUX, donc il éteignait aussi M15|B — alors
+    que A et B sont deux PLANS DIFFÉRENTS sur la même zone. Punir B pour les résultats de A n'a
+    aucun sens : d'où deux listes indépendantes (`strategy_shadow_horizons` pour A,
+    `strategy_shadow_horizons_b` pour B)."""
+    meta = s.meta or {}
+    est_b = str(meta.get("scenario") or "").upper() == "B"
+    if not enforce_b and est_b:
+        return "SHADOW_SCENARIO_B"
+    if s.symbol in shadow_syms:
+        return "SHADOW_SYMBOL"
+    if str(meta.get("horizon") or "").lower() in (shadow_horizons_b if est_b else shadow_horizons):
+        return "SHADOW_HORIZON"
+    return ""
+
+
 def _block_reason(bridge_dir: str) -> str:
     """Double-garde côté Python (le feed porte block=<raison>, l'EA annule/skip les pending).
     Source UNIQUE des portes compte (zone) = risk_guards.evaluate_zone : loss/target/streak + cluster/exposition.
@@ -1550,14 +1574,8 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                          getattr(settings, "strategy_shadow_horizons_b", "").replace(";", ",").split(",") if x.strip()}
     shadow_off = []
     for s in armable:
-        why = ""
-        est_b = str((s.meta or {}).get("scenario") or "").upper() == "B"
-        if not settings.strategy_scenario_b_enforce and est_b:
-            why = "SHADOW_SCENARIO_B"
-        elif s.symbol in shadow_syms:
-            why = "SHADOW_SYMBOL"
-        elif str((s.meta or {}).get("horizon") or "").lower() in (shadow_horizons_b if est_b else shadow_horizons):
-            why = "SHADOW_HORIZON"          # 23/07 : M15 intraday retiré du live pour A (mesuré faible)
+        why = _shadow_skip_reason(s, shadow_syms, shadow_horizons, shadow_horizons_b,
+                                  settings.strategy_scenario_b_enforce)
         if why:
             s.meta["feed_skip"] = why
             shadow_off.append(s)
