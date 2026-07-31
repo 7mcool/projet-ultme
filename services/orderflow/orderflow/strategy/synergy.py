@@ -12,6 +12,7 @@ pas leur valeur hors échantillon. Aucun chiffre historique n'est codé comme v�
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import time
 
@@ -44,6 +45,36 @@ def _read_fresh_float(bridge_dir: str, name: str, max_age_s: float,
     return {"value": value, "status": "OK", "age_h": round(age_s / 3600, 2)}
 
 
+def _read_fresh_text(bridge_dir: str, name: str, max_age_s: float,
+                     limit: int = 500) -> str | None:
+    path = os.path.join(bridge_dir, name)
+    try:
+        age_s = max(0.0, time.time() - os.path.getmtime(path))
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            value = f.read().strip()
+    except OSError:
+        return None
+    if not value or max_age_s <= 0 or age_s > max_age_s:
+        return None
+    return value[:limit]
+
+
+def _read_fresh_json(bridge_dir: str, name: str, max_age_s: float) -> dict:
+    path = os.path.join(bridge_dir, name)
+    try:
+        age_s = max(0.0, time.time() - os.path.getmtime(path))
+        with open(path, "r", encoding="utf-8", errors="strict") as f:
+            value = json.load(f)
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return {"value": None, "status": "MISSING_OR_INVALID", "age_h": None}
+    age_h = round(age_s / 3600, 2)
+    if not isinstance(value, dict):
+        return {"value": None, "status": "INVALID", "age_h": age_h}
+    if max_age_s <= 0 or age_s > max_age_s:
+        return {"value": None, "status": "STALE", "age_h": age_h}
+    return {"value": value, "status": "OK", "age_h": age_h}
+
+
 def _read_tc_detail(bridge_dir: str, key: str, max_age_h: float) -> dict:
     path = os.path.join(bridge_dir, f"AI_TC_DETAIL_{key}.txt")
     try:
@@ -59,6 +90,12 @@ def _read_tc_detail(bridge_dir: str, key: str, max_age_h: float) -> dict:
             fields[k] = v
     if age_h > max_age_h:
         return {"status": "DETAIL_STALE", "age_h": round(age_h, 2), "fields": fields}
+    if (
+        fields.get("tc_coverage", "").lower() == "none"
+        or fields.get("score_action", "").upper() == "NO_COVERAGE"
+        or fields.get("assessment", "").lower() == "no_coverage"
+    ):
+        return {"status": "NO_COVERAGE", "age_h": round(age_h, 2), "fields": fields}
     published_age_h = None
     published = fields.get("published", "").strip()
     if published:
@@ -121,6 +158,12 @@ def read_synergy(bridge_dir: str, symbol: str) -> dict:
                                    settings.strategy_macro_max_age_hours * 3600, 0.2, 1.5)
     pair_ai = _read_fresh_float(bridge_dir, f"AI_RISK_{key}.txt",
                                 settings.strategy_ai_max_age_hours * 3600, 0.2, 2.0)
+    pair_ai_reason = _read_fresh_text(
+        bridge_dir, f"AIWHY_{key}.txt",
+        settings.strategy_ai_max_age_hours * 3600)
+    pair_ai_context = _read_fresh_json(
+        bridge_dir, f"AI_CONTEXT_{key}.json",
+        settings.strategy_ai_max_age_hours * 3600)
     if pair_ai["value"] is None:
         pair_ai = _read_fresh_float(bridge_dir, "AI_RISK.txt",
                                     settings.strategy_ai_max_age_hours * 3600, 0.2, 2.0)
@@ -136,9 +179,12 @@ def read_synergy(bridge_dir: str, symbol: str) -> dict:
         "macro_dxy": dxy,                                    # état dollar brut (contexte/affichage)
         "news": news["value"],
         "ai_risk": pair_ai["value"],
+        "ai_reason": pair_ai_reason,
+        "ai_context": pair_ai_context["value"],
         "source_status": {
             "tc": tc, "tc_detail": tc_detail, "tv": tv, "macro_risk": macro_risk, "ai_risk": pair_ai,
-            "news": news, "dxy": {"status": dxy.get("status"), "age_h": dxy.get("age_h")},
+            "ai_context": pair_ai_context, "news": news,
+            "dxy": {"status": dxy.get("status"), "age_h": dxy.get("age_h")},
         },
         "tc_detail": tc_detail.get("fields", {}),
     }

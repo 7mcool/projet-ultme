@@ -83,6 +83,7 @@ def test_le_feed_ne_porte_plus_aucun_blocage_apres_une_perte(tmp_path, monkeypat
     _reset(monkeypatch)
     now = time.time()
     monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "strategy_gate_require_proof_for_live", False)
     monkeypatch.setattr(settings, "strategy_cap_symbole_sens_enforce", False)
     for tf in ("D1", "H4", "H1", "M15"):
         _write_bars(tmp_path, "BTCUSDm", tf, now)
@@ -231,6 +232,7 @@ def test_un_blocage_perime_ne_survit_pas_dans_le_cache(tmp_path, monkeypatch):
     _reset(monkeypatch)
     now = time.time()
     monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "strategy_gate_require_proof_for_live", False)
     for tf in ("D1", "H4", "H1", "M15"):
         _write_bars(tmp_path, "BTCUSDm", tf, now)
     runner._setup_cache.clear()

@@ -60,6 +60,12 @@ def test_usoil_est_protege_par_les_news_usd():
     assert news.symbol_news([_ev(10, "HIGH", "USD")], "USOILm", NOW)["block"] is True
 
 
+def test_nouvelles_energies_sont_protegees_par_les_news_usd():
+    events = [_ev(10, "HIGH", "USD")]
+    assert news.symbol_news(events, "UKOILm", NOW)["block"] is True
+    assert news.symbol_news(events, "XNGUSDm", NOW)["block"] is True
+
+
 def test_usdsgd_retire_du_mapping():
     """Instrument plus suivi depuis le 20/07 : il ne doit plus trainer dans la table."""
     assert "USDSGDm" not in news._SYM_CCY

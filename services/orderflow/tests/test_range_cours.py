@@ -210,6 +210,7 @@ def test_runner_arme_A_bornes_quand_jour_et_4h_en_range(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
     monkeypatch.setattr(settings, "strategy_range_cours_arm", True)
     monkeypatch.setattr(settings, "strategy_h4_only_arm", False)
+    monkeypatch.setattr(settings, "strategy_gate_require_proof_for_live", False)
     monkeypatch.setattr(settings, "strategy_regime_shadow", False)
     for tf in ("D1", "H4", "H1", "M15"):
         _write_rng(tmp_path, "US500m", tf, now, _range_bars())

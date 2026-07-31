@@ -176,6 +176,7 @@ def test_runner_arme_le_4h_seul_quand_le_flag_est_on(tmp_path, monkeypatch):
     """arm=True : le symbole rendu muet par le SEUL Jour en range est ARMÉ dans le sens du 4h.
     Les setups partent dans le feed POI, marqués engine=h4_only_armed (mesure Zone 1), et le shadow
     « 4h seul » du même actif NE double PAS (le biais publié n'est plus veto)."""
+    monkeypatch.setattr(settings, "strategy_gate_require_proof_for_live", False)
     envois = []
     storage = _run_symbole_muet(tmp_path, monkeypatch, envois, arm=True)
 

@@ -2,6 +2,7 @@ import asyncio
 import json
 
 from orderflow.config import settings
+from orderflow.storage import Storage
 from orderflow.strategy import ai
 from orderflow.strategy.types import Setup
 
@@ -42,10 +43,15 @@ def _raw(**overrides):
         "confidence": 0.8,
         "score_10": 8,
         "proposed_risk_multiplier": 1.4,
+        "recommended_action": "KEEP",
+        "market_regime": "TREND",
         "thesis": "Contexte cohérent",
         "confirms": ["D1 et H4 alignés"],
         "invalidates": ["cassure du stop"],
         "risks": ["news"],
+        "monitor_next": ["tenir le pivot"],
+        "history_assessment": "10 cas comparables, lecture encore prudente",
+        "opposite_case": "la zone peut casser",
         "rationale": "sources alignées",
         "data_quality": "COMPLETE",
     }
@@ -57,6 +63,8 @@ def test_amplification_is_only_a_shadow_proposal_when_every_source_is_fresh():
     result = ai.normalize_analysis(_raw(), _setup())
     assert result["proposed_risk_multiplier"] == 1.4
     assert result["amplification_eligible"] is True
+    assert result["recommended_action"] == "KEEP"
+    assert result["market_regime"] == "TREND"
 
 
 def test_stale_or_contradictory_source_caps_ai_proposal_at_one():
@@ -76,6 +84,20 @@ def test_ai_text_is_escaped_before_telegram():
     assert "<script>" not in message
     assert "&lt;script&gt;" in message
     assert "aucun effet sur un ordre" in message
+    assert "HISTORIQUE" in message and "ARGUMENT CONTRAIRE" in message
+
+
+def test_ai_context_contains_measured_history_and_account_state():
+    setup = _setup(
+        historical_evidence={"window_days": 90, "scopes": [{"scope": "exact", "n": 12}]},
+        account_snapshot={"equity": "9774.82", "zday_committed": "2.64"},
+        gate_enabled=False,
+        gate_note="famille retrogradee, mesure continue",
+    )
+    payload = json.loads(ai._rich_context(setup))
+    assert payload["measured_history"]["scopes"][0]["n"] == 12
+    assert payload["account_state"]["zday_committed"] == "2.64"
+    assert payload["safety"]["gate_enabled"] is False
 
 
 class _Response:
@@ -107,3 +129,45 @@ def test_deepseek_response_is_parsed_as_structured_shadow_data(monkeypatch):
     assert result["status"] == "OK"
     assert result["verdict"] == "ALIGNED"
     assert result["model"] == settings.deepseek_model
+
+
+class _EvidenceConnection:
+    def __init__(self):
+        self.calls = []
+
+    async def fetch(self, query, *args):
+        self.calls.append((query, args))
+        if "WITH resolved AS" in query:
+            return [{"scope": "exact", "n": 12, "wins": 7,
+                     "avg_r": 0.2, "sum_r": 2.4, "pf": 1.4}]
+        return [{"verdict": "ALIGNED", "n": 8, "wins": 5,
+                 "avg_r": 0.3, "pf": 1.6}]
+
+
+class _Acquire:
+    def __init__(self, con):
+        self.con = con
+
+    async def __aenter__(self):
+        return self.con
+
+    async def __aexit__(self, *args):
+        return False
+
+
+class _EvidencePool:
+    def __init__(self):
+        self.con = _EvidenceConnection()
+
+    def acquire(self):
+        return _Acquire(self.con)
+
+
+def test_ai_evidence_keeps_exact_pair_and_family_populations_separate():
+    storage = Storage()
+    storage.pool = _EvidencePool()
+    result = asyncio.run(storage.ai_evidence("EURUSDm", "OB", "H4", "long", days=90))
+    assert result["scopes"][0]["scope"] == "exact"
+    assert result["scopes"][0]["n"] == 12
+    assert result["ai_calibration"][0]["verdict"] == "ALIGNED"
+    assert storage.pool.con.calls[0][1] == ("EURUSDm", "OB", "H4", "long", 90)

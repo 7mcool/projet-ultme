@@ -1,6 +1,7 @@
 """Tests du feed macro DXY + son branchement soft dans la synergie."""
 from orderflow.strategy import macro, synergy
 import datetime as dt
+import json
 import os
 import time
 
@@ -126,6 +127,49 @@ def test_recent_file_with_old_tc_publication_is_neutralized(tmp_path):
     syn = synergy.read_synergy(str(tmp_path), "EURUSDm")
     assert syn["tc"] is None
     assert syn["source_status"]["tc"]["status"] == "PUBLISHED_STALE"
+
+
+def test_tc_no_coverage_is_explicit_and_never_vetoes(tmp_path):
+    (tmp_path / "AI_TC_XPTUSD.txt").write_text("0.000\n", encoding="utf-8")
+    (tmp_path / "AI_TC_DETAIL_XPTUSD.txt").write_text(
+        "freshness=no_coverage|bias=0.000|score_action=NO_COVERAGE|"
+        "assessment=no_coverage|tc_coverage=none",
+        encoding="utf-8",
+    )
+
+    syn = synergy.read_synergy(str(tmp_path), "XPTUSDm")
+
+    assert syn["tc"] is None
+    assert syn["source_status"]["tc"]["status"] == "NO_COVERAGE"
+    assert syn["source_status"]["tc_detail"]["status"] == "NO_COVERAGE"
+    assert synergy.synergy_verdict(1, syn)["veto"] is False
+
+
+def test_pair_ai_context_is_exposed_when_fresh(tmp_path):
+    context = {
+        "schema": 1,
+        "symbol": "EURUSD",
+        "market_regime": "RANGE",
+        "directional_bias_shadow": -0.2,
+        "pair_priority_shadow": 42,
+        "risk_factor_effective": 0.8,
+    }
+    (tmp_path / "AI_CONTEXT_EURUSD.json").write_text(
+        json.dumps(context), encoding="utf-8")
+
+    syn = synergy.read_synergy(str(tmp_path), "EURUSDm")
+
+    assert syn["ai_context"] == context
+    assert syn["source_status"]["ai_context"]["status"] == "OK"
+
+
+def test_invalid_pair_ai_context_is_neutralized(tmp_path):
+    (tmp_path / "AI_CONTEXT_EURUSD.json").write_text("{broken", encoding="utf-8")
+
+    syn = synergy.read_synergy(str(tmp_path), "EURUSDm")
+
+    assert syn["ai_context"] is None
+    assert syn["source_status"]["ai_context"]["status"] == "MISSING_OR_INVALID"
 
 
 def test_tc_publication_age_is_recomputed_instead_of_trusting_snapshot(tmp_path):

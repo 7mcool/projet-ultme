@@ -102,6 +102,7 @@ def test_l_expiration_est_replafonnee_a_la_duree_annoncee(tmp_path, monkeypatch)
 
     monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
     monkeypatch.setattr(settings, "strategy_zone_expiry_hours", 48)
+    monkeypatch.setattr(settings, "strategy_gate_require_proof_for_live", False)
     now = _t.time()
     for tf in ("D1", "H4", "H1", "M15"):
         _write_bars(tmp_path, "BTCUSDm", tf, now)

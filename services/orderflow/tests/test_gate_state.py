@@ -16,9 +16,10 @@ from orderflow.strategy import runner
 from orderflow.strategy.types import Setup
 
 
-def _row(kind="FVG", tf="M15", scenario="A", tag="SHADOW démo — non prouvé", r=1.0, zone_id="Z"):
+def _row(kind="FVG", tf="M15", scenario="A", tag="SHADOW démo — non prouvé", r=1.0,
+         zone_id="Z", engine="main"):
     return {"kind": kind, "tf": tf, "scenario": scenario, "tag": tag, "zone_id": zone_id,
-            "result_r": r}
+            "engine": engine, "result_r": r}
 
 
 def _setup(kind="FVG", tf="M15", zone_id="BTCUSDm:M15:FVG:demand:1:2", scenario="A",
@@ -58,6 +59,15 @@ def test_moteurs_shadow_purs_ont_leurs_propres_paniers():
     for tag in gs.SHADOW_ENGINE_TAGS:
         assert g[(f"{tag}:FVG|A", "intraday")] == [-1.0]
     assert len(g) == 1 + len(gs.SHADOW_ENGINE_TAGS)
+
+
+def test_moteurs_executes_experimentaux_ont_leurs_propres_paniers():
+    rows = [_row(r=1.0), _row(engine="h4_only_armed", r=-1.0),
+            _row(kind="RANGE", engine="range_cours_armed", r=-1.0)]
+    g = gs.group_by_brick(rows)
+    assert g[("FVG|A", "intraday")] == [1.0]
+    assert g[("H4_ONLY_ARMED:FVG|A", "intraday")] == [-1.0]
+    assert g[("RANGE_COURS_ARMED:RANGE|A", "intraday")] == [-1.0]
 
 
 def test_ligne_sans_resultat_mesure_est_ignoree_pas_comptee_zero():
@@ -136,6 +146,31 @@ def test_brick_enabled_lit_la_bonne_cle(tmp_path):
     assert gs.brick_enabled(loaded, "OB", "A", "M15") is True     # jamais jugée = active
 
 
+def test_mode_live_exige_une_preuve_sans_supprimer_la_mesure():
+    verdicts = gs.build_payload(
+        gate_mod.gate_map_by_horizon({("FVG|A", "intraday"): [1.0] * 12}, min_n=30),
+        min_n=30)
+    assert gs.brick_enabled(
+        verdicts, "FVG", "A", "M15", require_proof=True, min_n=30) is False
+    assert gs.brick_enabled(
+        verdicts, "FVG", "A", "M15", require_proof=False, min_n=30) is True
+    assert gs.brick_enabled(
+        {}, "OB", "A", "H4", require_proof=True, min_n=30) is False
+
+
+def test_gate_live_distingue_le_moteur_experimental():
+    verdicts = {
+        "FVG|A@intraday": {"enabled": True, "n": 40},
+        "H4_ONLY_ARMED:FVG|A@intraday": {"enabled": False, "n": 40},
+    }
+    assert gs.brick_enabled(
+        verdicts, "FVG", "A", "M15", engine="main",
+        require_proof=True, min_n=30) is True
+    assert gs.brick_enabled(
+        verdicts, "FVG", "A", "M15", engine="h4_only_armed",
+        require_proof=True, min_n=30) is False
+
+
 def test_changement_d_etat_annonce_avec_les_chiffres_et_la_phrase_honnete():
     old = gs.build_payload(gate_mod.gate_map_by_horizon({("FVG|A", "intraday"): [1.0] * 5}, min_n=30))
     new = gs.build_payload(gate_mod.gate_map_by_horizon(
@@ -180,6 +215,17 @@ def test_sans_verdict_connu_rien_n_est_retire():
     setups = [_setup(), _setup(kind="OB", zone_id="Z2")]
     assert runner._gate_armable(setups, {}, min_n=30) == setups
     assert all(s.meta["gate_enabled"] is True for s in setups)
+
+
+def test_sans_preuve_le_live_reste_ferme_mais_le_setup_reste_mesure():
+    setup = _setup()
+    candidats = [setup]
+    assert runner._gate_armable(
+        candidats, {}, min_n=30, require_proof=True) == []
+    assert candidats == [setup]
+    assert setup.meta["gate_enabled"] is False
+    assert setup.meta["feed_selection"] == "gate_unproven"
+    assert "0/30" in setup.meta["gate_note"]
 
 
 # ───────────────────────────── T4 : la ligne du message d'étude ─────────────────────────────

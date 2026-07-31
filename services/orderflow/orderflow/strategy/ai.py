@@ -18,6 +18,8 @@ from ..config import settings
 log = logging.getLogger("orderflow.strategy.ai")
 
 _VERDICTS = {"ALIGNED", "NEUTRAL", "CONTRADICTED", "INSUFFICIENT_DATA"}
+_ACTIONS = {"KEEP", "REDUCE", "SKIP", "WAIT", "INSUFFICIENT_DATA"}
+_REGIMES = {"TREND", "RANGE", "VOLATILE", "TRANSITION", "UNKNOWN"}
 _FRESH_STATUSES = {"OK", "NOT_APPLICABLE"}
 
 _SYS = """
@@ -31,10 +33,15 @@ Réponds avec UN SEUL objet JSON valide, sans markdown, avec exactement ces clé
   "confidence": 0.0,
   "score_10": 0.0,
   "proposed_risk_multiplier": 1.0,
+  "recommended_action": "KEEP|REDUCE|SKIP|WAIT|INSUFFICIENT_DATA",
+  "market_regime": "TREND|RANGE|VOLATILE|TRANSITION|UNKNOWN",
   "thesis": "texte court",
   "confirms": ["fait mesurable"],
   "invalidates": ["fait mesurable"],
   "risks": ["risque concret"],
+  "monitor_next": ["condition observable a surveiller"],
+  "history_assessment": "ce que disent les resultats historiques fournis",
+  "opposite_case": "meilleur argument factuel contre ton verdict",
   "rationale": "raison du verdict",
   "data_quality": "COMPLETE|PARTIAL|INSUFFICIENT"
 }
@@ -46,6 +53,10 @@ Règles :
   si une source contredit le scénario, il ne doit jamais dépasser 1.00.
 - Une valeur supérieure à 1.00 n'est permise que si toutes les sources présentes
   sont fraîches, cohérentes et alignées, avec une raison factuelle.
+- Les statistiques historiques fournies portent toujours leur taille d'echantillon.
+  Si n est faible, dis-le et ne transforme jamais une tendance en certitude.
+- Compare la configuration exacte, la paire et la famille sans les melanger.
+- recommended_action est une hypothese SHADOW qui sera confrontee au resultat mesure.
 - Distingue absence de preuve et preuve contraire.
 - Utilise un français simple. Cite les niveaux fournis et reste concis.
 """.strip()
@@ -176,9 +187,13 @@ def _rich_context(setup) -> str:
             "orderflow_status": meta.get("of_status"),
             "orderflow_score": meta.get("of_score"),
         },
+        "measured_history": meta.get("historical_evidence"),
+        "account_state": meta.get("account_snapshot"),
         "safety": {
             "execution_mode": meta.get("execution_mode"),
             "zone_live": meta.get("zone_live"),
+            "gate_enabled": meta.get("gate_enabled"),
+            "gate_note": meta.get("gate_note"),
             "source_issues_computed": _source_issues(setup),
             "synergy_contradiction_observed": meta.get("synergy_veto_observed"),
         },
@@ -230,12 +245,26 @@ def normalize_analysis(raw: dict, setup) -> dict:
     if issues and quality == "COMPLETE":
         quality = "PARTIAL"
 
+    action = str(raw.get("recommended_action") or "").upper()
+    if action not in _ACTIONS:
+        action = {
+            "ALIGNED": "KEEP",
+            "NEUTRAL": "WAIT",
+            "CONTRADICTED": "SKIP",
+            "INSUFFICIENT_DATA": "INSUFFICIENT_DATA",
+        }[verdict]
+    regime = str(raw.get("market_regime") or "UNKNOWN").upper()
+    if regime not in _REGIMES:
+        regime = "UNKNOWN"
+
     return {
         "status": "OK",
         "verdict": verdict,
         "confidence": _clip_number(raw.get("confidence"), 0.0, 1.0, 0.0),
         "score_10": _clip_number(raw.get("score_10"), 0.0, 10.0, 0.0),
         "proposed_risk_multiplier": multiplier,
+        "recommended_action": action,
+        "market_regime": regime,
         "amplification_eligible": amplification_eligible,
         "source_issues": issues,
         "data_quality": quality,
@@ -243,6 +272,9 @@ def normalize_analysis(raw: dict, setup) -> dict:
         "confirms": _short_list(raw.get("confirms")),
         "invalidates": _short_list(raw.get("invalidates")),
         "risks": _short_list(raw.get("risks")),
+        "monitor_next": _short_list(raw.get("monitor_next")),
+        "history_assessment": _short_text(raw.get("history_assessment")),
+        "opposite_case": _short_text(raw.get("opposite_case")),
         "rationale": _short_text(raw.get("rationale")),
     }
 
@@ -311,6 +343,20 @@ def format_analysis(setup, result: dict) -> str:
     verdict = labels.get(result.get("verdict"), "données insuffisantes")
     quality = {"COMPLETE": "complètes", "PARTIAL": "partielles",
                "INSUFFICIENT": "insuffisantes"}.get(result.get("data_quality"), "")
+    action = {
+        "KEEP": "conserver le plan",
+        "REDUCE": "réduire le poids",
+        "SKIP": "écarter le plan",
+        "WAIT": "attendre une confirmation",
+        "INSUFFICIENT_DATA": "données insuffisantes",
+    }.get(result.get("recommended_action"), "données insuffisantes")
+    regime = {
+        "TREND": "tendance",
+        "RANGE": "range",
+        "VOLATILE": "volatil",
+        "TRANSITION": "transition",
+        "UNKNOWN": "indéterminé",
+    }.get(result.get("market_regime"), "indéterminé")
 
     blocs: list[str] = [
         f"🤖 <b>AVIS IA — {html.escape(setup.symbol)}</b>\n"
@@ -319,6 +365,7 @@ def format_analysis(setup, result: dict) -> str:
         f"   • Verdict : <b>{verdict}</b>\n"
         f"   • Note : {result.get('score_10', 0):.1f}/10 · confiance "
         f"{result.get('confidence', 0) * 100:.0f}%\n"
+        f"   • Action à mesurer : <b>{action}</b> · régime {regime}\n"
         f"   • Poids proposé : <b>×{result.get('proposed_risk_multiplier', 1.0):.2f}</b> "
         "(enregistré seulement, aucun effet sur un ordre)",
     ]
@@ -330,6 +377,14 @@ def format_analysis(setup, result: dict) -> str:
         blocs.append("<b>CE QUI L'INVALIDERAIT</b>\n" + _bullets(result["invalidates"]))
     if result.get("risks"):
         blocs.append("<b>LES RISQUES</b>\n" + _bullets(result["risks"]))
+    if result.get("history_assessment"):
+        blocs.append("<b>CE QUE DIT L'HISTORIQUE MESURÉ</b>\n"
+                     + f"   {html.escape(result['history_assessment'])}")
+    if result.get("opposite_case"):
+        blocs.append("<b>MEILLEUR ARGUMENT CONTRAIRE</b>\n"
+                     + f"   {html.escape(result['opposite_case'])}")
+    if result.get("monitor_next"):
+        blocs.append("<b>À SURVEILLER ENSUITE</b>\n" + _bullets(result["monitor_next"]))
     if result.get("rationale"):
         blocs.append("<b>POURQUOI CE VERDICT</b>\n" + f"   {html.escape(result['rationale'])}")
     donnees = []

@@ -41,6 +41,7 @@ FLAG_SUBDIR = "tg_bridge"
 # Tags des moteurs mesurés en SHADOW PURE : ils ne sont jamais armés, donc leurs issues ne doivent
 # jamais entrer dans le panier du moteur principal (ni le sauver, ni le noircir).
 SHADOW_ENGINE_TAGS = ("RANGE_SHADOW", "D1_ZONE_SHADOW", "V1_CHOCH_SHADOW", "H4_ONLY_SHADOW")
+MAIN_ENGINE_TAGS = ("", "MAIN", "NORMAL", "DEFAULT")
 
 _SCENARIO_FR = {"A": "repli", "B": "cassure"}
 
@@ -56,13 +57,19 @@ def normalize_scenario(scenario, zone_id: str = "") -> str:
     return "B" if str(zone_id or "").endswith(":B") else "A"
 
 
-def brick_id(kind, scenario, tag: str = "", zone_id: str = "") -> str:
+def brick_id(kind, scenario, tag: str = "", zone_id: str = "", engine: str = "") -> str:
     """Identité de la BRIQUE mesurée : « FVG|A ». Un moteur shadow pur est PRÉFIXÉ par son tag
     (« RANGE_SHADOW:OB|A ») → panier distinct, jamais confondu avec le moteur principal."""
     k = str(kind or "?").strip().upper() or "?"
     sc = normalize_scenario(scenario, zone_id)
     t = str(tag or "").strip().upper()
-    prefix = f"{t}:" if t in SHADOW_ENGINE_TAGS else ""
+    e = str(engine or "").strip().upper()
+    if t in SHADOW_ENGINE_TAGS:
+        prefix = f"{t}:"
+    elif e not in MAIN_ENGINE_TAGS:
+        prefix = f"{e}:"
+    else:
+        prefix = ""
     return f"{prefix}{k}|{sc}"
 
 
@@ -105,7 +112,8 @@ def group_by_brick(rows) -> dict[tuple[str, str], list[float]]:
             r_val = float(r.get("result_r"))
         except (TypeError, ValueError, AttributeError):
             continue
-        brick = brick_id(r.get("kind"), r.get("scenario"), r.get("tag"), r.get("zone_id"))
+        brick = brick_id(
+            r.get("kind"), r.get("scenario"), r.get("tag"), r.get("zone_id"), r.get("engine"))
         out.setdefault((brick, _horizon_of(r.get("tf"))), []).append(r_val)
     return out
 
@@ -185,32 +193,44 @@ def _verdict_map(raw) -> dict:
 
 # ─────────────────────────────── décision d'armement (fonction PURE) ───────────────────────────────
 
-def brick_enabled(verdicts, kind, scenario, tf) -> bool:
+def brick_enabled(verdicts, kind, scenario, tf, *, engine: str = "",
+                  require_proof: bool = False, min_n: int = 30) -> bool:
     """La brique de CE setup a-t-elle le droit de piloter un ordre ?
 
     Renvoie True dès que le verdict est absent ou illisible : le silence de la mesure ne retire
     rien (règle d'or de la charte). Seul un `enabled: false` explicite rétrograde la brique."""
     entry = (_verdict_map(verdicts) or {}).get(
-        verdict_key(brick_id(kind, scenario), _horizon_of(tf)))
+        verdict_key(brick_id(kind, scenario, engine=engine), _horizon_of(tf)))
     if not isinstance(entry, dict):
-        return True
+        return not require_proof
+    try:
+        n = int(entry.get("n") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    if require_proof and n < max(1, int(min_n)):
+        return False
     return bool(entry.get("enabled", True))
 
 
-def brick_state(verdicts, kind, scenario, tf) -> dict:
+def brick_state(verdicts, kind, scenario, tf, *, engine: str = "") -> dict:
     """État complet de la brique (pour l'affichage) : {} si aucun verdict connu."""
     entry = (_verdict_map(verdicts) or {}).get(
-        verdict_key(brick_id(kind, scenario), _horizon_of(tf)))
+        verdict_key(brick_id(kind, scenario, engine=engine), _horizon_of(tf)))
     return dict(entry) if isinstance(entry, dict) else {}
 
 
-def brick_note(verdicts, kind, scenario, tf, min_n: int = 30) -> str:
+def brick_note(verdicts, kind, scenario, tf, min_n: int = 30, *, engine: str = "",
+               require_proof: bool = False) -> str:
     """UNE ligne courte pour le message d'étude détaillé (T4) : où en est la mesure de cette brique.
     Rien à dire tant qu'aucun verdict n'existe → chaîne vide (pas de pavé, pas de remplissage)."""
-    st = brick_state(verdicts, kind, scenario, tf)
+    st = brick_state(verdicts, kind, scenario, tf, engine=engine)
     if not st:
+        if require_proof:
+            label = brick_label(brick_id(kind, scenario, engine=engine))
+            return (f"📏 Brique <b>{label}</b> en observation : "
+                    f"0/{int(min_n)} trades avant autorisation.")
         return ""
-    label = str(st.get("brique") or brick_label(brick_id(kind, scenario)))
+    label = str(st.get("brique") or brick_label(brick_id(kind, scenario, engine=engine)))
     n = int(st.get("n") or 0)
     if not st.get("enabled", True):
         pf, exp = st.get("pf"), st.get("exp")

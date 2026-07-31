@@ -24,6 +24,7 @@ _SYM_CCY: dict[str, tuple[str, ...]] = {
     "NZDUSDm": ("NZD", "USD"), "USDCADm": ("USD", "CAD"), "USDCHFm": ("USD", "CHF"),
     "USDJPYm": ("USD", "JPY"),
     "XAUUSDm": ("USD",), "XAGUSDm": ("USD",), "USOILm": ("USD",),
+    "UKOILm": ("USD",), "XNGUSDm": ("USD",),
     "BTCUSDm": ("USD",), "ETHUSDm": ("USD",),
     "USTECm": ("USD",), "US500m": ("USD",), "JP225m": ("JPY", "USD"), "AUS200m": ("AUD", "USD"),
     # 23/07 : ajout d'instruments (Exness confirmés). Devises = kill-switch news par devise (défensif).

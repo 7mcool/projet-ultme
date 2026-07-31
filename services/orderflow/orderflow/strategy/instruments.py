@@ -36,6 +36,9 @@ INSTRUMENTS: dict[str, Instrument] = {
     # 20/07 : USDSGDm retiré (demande utilisateur, paire peu suivie) et remplacé par le pétrole WTI.
     # Nom broker vérifié en direct (BARS_USOILm_* exportés, 3 décimales, ex. 85.695).
     "USOILm":  Instrument("USOILm", "commodity", "price_action", "", 3, 1e-3, False),
+    # Noms, chiffres et pas verifies directement via l'API MetaTrader 5 du compte Exness (23/07).
+    "UKOILm":  Instrument("UKOILm", "commodity", "price_action", "", 3, 1e-3, False),
+    "XNGUSDm": Instrument("XNGUSDm", "commodity", "price_action", "", 4, 1e-4, False),
     "XAUUSDm": Instrument("XAUUSDm", "metal", "price_action", "", 2, 1e-2, False),
     "XAGUSDm": Instrument("XAGUSDm", "metal", "price_action", "", 3, 1e-3, False),
     "BTCUSDm": Instrument("BTCUSDm", "crypto", "order_flow", "BTC", 2, 1e-2, True),

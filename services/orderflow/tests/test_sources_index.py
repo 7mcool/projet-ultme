@@ -1,10 +1,10 @@
-"""SOURCES_STATUS.json (contrat K1 cerveau → bot) : trois statuts, âges en heures, écriture atomique."""
+"""SOURCES_STATUS.json : santé, non-couverture et attente de cotation."""
 import json
 import os
 
 from orderflow.strategy import sources_index as si
 
-_ALLOWED = {"OK", "STALE", "MISSING"}
+_ALLOWED = {"OK", "STALE", "MISSING", "N/A", "WAITING"}
 
 
 def _syn(tc="OK", tv="STALE", macro="OK", news="MISSING_OR_INVALID", ai="OK", dxy="STALE"):
@@ -25,6 +25,8 @@ def _bars(d1="OK", h4="OK", h1="MISSING", m15="OK"):
 
 def test_statuts_internes_ramenes_aux_trois_du_contrat():
     assert si.normalize_status("OK") == "OK"
+    assert si.normalize_status("NO_COVERAGE") == "N/A"
+    assert si.normalize_status("MARKET_CLOSED") == "WAITING"
     for perime in ("STALE", "DETAIL_STALE", "PUBLISHED_STALE"):
         assert si.normalize_status(perime) == "STALE"
     # Une donnée INVALIDE ou incohérente vaut une donnée ABSENTE : jamais maquillée en OK.
@@ -44,7 +46,7 @@ def test_structure_du_contrat_k1():
         assert entry["status"] in _ALLOWED, name
         assert entry["age_h"] is None or isinstance(entry["age_h"], float)
     # tc/tv/dxy sont décrites par un DÉTAIL, macro/news/ia par une VALEUR (contrat).
-    assert p["sources"]["tc"]["detail"] == "1/2 clés"          # une seule clé TC exploitable
+    assert p["sources"]["tc"]["detail"] == "1 fraîches / 1 absentes (2 clés)"
     assert p["sources"]["dxy"]["detail"].startswith("3/5 majors")
     assert p["sources"]["macro"]["value"] == 0.8
     assert p["sources"]["ia"]["value"] == 0.71
@@ -54,6 +56,20 @@ def test_structure_du_contrat_k1():
     assert ligne == {"tc": "OK", "tv": "STALE", "bars_d1": "OK", "bars_h4": "OK",
                      "bars_h1": "MISSING", "bars_m15": "OK"}
     assert all(v in _ALLOWED for v in p["symbols"]["BTCUSDm"].values())
+
+
+def test_non_coverage_tc_et_bougie_ancienne_ne_sont_pas_des_pannes():
+    obs = {
+        "XPTUSDm": {
+            "synergy": _syn(tc="NO_COVERAGE"),
+            "bars": _bars(h1="STALE"),
+        }
+    }
+
+    p = si.build_payload(obs, now_ts=1.0)
+
+    assert p["symbols"]["XPTUSDm"]["tc"] == "N/A"
+    assert p["symbols"]["XPTUSDm"]["bars_h1"] == "WAITING"
 
 
 def test_une_source_fraiche_quelque_part_suffit_a_dire_ok():

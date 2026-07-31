@@ -10,8 +10,8 @@ Contrat (respecté à la lettre des deux côtés) :
    "sources": {"tc"|"tv"|"dxy": {status, age_h, detail},
                "macro"|"news"|"ia": {status, age_h, value}},
    "symbols": {"<SYMBOLE>": {"tc","tv","bars_d1","bars_h4","bars_h1","bars_m15"}}}
-  status ∈ {"OK","STALE","MISSING"} — trois états, pas plus : le bot ne doit pas avoir à interpréter
-  les statuts internes plus fins (DETAIL_STALE, PUBLISHED_STALE, DETAIL_BIAS_MISMATCH…).
+  status public : OK, STALE, MISSING, N/A ou WAITING. Les deux derniers distinguent
+  une source non couverte et une bougie qui attend une nouvelle cotation.
   age_h = âge en heures (float, 2 décimales) ou None si inconnu.
 
 Ancrage honnête : ce fichier ne dit RIEN de la valeur prédictive d'une source ; il dit seulement si la
@@ -36,7 +36,7 @@ _DETAIL_SOURCES = ("tc", "tv", "dxy")
 
 
 def normalize_status(raw) -> str:
-    """Statut interne (fin) → statut du contrat (3 états).
+    """Statut interne fin vers statut public.
 
     Tout ce qui n'est ni OK ni périmé est déclaré MISSING : une valeur INVALIDE, un détail TC qui ne
     correspond pas au biais publié ou un fichier illisible sont, du point de vue de la décision,
@@ -45,9 +45,19 @@ def normalize_status(raw) -> str:
     s = str(raw or "").upper()
     if s == "OK":
         return "OK"
+    if s in {"N/A", "NA", "NO_COVERAGE", "NOT_APPLICABLE"}:
+        return "N/A"
+    if s in {"WAITING", "PAUSED", "MARKET_CLOSED"}:
+        return "WAITING"
     if "STALE" in s:
         return "STALE"
     return "MISSING"
+
+
+def normalize_bar_status(raw) -> str:
+    """Une bougie ancienne attend une cotation; le moteur la garde STALE en interne."""
+    status = normalize_status(raw)
+    return "WAITING" if status == "STALE" else status
 
 
 def _age(entry) -> float | None:
@@ -65,7 +75,8 @@ def observe_symbol(synergy: dict | None, bar_health: dict | None) -> dict:
     out = {"tc": normalize_status((st.get("tc") or {}).get("status")),
            "tv": normalize_status((st.get("tv") or {}).get("status"))}
     for tf in ("D1", "H4", "H1", "M15"):
-        out[f"bars_{tf.lower()}"] = normalize_status((bars.get(tf) or {}).get("status"))
+        out[f"bars_{tf.lower()}"] = normalize_bar_status(
+            (bars.get(tf) or {}).get("status"))
     return out
 
 
@@ -79,6 +90,8 @@ def _aggregate(entries: list[dict], unit: str) -> dict:
     norm = [(normalize_status(e.get("status")), e) for e in entries]
     ok = [e for s, e in norm if s == "OK"]
     stale = [e for s, e in norm if s == "STALE"]
+    missing = [e for s, e in norm if s == "MISSING"]
+    not_applicable = [e for s, e in norm if s == "N/A"]
     status = "OK" if ok else ("STALE" if stale else "MISSING")
     ages = [a for a in (_age(e) for _, e in norm) if a is not None]
     value = None
@@ -86,8 +99,15 @@ def _aggregate(entries: list[dict], unit: str) -> dict:
         if e.get("value") is not None:
             value = e["value"]
             break
+    parts = [f"{len(ok)} fraîches"]
+    if stale:
+        parts.append(f"{len(stale)} anciennes")
+    if missing:
+        parts.append(f"{len(missing)} absentes")
+    if not_applicable:
+        parts.append(f"{len(not_applicable)} non couvertes")
     return {"status": status, "age_h": (min(ages) if ages else None),
-            "detail": f"{len(ok)}/{n} {unit}", "value": value}
+            "detail": " / ".join(parts) + f" ({n} {unit})", "value": value}
 
 
 def build_payload(observations: dict, dxy_detail: str = "", now_ts: float | None = None) -> dict:

@@ -3,6 +3,16 @@ from orderflow.strategy.zone_registry import map_symbol
 from tests._bars import UPTREND, UPTREND_OB, mkbar
 
 
+def test_nouvelles_energies_ont_les_caracteristiques_broker_exactes():
+    ukoil = get("UKOILm")
+    gas = get("XNGUSDm")
+    assert ukoil is not None and ukoil.klass == "commodity"
+    assert ukoil.digits == 3 and ukoil.point == 1e-3
+    assert gas is not None and gas.klass == "commodity"
+    assert gas.digits == 4 and gas.point == 1e-4
+    assert not ukoil.weekend_open and not gas.weekend_open
+
+
 def test_map_symbol_veto_blocks_setups():
     # D1 haussier mais H4 en range → aucun setup (VETO indirect via biais)
     flat = [mkbar(10, 10.5, 9.5, 10, i) for i in range(12)]
