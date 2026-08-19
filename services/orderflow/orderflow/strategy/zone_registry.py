@@ -15,6 +15,7 @@ from . import bias as bias_mod
 from . import fusion as fusion_mod
 from . import ichimoku as ichimoku_mod
 from . import pivots as pivots_mod
+from . import retest as retest_mod
 from . import shadow as shadow_mod
 from .shadow import killzone_session  # Phase B (22/07) — filtre session
 from . import synergy as synergy_mod
@@ -358,7 +359,17 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                # Phase C (22/07) — SL variable + CHoCH intrazone
                sl_variable_enabled: bool = False,
                require_choch: bool = False,
-               confirm_min_score: float = 0.0) -> tuple[Bias, list[Zone], list[Setup]]:
+               confirm_min_score: float = 0.0,
+               # INJONCTIONS 2026-08-17 — séquence cassure → retest → liquidité (cf. retest.py)
+               retest_enforce: bool = False,
+               retest_min_body: float = 0.35,
+               retest_lookback_ltf: int = 8,
+               retest_exiger_reprise: bool = True,
+               retest_sl_buffer_atr: float = 0.20,
+               retest_min_stop_atr: float = 1.0,
+               retest_max_stop_atr: float = 3.5,
+               retest_rr: float = 1.0,
+               risk_pct_base: float = 1.0) -> tuple[Bias, list[Zone], list[Setup]]:
     """`h4` = bougies de CARTOGRAPHIE (H4 swing, H1 day, M15 intraday — cf. contrat K5).
     `bias_bars` = bougies servant au BIAIS : le VETO reste D1→H4 pour les TROIS horizons (charte),
     donc les passes H1/M15 passent les vraies H4 ici. Absent = biais calculé sur `h4` (ancien
@@ -382,12 +393,40 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
     # Cartographie POI dans le sens du biais. L'OB PILOTE l'entrée (cours : on entre par la ZONE) ;
     # combo sweep+FVG = candidat en MESURE shadow (seuil d'adoption pré-enregistré PF>=1.25,
     # AUCUN résultat encore — le sweep n'était jamais loggé ; cf. PLAN_APPLICATION items D/J).
+    atr_val = atr(h4, period=14)
+
+    # ── INJONCTIONS DU 2026-08-17 — la séquence CASSURE → RETEST → LIQUIDITÉ gouverne l'armement ──
+    # Quand elle est active, UNE SEULE zone peut porter un ordre : celle que la cassure vient de
+    # CRÉER, et seulement si les sept termes du §13/§14 sont réunis. Toute la cartographie continue
+    # d'exister (contexte, POI affichés, mesure), mais elle n'arme plus rien par elle-même — c'est
+    # exactement ce que le §1 interdisait au moteur historique de faire.
+    retest_verdict = None
+    if retest_enforce:
+        retest_verdict = retest_mod.sequence_retest(
+            h4, ltf_bars, direction, atr_val, symbol=symbol, tf=tf, lb=lb,
+            min_disp=0.50, lookback_pivots=bos_lookback_pivots,
+            equal_tol_atr=equal_tol_atr, sl_buffer_atr=retest_sl_buffer_atr,
+            reaction_min_body=retest_min_body, reaction_lookback=retest_lookback_ltf,
+            exiger_reprise=retest_exiger_reprise, swings=swings)
+        # « Pourquoi il n'y a pas de trade » doit être LISIBLE, pas déduit d'un silence. L'étape
+        # atteinte part dans le feed BIAS_<SYM>.txt, donc dans le bot. Séparateur « · » et non
+        # « | » : l'EA découpe ce fichier sur les barres verticales.
+        if not retest_verdict.ok:
+            _note = f"retest {retest_verdict.etape} — {retest_verdict.raison}".replace("|", "/")
+            bias.note = f"{bias.note} · {_note}".strip(" ·") if bias.note else _note
+
     zones: list[Zone] = []
     zones += zones_mod.find_order_blocks(h4, swings, direction, symbol=symbol, tf=tf, max_ob=multi_ob,
                                          bos_lookback_pivots=bos_lookback_pivots)
     zones += zones_mod.find_fvg(h4, direction, symbol=symbol, tf=tf)
-
-    atr_val = atr(h4, period=14)
+    contexte: list[Zone] = []
+    if retest_enforce:
+        # La carte reste publiée pour le contexte (kept), mais seule la zone du verdict est
+        # CANDIDATE à porter un ordre. Aucun verdict → aucune candidate → aucun ordre.
+        contexte = list(zones)
+        zones = [retest_verdict.zone] if (retest_verdict.ok and retest_verdict.zone is not None) else []
+        for zc in contexte:
+            zc.status = "contexte_retest"
     adr_val = adr(d1, period=14)                   # amplitude quotidienne moyenne (réalisme TP / contexte)
     # bougie H4 anormale (spike = piège) : amplitude de la dernière close >> k·ATR (garde-fou FUSION)
     abnormal = bool(h4 and atr_val > 0 and h4[-1].amplitude > abnormal_atr_k * atr_val)
@@ -429,12 +468,19 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
     day_wch = bias_mod.day_watch(d1, lb)
     setups: list[Setup] = []
     kept: list[Zone] = []
+    kept.extend(contexte)          # POI de contexte : cartographiés et mesurés, jamais armés
 
     for z in zones:
         # péremption : bougies postérieures à la FIN DE FORMATION (pas de la création) — corrige le off-by-one
         after = [b for b in h4 if b.ts > (z.formed_ts or z.created_ts)]
         zones_mod.refresh_zone_status(z, after)
-        if z.status in ("mitigated", "invalidated", "weak_base"):
+        # En mode RETEST, « mitigée » ne peut PAS être un motif d'exclusion : le retest EST la
+        # touche. Exiger une zone vierge (mit ≤ 1) et exiger le retour du prix sont deux règles
+        # contradictoires — les injonctions tranchent pour le retour (§2.5, §5). Seule
+        # « invalidated » (clôture franche au-delà du distal, confirmée) reste éliminatoire :
+        # c'est le §10, « le prix casse la zone mais réintègre fortement l'ancienne structure ».
+        _mortelles = ("invalidated",) if retest_enforce else ("mitigated", "invalidated", "weak_base")
+        if z.status in _mortelles:
             kept.append(z)
             continue
         if z.kind == "FVG" and z.mitigations > 1:      # FVG : fraîche, mit ≤ 1
@@ -475,7 +521,11 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         # pd_dealing_range=True → gate FIDÈLE aux cours sur le DEALING RANGE H4. Le fib dealing-range reste
         # de toute façon annoté (pd_range_fib) → mesurable en shadow avant de le promouvoir en porte dure.
         pd_ok = zone_pd_ok(z, range_lo, range_hi) if pd_dealing_range else zone_pd_ok(z)
-        if not pd_ok:
+        # En mode RETEST le premium/discount reste ANNOTÉ mais ne bloque plus : une zone née d'une
+        # cassure haussière est, par construction, souvent en premium. Le §9 des injonctions fixe
+        # l'ordre des conditions et n'y fait pas figurer le premium/discount ; l'y garder en porte
+        # dure supprimerait la quasi-totalité des retests sans qu'aucune mesure ne le justifie.
+        if not pd_ok and not retest_enforce:
             z.status = "invalidated"
             kept.append(z)
             continue
@@ -526,6 +576,15 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                         of_veto_enabled=of_veto_enabled, of_arm_min=of_arm_min,
                         require_choch=require_choch)
         z.armed = conf.armed
+        if retest_enforce and retest_verdict is not None:
+            # La réaction a DÉJÀ été constatée par la séquence, et plus sévèrement que `_confirm` :
+            # rejet de corps franc PUIS reprise de structure sur l'UT d'exécution (§5). On lui fait
+            # donc autorité — sinon un rejet mou d'une autre brique pourrait désarmer un retest
+            # complet, ou l'inverse.
+            _reac = retest_verdict.reaction or {}
+            z.armed = bool(retest_verdict.ok)
+            z.confirm_mode = "retest_cassure"
+            z.confirm_score = float(_reac.get("score") or 0.0)
         # PORTE CONFIRMATION MINIMALE (mesuré 23/07, hors XAU manuel) — PRICE_ACTION UNIQUEMENT : un rejet
         # FAIBLE (confirm_score sous le seuil) n'est pas la vraie confirmation des cours et perd en mesure
         # (confirm<0.5 → -7R ; >=0.5 → +6R, edge porté par CHoCH 0.85 / sweep 0.5 / rejet de corps franc).
@@ -533,6 +592,7 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         # DESIGN (armement par défaut, charte) — les gater tuerait ces flux à tort. La zone reste KEPT
         # (cartographiée + mesurée) ; seule la POSE est retenue. Réversible via strategy_confirm_min_score=0.0.
         if (z.armed and confirm_min_score > 0 and ins.confirm_mode == "price_action"
+                and not retest_enforce
                 and (z.confirm_score or 0.0) < confirm_min_score):
             z.armed = False
             z.status = "confirm_faible"
@@ -551,8 +611,26 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
             continue
 
         fvg_bounds = (z.zone_lo, z.zone_hi) if z.kind == "FVG" else None
-        e = build_entry(z, atr_val, sl_buffer_atr=sl_buffer_atr, fvg_bounds=fvg_bounds,
-                        sl_variable=sl_variable_enabled)
+        retest_rejet = ""
+        if retest_enforce and retest_verdict is not None:
+            # §6 : le SL vient de l'INVALIDATION calculée par la séquence (sous le balayage de
+            # liquidité / le creux structurel), jamais du bord de la zone. §11 : l'entrée n'est
+            # jamais remontée vers le marché pour être exécutée plus vite.
+            _obst = retest_mod.obstacle_structurel(
+                swings, direction, max(z.proximal, last_close) if direction > 0
+                else min(z.proximal, last_close))
+            e = retest_mod.build_entry_retest(
+                retest_verdict, atr_val, last_close, direction, rr=retest_rr,
+                min_stop_atr=retest_min_stop_atr, max_stop_atr=retest_max_stop_atr,
+                swings=swings)
+            if e is not None and "rejet" in e:
+                retest_rejet = str(e["rejet"])
+                z.status = f"retest_{retest_rejet}"
+                z.armed = False
+                e = None
+        else:
+            e = build_entry(z, atr_val, sl_buffer_atr=sl_buffer_atr, fvg_bounds=fvg_bounds,
+                            sl_variable=sl_variable_enabled)
         if e is None:
             continue
         zid = make_zone_id(z, ins.digits)
@@ -694,10 +772,19 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
                 e["entry"], e["sl"], atr_val, dirn, hour_utc, news_flag,
                 current_price=cur_price, proximal=z.proximal),
         }
+        if retest_enforce and retest_verdict is not None:
+            # Les TROIS objets du §7 restent séparés dans la mesure : la zone, la liquidité, et le
+            # niveau d'invalidation. Plus l'étape atteinte, pour pouvoir dire pourquoi ça passe.
+            meta.update(retest_verdict.as_meta())
+            meta["scenario"] = "RETEST"
+            meta["source_cours"] = "INJONCTIONS_2026-08-17"
+            meta["sl_base"] = e.get("sl_base")
+            meta["sl_mode"] = e.get("sl_mode")
+            meta["obstacle_structurel"] = _obst
         setups.append(Setup(
             symbol=symbol, instrument_class=ins.klass, tf=tf, kind=z.kind, side=z.side,
             direction=e["direction"], zone_id=zid, entry=e["entry"], sl=e["sl"], tp=e["tp"],
-            rr=e["rr"], atr=round(atr_val, 8), risk_pct=1.0, bias_d1=bias.d1, bias_h4=bias.h4,
+            rr=e["rr"], atr=round(atr_val, 8), risk_pct=risk_pct_base, bias_d1=bias.d1, bias_h4=bias.h4,
             pd_side=z.pd_side, fib_pos=round(z.fib_pos, 4), swept=z.swept,
             confirm_mode=z.confirm_mode, confirm_score=z.confirm_score, fingerprint=zid, meta=meta,
         ))
@@ -721,7 +808,10 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         #
         # Il n'est produit que si sa géométrie est saine — sinon rien : mieux vaut un plan de moins
         # qu'un plan bancal.
-        if not scenario_b:
+        # En mode RETEST, le scénario B est INTERDIT : c'est un ordre STOP posé sur la cassure,
+        # c'est-à-dire exactement le « chasser le prix » que le §11 proscrit (« si le prix a déjà
+        # effectué une forte impulsion après la cassure, NE PAS acheter au sommet »).
+        if not scenario_b or retest_enforce:
             continue
         b = build_breakout(z, atr_val, cur_price, sl_buffer_atr=sl_buffer_atr)
         if b is None:
@@ -762,7 +852,7 @@ def map_symbol(ins: Instrument, d1: list, h4: list, ltf_bars=None, of_state=None
         # qu'un est rempli) et les deux se PARTAGENT le risque de l'idée.
         meta["twin"] = zid_b
         meta_b["twin"] = zid
-        setups[-1].risk_pct = 0.5          # A : moitié du risque de l'idée
+        setups[-1].risk_pct = risk_pct_base / 2.0   # A : moitié du risque de l'idée
         setups.append(Setup(
             symbol=symbol, instrument_class=ins.klass, tf=tf, kind=z.kind, side=z.side,
             direction=b["direction"], zone_id=zid_b, entry=b["entry"], sl=b["sl"], tp=b["tp"],

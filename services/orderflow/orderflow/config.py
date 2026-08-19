@@ -225,6 +225,32 @@ class Settings(BaseSettings):
                                                # Enrichit la CARTE des POI ("cartographier à l'avance") ; le dedup
                                                # garde toujours 1 setup/sens à l'armement.
     strategy_equal_tol_atr: float = 0.10       # tolérance (×ATR) des equal highs/lows (liquidité annotée). 0 = off.
+
+    # ── INJONCTIONS DE CORRECTION DU 2026-08-17 (utilisateur) — module strategy/retest.py ────────
+    # Le moteur historique armait une limite dès qu'une zone du bon sens existait, AVANT toute
+    # cassure, sans exiger de prise de liquidité, avec le stop calé sur le bord de la zone. Les
+    # injonctions interdisent les trois. Quand `retest_enforce` est vrai, un ordre n'existe que si
+    # les SEPT termes du §13/§14 sont réunis : cassure confirmée par clôture · zone de retest
+    # identifiée · liquidité identifiée · scénario de liquidité validé · zone d'invalidation
+    # identifiée · SL derrière la structure · R:R acceptable.
+    #
+    # HONNÊTETÉ : cette règle est FIDÈLE aux injonctions, elle n'est PAS mesurée. Ce qui est mesuré,
+    # c'est que l'ancienne perdait (−0,013 R sur 1 339 trades résolus ; −0,167 R sur 12 XAUUSD).
+    # Durcir les conditions réduit le nombre de trades ; cela ne crée pas un avantage par soi-même.
+    # RISQUE PAR TRADE, en % de l'ÉQUITÉ VIVANTE (donc composé : le compte monte, le lot monte).
+    # 1.0 = la charte (0,5-1 %). Décision utilisateur du 2026-08-19 : 2.0 sur le compte démo de
+    # 1 000 $. CE QUE ÇA VEUT DIRE, en clair : 2 % double la vitesse de croissance ET la vitesse de
+    # perte. Dix pertes d'affilée = −18 % du compte ; l'EA plafonne de toute façon à
+    # ZoneRiskPercentMax, qui doit être relevé en même temps sinon le plafond gagne en silence.
+    strategy_risk_pct_base: float = 1.0
+    strategy_retest_enforce: bool = True
+    strategy_retest_min_body: float = 0.35     # corps minimal de la bougie de rejet (fraction de son amplitude)
+    strategy_retest_lookback_ltf: int = 8      # bougies d'exécution examinées pour le rejet
+    strategy_retest_exiger_reprise: bool = True  # exiger AUSSI la reprise de structure sur l'UT d'exécution (§5)
+    strategy_retest_sl_buffer_atr: float = 0.20  # tampon anti-mèche sous l'invalidation, en ATR (§6)
+    strategy_retest_min_stop_atr: float = 1.0    # plancher : un stop n'est jamais collé (mesuré : SL large domine)
+    strategy_retest_max_stop_atr: float = 3.5    # au-delà, la distance d'invalidation est jugée absurde → pas de plan
+    strategy_retest_rr: float = 1.0              # TP = rr × risque. 1R = ce que la mesure retient (FIX 1R domine)
     # LOT 3 — un pivot n'est validé qu'après quelques bougies : en ne regardant QUE le dernier pivot,
     # un BOS vieux de quelques bougies était OUBLIÉ (OB disponible 5,1 % des tours ; 72 % avec k=3).
     # La DÉFINITION du BOS ne change pas (clôture du corps au-delà d'un swing + displacement ≥ 0.50).

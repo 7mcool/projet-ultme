@@ -1301,7 +1301,18 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                               sl_variable_enabled=settings.strategy_sl_variable_enabled,
                               require_choch=settings.strategy_require_choch_intrazone,
                               # 23/07 — seuil minimal de confirmation (n'arme que sur réaction franche, mesuré)
-                              confirm_min_score=settings.strategy_confirm_min_score)
+                              confirm_min_score=settings.strategy_confirm_min_score,
+                              # 19/08 — INJONCTIONS UTILISATEUR : cassure confirmée → retest →
+                              # liquidité balayée → réaction, SL derrière l'invalidation (retest.py).
+                              retest_enforce=settings.strategy_retest_enforce,
+                              retest_min_body=settings.strategy_retest_min_body,
+                              retest_lookback_ltf=settings.strategy_retest_lookback_ltf,
+                              retest_exiger_reprise=settings.strategy_retest_exiger_reprise,
+                              retest_sl_buffer_atr=settings.strategy_retest_sl_buffer_atr,
+                              retest_min_stop_atr=settings.strategy_retest_min_stop_atr,
+                              retest_max_stop_atr=settings.strategy_retest_max_stop_atr,
+                              retest_rr=settings.strategy_retest_rr,
+                              risk_pct_base=settings.strategy_risk_pct_base)
         if bias is None or tf == "H4":
             bias = b                       # le BIAIS publié reste celui du top-down D1→H4
         zones += z

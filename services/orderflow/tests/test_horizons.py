@@ -192,6 +192,11 @@ def test_horizon_h1_sans_bougies_est_saute_proprement(tmp_path, monkeypatch, cap
     simplement sauté (log INFO) — les deux autres flux continuent de tourner."""
     now = time.time()
     monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    # 19/08 : ce test vérifie la PLOMBERIE (horizons/expiration/pause), pas la règle
+    # d'entrée. La séquence cassure→retest des injonctions du 17/08 est donc explicitement
+    # désarmée ici : sinon ces bougies synthétiques, qui ne contiennent aucune cassure
+    # suivie d'un retest, ne produiraient plus aucun setup et le test parlerait d'autre chose.
+    monkeypatch.setattr(settings, "strategy_retest_enforce", False)
     for tf in ("D1", "H4", "M15"):
         _write_bars(tmp_path, "BTCUSDm", tf, now)                  # ... et PAS de H1
     runner._setup_cache.clear()
@@ -216,6 +221,11 @@ def test_horizon_h1_sans_bougies_est_saute_proprement(tmp_path, monkeypatch, cap
 def test_les_trois_horizons_tournent_quand_les_bougies_sont_la(tmp_path, monkeypatch):
     now = time.time()
     monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    # 19/08 : ce test vérifie la PLOMBERIE (horizons/expiration/pause), pas la règle
+    # d'entrée. La séquence cassure→retest des injonctions du 17/08 est donc explicitement
+    # désarmée ici : sinon ces bougies synthétiques, qui ne contiennent aucune cassure
+    # suivie d'un retest, ne produiraient plus aucun setup et le test parlerait d'autre chose.
+    monkeypatch.setattr(settings, "strategy_retest_enforce", False)
     for tf in ("D1", "H4", "H1", "M15"):
         _write_bars(tmp_path, "BTCUSDm", tf, now)
     runner._setup_cache.clear()

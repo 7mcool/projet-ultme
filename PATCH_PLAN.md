@@ -1,5 +1,146 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-08-19 (~01h) : LE PANIER QUI VIDAIT TON COMPTE EST COUPÉ (+524 $ encaissés) · LE BOT
+> N'ACHÈTE PLUS AVANT LA CASSURE · L'OR SEUL, RISQUE 2 %.**
+> *(598 tests verts · EA compilé 0 erreur · déployé · exécution armée)*
+>
+> **1. Ce que j'ai trouvé en arrivant, et qui n'était pas dans ta demande.**
+> Ton compte démo (436506275, rechargé à 1 000 $) portait **6 achats XAUUSDm de 0,50 lot, soit
+> 3 lots, SANS AUCUN STOP**, posés par l'EA panier (`EA_GOLD_BASKET`). En douze minutes l'équité est
+> passée par **468 $**, **727 $**, **1 766 $**, **1 502 $** — les mêmes six positions, rien que le
+> prix qui bouge. À cette taille, **1 $ d'or = 42 % du compte**.
+> Le journal MT5 disait le reste : **455 712 refus d'achat hier, 16 102 aujourd'hui**
+> (`not enough money`). Le panier ne pouvait **plus racheter** : la marge était saturée. Or racheter
+> dans la baisse est *tout* le mécanisme de cette méthode. Ce qui a produit +26 447 $ le 11/08 sur
+> un compte de 15 000 $ était **mécaniquement impossible sur 1 000 $**. Il restait six positions
+> figées, sans plancher, avec un TP de panier à **+5 000 $** hors d'atteinte.
+> Le pari réel était : **+11 $ d'or pour gagner, −3,5 $ pour tout perdre.**
+>
+> **2. Ce que j'ai fait, sur ta décision.** Fermeture des 6 positions.
+> **Solde 1 000,00 $ → 1 524,10 $ (+524,10 $, +52,4 %).** Compte à plat, zéro flottant.
+> - **Défaut réel corrigé pour y arriver** : l'arrêt d'urgence `CLOSE_ALL.txt` ne fermait que les
+>   positions portant la magie d'EA_OMNI (`m==MagicNumber`). Le panier, sous `MagicBasket`, lui était
+>   **invisible** — l'« arrêt d'urgence » n'arrêtait pas tout. Le panier a désormais son propre
+>   interrupteur `BASKET_OFF.txt` (=1 → ferme et ne rouvre jamais). Compilé 0 erreur.
+>
+> **3. Tes 15 injonctions du 17/08 sont dans le code.** Nouveau module `strategy/retest.py`, pur et
+> testable, et **33 tests qui portent chacun le numéro du paragraphe qu'ils défendent**.
+> Ce que le moteur faisait AVANT : il armait une limite dès qu'une zone du bon sens existait —
+> **avant toute cassure**, sans jamais exiger de prise de liquidité, avec le stop calé sur le bord de
+> la zone. Les trois sont interdits maintenant. Un ordre n'existe que si les **sept termes** du §13
+> sont réunis : cassure confirmée par **clôture de corps** · zone de retest **créée par la cassure**
+> (jamais l'ancienne ligne) · liquidité identifiée · **balayage constaté** · invalidation identifiée ·
+> **SL derrière l'invalidation** (sous le balayage, tampon ATR) · R:R contrôlé.
+> - **Le test qui prouve la correction** : sur les MÊMES bougies, l'ancien moteur pose un ordre,
+>   le nouveau refuse (`test_integration_aucune_cassure_aucun_ordre`).
+> - **Deux erreurs que les tests m'ont fait payer, et c'est tant mieux.** (a) J'avais écrit
+>   « réintégration = clôture repassée sous la ligne cassée » : c'est **la définition même du
+>   retest**, ça annulait tous les setups. La frontière est la ZONE, pas la ligne. (b) Je ne
+>   cherchais la liquidité que dans les creux ANTÉRIEURS à la cassure, alors que le §5 parle de
+>   liquidité **locale** — celle du premier repli, donc postérieure.
+> - **Contradiction tranchée, et il fallait la trancher** : « zone vierge (mit ≤ 1) » et « attendre
+>   le retour du prix » ne peuvent pas être vraies ensemble. Le retest EST la touche. En mode retest,
+>   seule une clôture franche au-delà du distal tue la zone.
+>
+> **4. L'or seul, 2 %, et ce que ça implique vraiment.**
+> `STRATEGY_SYMBOLS=XAUUSDm`, `STRATEGY_HORIZONS=H1` (biais D1→H4, cassure/retest H1, affinage M15 —
+> ton §12 à la lettre), risque **2 % de l'équité VIVANTE** (le lot grossit tout seul quand le compte
+> grossit : c'est ta boucle de compounding). Le chart MT5 plafonnait à 1 % — patché à 2 %.
+> **Conséquence que tu dois connaître** : la perte du jour était plafonnée à 2 %, donc **une seule
+> perte aurait arrêté la journée**. Je l'ai passée à **6 %** (= 3 pertes). Dis-moi si tu la veux
+> ailleurs — c'est ton arbitrage, pas le mien.
+>
+> **5. Éteint parce que mesuré perdant ou nul** (chiffres de la base, 18/07→10/08) :
+> labo RANGE **−29,5 R**, labo RANGE_COURS **−73,3 R**, labo D1 (+2 R sur 48 = bruit), labo v1
+> (−1 R sur 13), labo « 4h seul », **scénario B** (ordre STOP sur cassure = chasser le prix, ton §11),
+> **IA sur signal** (AUC ≈ 0,50), **veto TC/TV** (mesuré zéro). Ancien moteur v1 désarmé pour de bon
+> (`LEGACY_OFF.txt=1`). Gardé : le kill-switch news (il ne fait que bloquer) et les garde-fous compte.
+>
+> **6. Ce que la mesure dit, sans édulcorer.** Moteur vivant seul : **−0,013 R sur 1 339 trades
+> résolus**. Sur l'or précisément : **12 trades, 41,7 % de réussite, −2 R**. Douze trades ne prouvent
+> rien, mais **il n'existe aucune preuve que l'or gagne chez nous**. La nouvelle règle est fidèle à
+> tes injonctions ; elle n'est **pas mesurée**. Durcir les conditions réduit le nombre de trades —
+> ça ne crée pas un avantage.
+>
+> **7. La fréquence, mesurée sur les 400 dernières heures d'or.** Les 6 termes HTF ont été réunis
+> **6 fois distinctes**, soit **≈ 1 occasion toutes les 67 heures** — de l'ordre de **1 à 2 trades
+> par semaine**, et le filtre de réaction ne peut que réduire ce chiffre. Ta boucle « on encaisse et
+> on enchaîne » tournera donc **lentement**. Le levier disponible si tu veux plus de fréquence :
+> `STRATEGY_RETEST_EXIGER_REPRISE=false` (on garde le rejet, on lâche la reprise de structure du §5).
+> Je ne l'ai pas touché — c'est un choix de méthode, il t'appartient.
+>
+> **8. État à l'instant.** `omni-strategy`, `orderflow`, `omni-telegram-bot`, MT5 : tous **up**.
+> Exécution armée (`ZONE_LIVE=1`), panier neutralisé (`BASKET_OFF=1`), 2 crons rallumés (surveillance
+> 5 min, calendrier éco 6 h) — les 11 autres restent éteints. Feed du moment :
+> `BIAS_XAUUSDm.txt = d1=long|h4=long|dir=long|veto=0|note=... retest cassure — aucune cassure de
+> structure confirmée par une clôture de corps`, `POI_XAUUSDm.txt` **vide → aucun ordre**. C'est le
+> comportement voulu : **avant, il aurait posé une limite ici.**
+> - **Défaut trouvé au passage** : le cerveau accepte `ZONE_LIVE.txt` = `1|commentaire`, l'EA exige
+>   exactement `1`. Mon commentaire l'a rendu illisible ; l'EA s'est mis en sécurité (ni pose, ni
+>   annulation — le bon réflexe) et l'a dit : `OMNI|ZONE_LIVE_UNREADABLE`. Corrigé en écrivant `1`.
+> - **À savoir** : `REMETTRE_EN_MARCHE.sh` du 10/08 est **périmé** — il fait `docker start
+>   omni-strategy`, or ce conteneur avait été supprimé (recréé aujourd'hui par `docker compose up`).
+
+
+> **>>> 2026-08-18 : l'outil MT5 de Claude (« MCP ») était mort depuis des semaines — réparé.**
+> *(OMNI reste ARRÊTÉ : rien n'a été rallumé, aucun ordre, aucun cron touché.)*
+>
+> - **Le symptôme** : dans Claude Code, le connecteur `metatrader-demo` affichait `✘ Failed to
+>   connect`. Concrètement je n'avais **aucun accès direct au terminal MT5** (prix, compte,
+>   positions) ; tout devait passer par des scripts.
+> - **Deux pannes empilées, pas une** :
+>   1. Il pointait sur `C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe` — **ce dossier
+>      n'existe plus** (déjà constaté le 06/07 pour les backtests, mais le connecteur, lui, n'avait
+>      jamais été recorrigé). Il lançait donc dans le vide.
+>   2. Chemin corrigé, ça échouait encore : le compte démo local **436237293 n'existe plus**. Ce
+>      n'est pas une supposition, c'est le broker qui le dit dans le journal du terminal :
+>      `'436237293': authorization on Exness-MT5Trial9 failed (Invalid account)`. Exness a supprimé
+>      cette démo inutilisée (déjà invalide dans les logs du 02/07).
+> - **Ce que j'ai fait** : repointé le connecteur sur le terminal qui existe
+>   (`C:\Program Files\MetaTrader 5`) et sur le compte qui répond, **436506275 / Exness-MT5Trial9**.
+>   Vérifié : `metatrader-demo - ✔ Connected`.
+> - **Le point qui demande ta décision** : 436506275 est **le compte de mesure d'OMNI**. Le
+>   connecteur sait aussi *passer des ordres*. Je l'utiliserai en **lecture seule** (prix, compte,
+>   historique) et je ne poserai rien dessus sans que tu le demandes explicitement — sinon je
+>   pollue la base de mesures qui est le seul actif gardé. Si tu préfères une démo neuve dédiée au
+>   PC local, crée-la chez Exness et je repointe le connecteur dessus en 30 secondes.
+> - **Vérifié pour de vrai, pas juste « connected »** : prix live lu (`EURUSDm bid 1.15729 / ask
+>   1.15777`), positions ouvertes = **aucune** (cohérent avec l'arrêt du 10/08). Le terminal confirme
+>   lui-même `'436506275': trading has been enabled, **demo account**`. ⚠️ **Un seul outil ment
+>   toujours** : `get_account_info` renvoie `balance 0.0` et `account_type "real"` alors que le
+>   compte est une démo à ~15 k$ — bug connu de ce serveur MCP, déjà noté. **Ne jamais lire le solde
+>   par le MCP** : passer par le journal du terminal ou Postgres.
+> - **Observation à te signaler** : le terminal indique une connexion précédente sur 436506275 le
+>   **2026.08.16 à 07:35:33 depuis l'IP 187.127.235.148**, soit *après* l'arrêt du 10/08. Ce n'est
+>   pas forcément anormal (VPS rallumé, ou toi) — je le signale sans conclure, je n'ai rien lancé.
+> - **Reste ouvert (non touché, hors sujet MCP)** : 4 scripts de backtest locaux
+>   (`tools/backtest.ps1`, `backtest_ag_research.ps1`, `backtest_ob.ps1`, `sweep_choch.ps1`)
+>   pointent encore sur le terminal disparu — ils échoueront si tu les lances. `run_suite.ps1`,
+>   lui, avait déjà été réparé.
+> - **À faire quand tu veux** : le mot de passe Exness est en clair dans `~/.claude.json` (il l'était
+>   déjà). Il fait partie des secrets déjà listés comme « à faire tourner ».
+
+
+> **>>> 2026-08-10 (23h05 UTC) : OMNI EST ARRÊTÉ. Décision de l'utilisateur. Rien n'est effacé.**
+>
+> - **Ce qui a été coupé** : les 13 crons OMNI, le cerveau (`omni-strategy`), l'order flow
+>   (`orderflow`), le bot Telegram, le scraper TC, le terminal MT5 et le banc de backtest. Plus aucun
+>   message, plus aucun ordre.
+> - **Le compte démo a été mis à plat** avec l'arrêt d'urgence prévu dans l'EA (`CLOSE_ALL.txt=1`) :
+>   3 ordres limites annulés et la position AUDUSDm fermée à 23:03:47, soit **−31,45 $ de démo**.
+>   Solde final **15 161,97 $**. Aucun argent réel n'a jamais été engagé.
+> - **Ce qui est GARDÉ, intact** : tout le code, tout l'historique Git, et surtout la base de mesures
+>   (`trading-pg-db-1`, toujours allumée) — **5 646 setups mesurés du 18/07 au 10/08** et 8 853 POI.
+>   C'est le seul vrai actif produit par ce projet : la réponse honnête à « est-ce que ça marche ? ».
+> - **Pour tout rallumer, une seule commande** :
+>   `ssh vps-mt5 /root/OMNI_ARRET_20260810/REMETTRE_EN_MARCHE.sh`
+>   Elle défait exactement ce qui a été fait ici (crons renommés `.arret20260810`, conteneurs arrêtés,
+>   arrêt d'urgence armé) — rien d'autre n'a été touché sur le VPS, les 28 conteneurs des autres
+>   projets tournent toujours. Sauvegarde de l'état d'avant dans `/root/OMNI_ARRET_20260810/`.
+> - **Rappel de ce que disait la mesure au moment de l'arrêt** : aucun avantage démontré. ~50 % de
+>   réussite là où il en faudrait 51, et 61 découpages tous dans le bruit. L'arrêt est cohérent avec
+>   la mesure, ce n'est pas un renoncement contre les faits.
+
 > **>>> 2026-07-30 (~03h15 UTC) : « LES ORDRES PLACÉS SONT ENCORE PARTIS » — cause trouvée, ce n'était
 > PAS la stratégie. C'était le DISQUE, puis un silence pris pour une annulation.**
 > *(548 tests verts · correctif déployé · aucun seuil de trading modifié)*

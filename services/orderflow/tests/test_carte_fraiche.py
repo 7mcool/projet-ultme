@@ -101,6 +101,11 @@ def test_l_expiration_est_replafonnee_a_la_duree_annoncee(tmp_path, monkeypatch)
     from test_horizons import _StorageBidon, _write_bars
 
     monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    # 19/08 : ce test vérifie la PLOMBERIE (horizons/expiration/pause), pas la règle
+    # d'entrée. La séquence cassure→retest des injonctions du 17/08 est donc explicitement
+    # désarmée ici : sinon ces bougies synthétiques, qui ne contiennent aucune cassure
+    # suivie d'un retest, ne produiraient plus aucun setup et le test parlerait d'autre chose.
+    monkeypatch.setattr(settings, "strategy_retest_enforce", False)
     monkeypatch.setattr(settings, "strategy_zone_expiry_hours", 48)
     monkeypatch.setattr(settings, "strategy_gate_require_proof_for_live", False)
     now = _t.time()

@@ -177,6 +177,11 @@ def test_runner_arme_le_4h_seul_quand_le_flag_est_on(tmp_path, monkeypatch):
     Les setups partent dans le feed POI, marqués engine=h4_only_armed (mesure Zone 1), et le shadow
     « 4h seul » du même actif NE double PAS (le biais publié n'est plus veto)."""
     monkeypatch.setattr(settings, "strategy_gate_require_proof_for_live", False)
+    # 19/08 : ce test vérifie la PLOMBERIE (horizons/expiration/pause), pas la règle
+    # d'entrée. La séquence cassure→retest des injonctions du 17/08 est donc explicitement
+    # désarmée ici : sinon ces bougies synthétiques, qui ne contiennent aucune cassure
+    # suivie d'un retest, ne produiraient plus aucun setup et le test parlerait d'autre chose.
+    monkeypatch.setattr(settings, "strategy_retest_enforce", False)
     envois = []
     storage = _run_symbole_muet(tmp_path, monkeypatch, envois, arm=True)
 

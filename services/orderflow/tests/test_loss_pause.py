@@ -85,6 +85,11 @@ def test_le_feed_ne_porte_plus_aucun_blocage_apres_une_perte(tmp_path, monkeypat
     monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
     monkeypatch.setattr(settings, "strategy_gate_require_proof_for_live", False)
     monkeypatch.setattr(settings, "strategy_cap_symbole_sens_enforce", False)
+    # 19/08 : ce test vérifie la PLOMBERIE (horizons/expiration/pause), pas la règle
+    # d'entrée. La séquence cassure→retest des injonctions du 17/08 est donc explicitement
+    # désarmée ici : sinon ces bougies synthétiques, qui ne contiennent aucune cassure
+    # suivie d'un retest, ne produiraient plus aucun setup et le test parlerait d'autre chose.
+    monkeypatch.setattr(settings, "strategy_retest_enforce", False)
     for tf in ("D1", "H4", "H1", "M15"):
         _write_bars(tmp_path, "BTCUSDm", tf, now)
     runner._setup_cache.clear()
