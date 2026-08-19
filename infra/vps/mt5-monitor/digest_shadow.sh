@@ -134,6 +134,30 @@ $(PG "SELECT symbol,coalesce(tag,'?'),count(*),count(*) FILTER(WHERE result_r IS
 EOF
 [ -z "$ZONE_PAIR_ROWS" ] && ZONE_PAIR_ROWS="<tr><td colspan='10'>Aucun scenario Zone sur cette periode.</td></tr>"
 
+ZONE_LIVE_SESSION_ROWS=""
+while IFS='|' read -r sess trades wins win_pct avg_r sum_r pf profit avg_risk; do
+  [ -z "$sess" ] && continue
+  case "$sess" in
+    asia) label="Asie" ;;
+    london) label="Londres" ;;
+    overlap) label="Londres + New York" ;;
+    newyork) label="New York" ;;
+    *) label="$sess" ;;
+  esac
+  ZONE_LIVE_SESSION_ROWS="${ZONE_LIVE_SESSION_ROWS}<tr><td>$(printf '%s' "$label" | esc)</td><td class='num'>$trades</td><td class='num'>$wins</td><td class='num'>$win_pct</td><td class='num'>$avg_r</td><td class='num'>$sum_r</td><td class='num'>$pf</td><td class='num'>$profit</td><td class='num'>$avg_risk</td></tr>"
+done <<EOF
+$(PG "SELECT fill_session,count(*),count(*) FILTER(WHERE result_r>0),
+ round((100.0*count(*) FILTER(WHERE result_r>0)/nullif(count(*),0))::numeric,1),
+ round(avg(result_r)::numeric,3),round(sum(result_r)::numeric,3),
+ coalesce(round((sum(result_r) FILTER(WHERE result_r>0)/
+   nullif(abs(sum(result_r) FILTER(WHERE result_r<0)),0))::numeric,3)::text,'n/a'),
+ round(sum(profit)::numeric,2),coalesce(round(avg(risk_pct)::numeric,3),0)
+ FROM v_omni_live_trade_context
+ WHERE status='CLOSED' AND result_r IS NOT NULL AND opened_at>=now()-interval '$INT'
+ GROUP BY fill_session ORDER BY sum(result_r) DESC;")
+EOF
+[ -z "$ZONE_LIVE_SESSION_ROWS" ] && ZONE_LIVE_SESSION_ROWS="<tr><td colspan='9'>Aucun trade reel Zone termine sur cette periode.</td></tr>"
+
 ZONE_SOURCE_ROWS=""
 while IFS='|' read -r source status total resolved avg_r; do
   [ -z "$source" ] && continue
@@ -188,6 +212,25 @@ $(PG "SELECT coalesce(ai_shadow->>'verdict','NON_ANALYSE'),
  GROUP BY 1,2 ORDER BY count(*) DESC;")
 EOF
 [ -z "$ZONE_AI_ROWS" ] && ZONE_AI_ROWS="<tr><td colspan='6'>Aucun avis IA structure sur cette periode.</td></tr>"
+
+ZONE_AI_RESULT_ROWS=""
+while IFS='|' read -r verdict action resolved wins winrate avgr sumr pf; do
+  [ -z "$verdict" ] && continue
+  ZONE_AI_RESULT_ROWS="${ZONE_AI_RESULT_ROWS}<tr><td>$(printf '%s' "$verdict" | esc)</td><td>$(printf '%s' "$action" | esc)</td><td class='num'>$resolved</td><td class='num'>$wins</td><td class='num'>$winrate</td><td class='num'>$avgr</td><td class='num'>$sumr</td><td class='num'>$pf</td></tr>"
+done <<EOF
+$(PG "SELECT coalesce(ai_shadow->>'verdict','INCONNU'),
+ coalesce(ai_shadow->>'recommended_action','INCONNUE'),
+ count(*),count(*) FILTER(WHERE result_r>0),
+ round((100.0*count(*) FILTER(WHERE result_r>0)/nullif(count(*),0))::numeric,1),
+ round(avg(result_r)::numeric,3),round(sum(result_r)::numeric,3),
+ coalesce(round((sum(result_r) FILTER(WHERE result_r>0)/
+   nullif(abs(sum(result_r) FILTER(WHERE result_r<0)),0))::numeric,3)::text,'n/a')
+ FROM omni_setups
+ WHERE coalesce(signal_dt,created_at)>=now()-interval '$INT'
+   AND ai_shadow IS NOT NULL AND result_r IS NOT NULL
+ GROUP BY 1,2 ORDER BY count(*) DESC;")
+EOF
+[ -z "$ZONE_AI_RESULT_ROWS" ] && ZONE_AI_RESULT_ROWS="<tr><td colspan='8'>Pas encore assez d'avis IA resolus pour mesurer leur utilite.</td></tr>"
 
 REASON_ROWS=""
 while IFS='|' read -r reason n; do
@@ -428,12 +471,17 @@ td{padding:9px 10px;border-top:1px solid #e8eef4;vertical-align:top}
 <div class='card'>PF theorique<b>${ZPF}</b></div>
 </div>
 <table><tr><th>Paire</th><th>Moteur</th><th class='num'>Crees</th><th class='num'>Resolus</th><th class='num'>Gagnants</th><th class='num'>Non remplis</th><th class='num'>Attente</th><th class='num'>Moy. R</th><th class='num'>Somme R</th><th class='num'>PF</th></tr>${ZONE_PAIR_ROWS}</table>
+<h3>Trades reels par session de remplissage</h3>
+<div style='color:#607080;font-size:12px;margin:0 0 10px'>Mesure descriptive. Le dosage des lots ne change qu'apres assez de trades dans la meme strategie, le meme horizon et la meme session.</div>
+<table><tr><th>Session</th><th class='num'>Trades</th><th class='num'>Gagnants</th><th class='num'>Reussite %</th><th class='num'>Moy. R</th><th class='num'>Somme R</th><th class='num'>PF</th><th class='num'>P&amp;L</th><th class='num'>Risque moy. %</th></tr>${ZONE_LIVE_SESSION_ROWS}</table>
 <h3>Disponibilite des briques lors des scenarios Zone</h3>
 <table><tr><th>Source</th><th>Etat enregistre</th><th class='num'>Scenarios</th><th class='num'>Resolus</th><th class='num'>Moy. R</th></tr>${ZONE_SOURCE_ROWS}</table>
 <h3>Comparaison des plans sur les memes signaux</h3>
 <table><tr><th>Plan</th><th>Origine</th><th class='num'>Observes</th><th class='num'>Finis</th><th class='num'>Gagnants</th><th class='num'>Moy. R</th><th class='num'>Somme R</th><th class='num'>PF</th><th class='num'>R ouvert</th></tr>${ZONE_VARIANT_ROWS}</table>
 <h3>Avis DeepSeek en Shadow</h3>
 <table><tr><th>Verdict</th><th>Qualite des donnees</th><th class='num'>Scenarios</th><th class='num'>Note</th><th class='num'>Poids propose</th><th class='num'>Renfort admissible</th></tr>${ZONE_AI_ROWS}</table>
+<h3>Les avis IA ont-ils eu raison ?</h3>
+<table><tr><th>Verdict</th><th>Action proposee</th><th class='num'>Resolus</th><th class='num'>Gagnants</th><th class='num'>Reussite %</th><th class='num'>Moy. R</th><th class='num'>Somme R</th><th class='num'>PF</th></tr>${ZONE_AI_RESULT_ROWS}</table>
 
 <h2>Ancien moteur instrumente</h2>
 <div class='grid'>

@@ -37,6 +37,13 @@ run_table() {
     FROM v_omni_variant_kpi
     ORDER BY variant_name, origin;"
 
+  section "OMNI Zone - Trades reels par session de remplissage"
+  run_table "SELECT * FROM v_omni_live_kpi_by_session ORDER BY sum_r DESC;"
+
+  section "OMNI Zone - Sessions par contexte"
+  run_table "SELECT * FROM v_omni_live_kpi_by_session_context
+    ORDER BY trades DESC, sum_r DESC LIMIT 80;"
+
   section "OMNI Zone - Avis IA Shadow"
   run_table "SELECT
     coalesce(ai_shadow->>'verdict','NON_ANALYSE') AS verdict,
@@ -46,6 +53,21 @@ run_table() {
     round(avg(nullif(ai_shadow->>'proposed_risk_multiplier','')::numeric),3) AS poids_moyen
     FROM omni_setups
     GROUP BY 1,2 ORDER BY setups DESC;"
+
+  section "OMNI Zone - Utilite mesuree des avis IA"
+  run_table "SELECT
+    coalesce(ai_shadow->>'verdict','INCONNU') AS verdict,
+    coalesce(ai_shadow->>'recommended_action','INCONNUE') AS action_proposee,
+    count(*) AS resolus,
+    count(*) FILTER (WHERE result_r>0) AS gagnants,
+    round((100.0*count(*) FILTER (WHERE result_r>0)/nullif(count(*),0))::numeric,1) AS reussite_pct,
+    round(avg(result_r)::numeric,3) AS r_moyen,
+    round(sum(result_r)::numeric,3) AS r_total,
+    round((sum(result_r) FILTER (WHERE result_r>0)
+      / nullif(abs(sum(result_r) FILTER (WHERE result_r<0)),0))::numeric,3) AS profit_factor
+    FROM omni_setups
+    WHERE ai_shadow IS NOT NULL AND result_r IS NOT NULL
+    GROUP BY 1,2 ORDER BY resolus DESC;"
 
   section "Status"
   run_table "SELECT status, count(*) FROM shadow_outcomes GROUP BY status ORDER BY count(*) DESC, status;"

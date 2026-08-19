@@ -32,6 +32,8 @@ declare -A TV=(
   [BTCUSDm]="COINBASE:BTCUSD" [ETHUSDm]="COINBASE:ETHUSD"
   [US500m]="SP:SPX"         [USTECm]="NASDAQ:NDX"     [JP225m]="TVC:NI225"
   [AUS200m]="OANDA:AU200AUD" [USOILm]="FX:USOIL"
+  # Verifies sur le scanner TradingView le 23/07 : valeurs H1/H4 non nulles.
+  [UKOILm]="FX:UKOIL"        [XNGUSDm]="OANDA:NATGASUSD"
   # 23/07 : 9 instruments ajoutes au live (demande user). Tickers OANDA (le scanner TV les couvre bien) ;
   # un ticker faux renvoie « null » -> la garde de couverture / le compteur d'echecs le signalera
   # (auto-validation, meme principe que le test d'existence broker cote EA).

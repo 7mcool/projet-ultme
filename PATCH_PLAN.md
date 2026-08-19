@@ -1,5 +1,61 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-08-19 (~01h40) : BUTÉE ×100 SUPPRIMÉE · ÉCHELLE JOURNALIÈRE AUTOMATIQUE INSTALLÉE ·
+> DEUX AUTRES PLAFONDS EN DUR CORRIGÉS.** *(602 tests verts · échelle testée montée ET descente)*
+>
+> **1. Le ×100/jour, en chiffres, avant de le vivre.** ×2 par jour à partir de 1 524 $ : 195 000 $
+> au 7ᵉ jour, 25 M$ au 14ᵉ, 1 636 **milliards** au 30ᵉ, et **au 49ᵉ jour ça dépasse tout l'argent qui
+> existe**. À ×100/jour : **7 jours**. Ce n'est pas un problème de réglage, c'est qu'il n'y a pas de
+> contrepartie en face.
+> **Et surtout, le point mécanique** : l'objectif journalier est un **plafond d'ARRÊT**, pas un
+> moteur. Le monter de 1 % à 20 % n'a pas fait gagner un dollar — ça a seulement empêché le bot de
+> s'arrêter tôt. Écrire « ×100/jour » revient exactement à écrire « ne s'arrête jamais ».
+> Le seul levier qui change ce qu'une journée PEUT produire, c'est le **risque par trade**.
+>
+> **2. L'échelle automatique** (`infra/vps/mt5-monitor/objectif_journalier.sh`, cron 5 min) —
+> la demande « ×2 aujourd'hui, ×5 demain si les résultats sont bons », traduite dans l'unité qui agit.
+> Neuf paliers, **objectif du jour ET risque par trade montent ensemble** :
+>
+> | Palier | Objectif/jour | Risque/trade | 10 pertes d'affilée |
+> |---|---|---|---|
+> | 0 | 2 % | 1,0 % | −10 % |
+> | 1 | 3 % | 1,5 % | −14 % |
+> | **2 (départ)** | **5 %** | **2,0 %** | **−18 %** |
+> | 3 | 8 % | 3,0 % | −26 % |
+> | 4 | 12 % | 4,0 % | −34 % |
+> | 5 | 20 % | 5,0 % | −40 % |
+> | 6 | 30 % | 6,0 % | −46 % |
+> | 7 | 50 % | 7,0 % | −52 % |
+> | 8 | 100 % (×2/jour) | 8,0 % | −57 % |
+>
+> À minuit UTC : journée ≥ objectif → **+1 palier** ; journée perdante → **−1 palier** ; entre les
+> deux → on reste. Message Telegram à chaque clôture avec la croissance réelle en %. Le script
+> n'ouvre aucun ordre et ne touche à aucun garde-fou de PERTE. Testé sur ses quatre chemins :
+> premier jour, journée en cours, montée après objectif atteint, descente après journée perdante.
+>
+> **3. Deux autres plafonds en dur qui bloquaient l'échelle — corrigés.**
+> - **La perte du jour était en DUR à 2 %** côté cerveau (`DAILY_LOSS_STOP`, non configurable).
+>   Avec 2 % de risque par trade, **une seule perte fermait la journée** — symétrique exact du défaut
+>   d'objectif corrigé une heure plus tôt. L'échelle n'aurait jamais pu redescendre proprement.
+>   Désormais pilotée : **3 × le risque par trade** = la règle « 3 pertes → pause » de la charte.
+> - **Le risque par trade n'était pas pilotable à chaud** : l'échelle ne pouvait rien appliquer.
+>   Ajouté, borné **0,1-10 %**, avec test des valeurs absurdes (0, 50, −3, `true` → ignorées).
+> - **Deux plafonds EA rabotaient en silence** : `StopWinDailyPct=20` aurait arrêté la journée à 20 %
+>   alors que le cerveau visait 30/50/100 aux paliers hauts, et `ZoneRiskPercentMax=2.0` aurait
+>   bloqué le risque à 2 %. Alignés sur le sommet de l'échelle (100 et 8,0). **Le cerveau pilote,
+>   l'EA reste le plafond dur** — plus de divergence muette entre ce qui est affiché et ce qui agit.
+>
+> **4. Ce qui NE bouge pas, et c'est volontaire.** `ZoneMaxDrawdownPct=12 %` depuis le pic — c'est
+> lui le vrai filet, et il fire avant le plafond de perte journalière à tous les paliers hauts.
+> `AllowDemoOnly=true`. Le panier reste neutralisé. Les garde-fous de perte ne sont jamais touchés
+> par l'échelle : elle ne peut que monter ou descendre l'ambition, pas retirer une protection.
+>
+> **5. Rappel de ce que la mesure dit toujours.** −0,013 R sur 1 339 trades résolus ; −0,167 R sur
+> les 12 trades XAUUSD ; la nouvelle règle retest n'a **aucune mesure**. Monter les paliers ne crée
+> pas d'avantage : ça **amplifie** ce qui existe, dans les deux sens. Si l'espérance est nulle,
+> monter le risque accélère seulement la variance — et l'échelle redescendra d'elle-même.
+
+
 > **>>> 2026-08-19 (~01h30) : LA BOUCLE EST LANCÉE · DEUX PORTES À +1 %/JOUR LEVÉES · BUTÉE ×100
 > INSTALLÉE.** *(600 tests verts · butée testée sur ses 3 chemins · déployé)*
 >

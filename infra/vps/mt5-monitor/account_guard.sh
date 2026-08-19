@@ -32,7 +32,8 @@ COMMON="${COMMON:-/config/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Ter
 # Seuils (surchargeables depuis monitor.env, jamais en dur dans une decision).
 STREAK_MAX="${ACCT_STREAK_MAX:-3}"          # pertes consecutives (cours : 3)
 DAY_LOSS_MAX="${ACCT_DAY_LOSS_MAX:-2.0}"    # % de perte journaliere (cours : 2)
-RISK_MAX="${ACCT_RISK_MAX:-2.0}"            # % de risque total engage simultanement
+DAY_COMMITTED_MAX="${ACCT_DAY_COMMITTED_MAX:-7.0}" # pertes realisees + risque encore arme
+RISK_MAX="${ACCT_RISK_MAX:-7.0}"            # % de risque total engage simultanement
 DD_MAX="${ACCT_DD_MAX:-5.0}"                # % de baisse depuis le sommet (information)
 STALE_MAX_S="${ACCT_STALE_MAX_S:-900}"      # ACCT.txt ecrit toutes les 15 s : 15 min = anormal
 
@@ -54,10 +55,19 @@ field() { printf '%s' "$raw" | tr '|' '\n' | awk -F= -v k="$1" '$1==k{print $2; 
 ge() { awk -v a="${1:-0}" -v b="${2:-0}" 'BEGIN{exit !(a+0 >= b+0)}'; }
 
 equity="$(field equity)";       balance="$(field balance)"
-day_loss="$(field day_loss_pct)"; zstreak="$(field zstreak)"
-zdd="$(field zdd)";             acct_risk="$(field acct_risk)"
+day_loss="$(field zday_loss)";  [ -n "$day_loss" ] || day_loss="$(field day_loss_pct)"
+day_committed="$(field zday_committed)"
+zstreak="$(field zstreak)"
+zdd="$(field zdd)"
+acct_risk="$(field acct_committed)"; [ -n "$acct_risk" ] || acct_risk="$(field acct_risk)"
 zpos="$(field zpos)";           zpending="$(field zpending)"
 unbounded="$(field acct_unbounded)"
+ea_day_loss_cap="$(field day_loss_cap)"
+ea_day_committed_cap="$(field day_committed_cap)"
+ea_risk_cap="$(field risk_cap)"
+[ -z "$ea_day_loss_cap" ] || DAY_LOSS_MAX="$ea_day_loss_cap"
+[ -z "$ea_day_committed_cap" ] || DAY_COMMITTED_MAX="$ea_day_committed_cap"
+[ -z "$ea_risk_cap" ] || RISK_MAX="$ea_risk_cap"
 
 # Fraicheur : un ACCT.txt fige donne des chiffres rassurants et FAUX.
 age_s="$(docker exec "$MT5_CONTAINER" sh -c \
@@ -84,8 +94,7 @@ else
 fi
 
 # 2) Perte journaliere — arret de session des cours.
-if ge "0$(printf '%s' "${day_loss:-0}" | tr -d '-')" "$DAY_LOSS_MAX" && \
-   printf '%s' "${day_loss:-0}" | grep -q '^-'; then
+if ge "${day_loss:-0}" "$DAY_LOSS_MAX"; then
   problems=$((problems + 1))
   alert_once "acct_day_loss" "📉 <b>OMNI — perte journalière de ${day_loss} %</b>
 Le seuil des cours est <b>−${DAY_LOSS_MAX} %</b> (arrêt de session).
@@ -94,13 +103,25 @@ else
   alert_clear "acct_day_loss" ""
 fi
 
+# 2 bis) Budget journalier engage : pertes deja realisees + risque au stop encore arme.
+if [ -n "${day_committed:-}" ] && ge "$day_committed" "$DAY_COMMITTED_MAX"; then
+  problems=$((problems + 1))
+  alert_once "acct_day_committed" "🛑 <b>OMNI — budget journalier engagé ${day_committed} %</b>
+Ce chiffre additionne les pertes Zone déjà réalisées et la perte maximale des positions/ordres
+encore protégés par leur stop. Le plafond est <b>${DAY_COMMITTED_MAX} %</b> : aucun nouvel engagement
+ne doit être ajouté tant que ce budget ne repasse pas sous la limite." || true
+else
+  alert_clear "acct_day_committed" ""
+fi
+
 # 3) Risque engage simultanement.
 if ge "${acct_risk:-0}" "$RISK_MAX"; then
   problems=$((problems + 1))
   alert_once "acct_risk" "⚖️ <b>OMNI — risque engagé ${acct_risk} %</b>
-Somme des pertes possibles si TOUS les stops ouverts étaient touchés, sur ${zpos} position(s).
-Les cours dosent 0,5 à 1 % par position et ne dépassent jamais 3 %.
-Ce n'est pas une erreur en soi — c'est un niveau que tu dois voir." || true
+Somme des pertes possibles si TOUS les stops étaient touchés, sur ${zpos} position(s)
+et ${zpending} ordre(s) en attente.
+Chaque ordre reste plafonné séparément. Le plafond cumulé explicite de cette démo est
+<b>${RISK_MAX} %</b>." || true
 else
   alert_clear "acct_risk" ""
 fi
@@ -124,5 +145,5 @@ else
   alert_clear "acct_dd" ""
 fi
 
-echo "[account_guard] equity=${equity} day_loss=${day_loss}% zstreak=${zstreak} risque=${acct_risk}% dd=${zdd}% pos=${zpos} pending=${zpending} age=${age_s}s -> ${problems} alerte(s)"
+echo "[account_guard] equity=${equity} day_loss=${day_loss}%/${DAY_LOSS_MAX}% day_committed=${day_committed:-NA}%/${DAY_COMMITTED_MAX}% zstreak=${zstreak} risque=${acct_risk}%/${RISK_MAX}% dd=${zdd}% pos=${zpos} pending=${zpending} age=${age_s}s -> ${problems} alerte(s)"
 exit 0

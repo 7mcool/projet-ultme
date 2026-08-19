@@ -474,3 +474,44 @@ def test_la_porte_objectif_du_jour_bloque_bien_a_son_seuil():
     from orderflow.strategy import risk_guards
     assert risk_guards.evaluate_zone(0.0, 2.0, 0, daily_target_pct=1.0) == (True, "BLOCK_DAILY_TARGET")
     assert risk_guards.evaluate_zone(0.0, 2.0, 0, daily_target_pct=20.0) == (False, "")
+
+
+def test_perte_du_jour_est_reellement_pilotable(tmp_path, monkeypatch):
+    """SYMÉTRIQUE du défaut d'objectif : la perte du jour était en DUR à 2 %. Avec 2 % de risque
+    par trade, UNE SEULE perte fermait la journée — l'échelle progressive n'aurait jamais pu
+    redescendre d'un palier après une mauvaise journée, elle serait restée bloquée."""
+    import json
+    import os
+    from orderflow.config import settings
+    from orderflow.strategy import runner, risk_guards
+
+    monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    os.makedirs(tmp_path / "tg_bridge", exist_ok=True)
+    (tmp_path / "tg_bridge" / "BRAIN_OVERRIDES.json").write_text(
+        json.dumps({"strategy_daily_stop_pct": 6.0, "strategy_risk_pct_base": 2.0}),
+        encoding="utf-8")
+    runner._brain_ov_cache["ts"] = 0.0
+    ov = runner._brain_overrides()
+    assert ov["strategy_daily_stop_pct"] == 6.0
+    assert ov["strategy_risk_pct_base"] == 2.0
+
+    # la porte : -2 % ne ferme plus la journée quand le plafond vaut 6 % (= 3 pertes, charte)
+    assert risk_guards.evaluate_zone(2.0, 0.0, 0, daily_stop_pct=2.0) == (True, "BLOCK_DAILY_LOSS")
+    assert risk_guards.evaluate_zone(2.0, 0.0, 0, daily_stop_pct=6.0) == (False, "")
+    assert risk_guards.evaluate_zone(6.0, 0.0, 0, daily_stop_pct=6.0) == (True, "BLOCK_DAILY_LOSS")
+
+
+def test_risque_hors_bornes_est_ignore(tmp_path, monkeypatch):
+    """Un risque absurde ne doit JAMAIS passer par accident : hors bornes = défaut config."""
+    import json
+    import os
+    from orderflow.config import settings
+    from orderflow.strategy import runner
+
+    monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    os.makedirs(tmp_path / "tg_bridge", exist_ok=True)
+    for absurde in (0.0, 50.0, -3.0, True):
+        (tmp_path / "tg_bridge" / "BRAIN_OVERRIDES.json").write_text(
+            json.dumps({"strategy_risk_pct_base": absurde}), encoding="utf-8")
+        runner._brain_ov_cache["ts"] = 0.0
+        assert "strategy_risk_pct_base" not in runner._brain_overrides(), absurde

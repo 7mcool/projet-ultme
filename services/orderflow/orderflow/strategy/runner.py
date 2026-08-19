@@ -550,6 +550,23 @@ def _brain_overrides() -> dict:
         v = raw.get("strategy_daily_target_pct")
         if isinstance(v, (int, float)) and not isinstance(v, bool) and 0.5 <= float(v) <= 100.0:
             data["strategy_daily_target_pct"] = float(v)
+        # RISQUE PAR TRADE, pilotable à chaud (19/08). C'est le SEUL levier qui change réellement
+        # ce qu'une journée peut produire : l'objectif journalier, lui, ne fait qu'ARRÊTER.
+        # Borné 0.1-10 % — au-delà, une série de pertes normale devient une ruine :
+        #   10 pertes d'affilée à 2 % = -18 % · à 5 % = -40 % · à 10 % = -65 %.
+        # L'EA garde son propre plafond (ZoneRiskPercentMax) : double garde, la plus basse gagne.
+        v = raw.get("strategy_risk_pct_base")
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0.1 <= float(v) <= 10.0:
+            data["strategy_risk_pct_base"] = float(v)
+        # PERTE DU JOUR, pilotable à chaud (19/08). Elle était en DUR à 2 % (DAILY_LOSS_STOP) :
+        # avec 2 % de risque par trade, UNE SEULE perte atteignait le plafond et fermait la
+        # journée — le symétrique exact du défaut d'objectif corrigé plus haut. La charte dit
+        # « 3 pertes → pause » : le plafond cohérent vaut donc 3 × le risque par trade, ce que
+        # l'échelle journalière écrit ici. Borné 1-30 % ; l'EA garde son propre plafond et le
+        # garde-fou de drawdown (12 % depuis le pic) reste, lui, intact.
+        v = raw.get("strategy_daily_stop_pct")
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 1.0 <= float(v) <= 30.0:
+            data["strategy_daily_stop_pct"] = float(v)
         v = raw.get("strategy_gate_hour_utc")
         if isinstance(v, (int, float)) and not isinstance(v, bool) and -1 <= int(v) <= 23:
             data["strategy_gate_hour_utc"] = int(v)
@@ -756,7 +773,7 @@ def _block_reason(bridge_dir: str) -> str:
         int(zstreak) if zstreak is not None else None,
         open_positions=open_positions,
         aggregate_r=aggregate_r,
-        daily_stop_pct=DAILY_LOSS_STOP,
+        daily_stop_pct=float(_brain_overrides().get("strategy_daily_stop_pct", DAILY_LOSS_STOP)),
         # OBJECTIF JOURNALIER pilotable à CHAUD (BRAIN_OVERRIDES.json) : permet de le désactiver
         # "juste pour aujourd'hui" (mettre une valeur haute) sans redéploiement, et de le réactiver
         # en retirant la clé. Défaut = DAILY_TARGET_HALT (1%). Mesuré : monter au-dessus de 1% EMPIRE.
@@ -1322,7 +1339,8 @@ async def process_symbol(storage: Storage, symbol: str, state: dict, now_ts: flo
                               retest_min_stop_atr=settings.strategy_retest_min_stop_atr,
                               retest_max_stop_atr=settings.strategy_retest_max_stop_atr,
                               retest_rr=settings.strategy_retest_rr,
-                              risk_pct_base=settings.strategy_risk_pct_base)
+                              risk_pct_base=float(_brain_overrides().get(
+                                  "strategy_risk_pct_base", settings.strategy_risk_pct_base)))
         if bias is None or tf == "H4":
             bias = b                       # le BIAIS publié reste celui du top-down D1→H4
         zones += z
