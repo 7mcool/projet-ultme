@@ -540,6 +540,16 @@ def _brain_overrides() -> dict:
         # JUGE DE MESURE (contrat G3) : mêmes clés et MÊMES BORNES que côté bot. Hors borne =
         # ignoré → on retombe sur le défaut config, jamais sur un réglage qui éteindrait le juge
         # par accident (min_n=1 promouvrait n'importe quoi, min_n=10000 ne conclurait jamais).
+        # OBJECTIF JOURNALIER (halt sur gain du jour). DÉFAUT 1 % — règle des cours (anti-
+        # overtrading Alti). ⚠️ DÉFAUT RÉEL CORRIGÉ LE 19/08 : `daily_target_pct` était lu ici
+        # via _brain_overrides() alors que cette clé n'était JAMAIS validée ni chargée — le
+        # réglage annoncé comme « pilotable à chaud » retombait donc TOUJOURS sur 1 %, en
+        # silence. Il est désormais réellement chargé, borné 0.5-100 %.
+        # Ce que ça coûte de le monter : le halt existe précisément pour ne pas rendre une
+        # bonne journée. Le monter transforme la garde en simple garde-fou d'emballement.
+        v = raw.get("strategy_daily_target_pct")
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0.5 <= float(v) <= 100.0:
+            data["strategy_daily_target_pct"] = float(v)
         v = raw.get("strategy_gate_hour_utc")
         if isinstance(v, (int, float)) and not isinstance(v, bool) and -1 <= int(v) <= 23:
             data["strategy_gate_hour_utc"] = int(v)

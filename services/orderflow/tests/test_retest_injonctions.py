@@ -442,3 +442,35 @@ def test_integration_la_raison_du_silence_est_dite():
     assert setups == []
     assert "retest" in bias.note
     assert "|" not in bias.note      # l'EA découpe BIAS_<SYM>.txt sur les barres verticales
+
+
+# ── OBJECTIF JOURNALIER : le réglage doit VRAIMENT être pilotable (défaut trouvé le 19/08) ──────
+
+def test_objectif_journalier_est_reellement_chargeable(tmp_path, monkeypatch):
+    """RÉGRESSION : `strategy_daily_target_pct` était lu par le runner mais jamais chargé par
+    _brain_overrides — le réglage « pilotable à chaud » retombait toujours sur 1 %, en silence.
+    Avec 2 % de risque par trade, UN SEUL gain suffisait alors à éteindre la journée."""
+    import json
+    import os
+    from orderflow.config import settings
+    from orderflow.strategy import runner
+
+    monkeypatch.setattr(settings, "crypto_bridge_dir", str(tmp_path))
+    os.makedirs(tmp_path / "tg_bridge", exist_ok=True)
+    (tmp_path / "tg_bridge" / "BRAIN_OVERRIDES.json").write_text(
+        json.dumps({"strategy_daily_target_pct": 20.0}), encoding="utf-8")
+    runner._brain_ov_cache["ts"] = 0.0
+    assert runner._brain_overrides().get("strategy_daily_target_pct") == 20.0
+
+    # hors bornes → IGNORÉ, on retombe sur le défaut (jamais un réglage absurde par accident)
+    (tmp_path / "tg_bridge" / "BRAIN_OVERRIDES.json").write_text(
+        json.dumps({"strategy_daily_target_pct": 0.01}), encoding="utf-8")
+    runner._brain_ov_cache["ts"] = 0.0
+    assert "strategy_daily_target_pct" not in runner._brain_overrides()
+
+
+def test_la_porte_objectif_du_jour_bloque_bien_a_son_seuil():
+    """La porte elle-même : +2 % de gain avec un objectif à 1 % coupe la journée ; à 20 % non."""
+    from orderflow.strategy import risk_guards
+    assert risk_guards.evaluate_zone(0.0, 2.0, 0, daily_target_pct=1.0) == (True, "BLOCK_DAILY_TARGET")
+    assert risk_guards.evaluate_zone(0.0, 2.0, 0, daily_target_pct=20.0) == (False, "")

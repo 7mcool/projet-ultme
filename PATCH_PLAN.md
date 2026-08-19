@@ -1,5 +1,55 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-08-19 (~01h30) : LA BOUCLE EST LANCÉE · DEUX PORTES À +1 %/JOUR LEVÉES · BUTÉE ×100
+> INSTALLÉE.** *(600 tests verts · butée testée sur ses 3 chemins · déployé)*
+>
+> **1. Un défaut qui aurait tué la boucle au premier gain.** Le bot s'arrête à **+1 % de gain par
+> jour** (règle Alti, anti-overtrading) — et il y a **DEUX portes** : une côté cerveau
+> (`BLOCK_DAILY_TARGET`), une côté EA (`StopWinDailyPct`). Avec un risque de **2 % par trade**,
+> **un seul trade gagnant éteignait la journée entière**. La boucle « on encaisse et on enchaîne »
+> aurait fait un trade par jour, au mieux.
+> - **Défaut réel corrigé** : le cerveau lisait la clé `strategy_daily_target_pct` dans
+>   `BRAIN_OVERRIDES.json`… que le chargeur **ne validait ni ne chargeait jamais**. Le réglage
+>   annoncé comme « pilotable à chaud » retombait donc **toujours** sur 1 %, en silence. Il est
+>   maintenant réellement chargé et borné (0,5-100 %), avec 2 tests de régression.
+> - Les deux portes sont passées à **20 %/jour**. Ce n'est pas « objectif enlevé » : à 2 % par
+>   trade, 20 % = 10 gains dans la même journée, ce que la règle retest (1-2 trades/semaine) ne
+>   produira jamais. La porte devient un **garde-fou d'emballement**, plus un plafond de gain.
+> - **Ce que ça coûte, honnêtement** : ce halt existait pour ne pas RENDRE une bonne journée.
+>   Le monter, c'est accepter de pouvoir rendre.
+>
+> **2. La butée ×100** (`infra/vps/mt5-monitor/objectif_capital.sh`, cron 5 min). Départ
+> **1 524,10 $**, objectif **152 410 $**. Elle annonce les jalons ×2 / ×5 / ×10 / ×25 / ×50, et à
+> l'objectif elle **ferme tout + désarme l'exécution** (`CLOSE_ALL=1`, `ZONE_LIVE=0`) puis prévient.
+> Elle ne peut que STOPPER — elle n'ouvre rien, ne relance rien. Les 3 chemins sont testés :
+> objectif atteint, jalon intermédiaire, `ACCT.txt` illisible (ne fait rien).
+> *Pourquoi une butée* : le 19/08 le compte est passé de 468 $ à 1 766 $ puis 1 502 $ en cinq
+> minutes **sans qu'un seul ordre ne change**. Un objectif atteint et pas encaissé n'est pas un
+> résultat, c'est une position ouverte.
+>
+> **3. L'arithmétique du ×100, qu'il faut dire avant de la vivre.** Risque 2 %, TP 1R : un gain fait
+> +2 %, une perte −2 %, composés. Il faut multiplier par 100, soit +9 900 %.
+>
+> | Taux de réussite | Trades nécessaires | À 1,5 trade/semaine |
+> |---|---|---|
+> | 50 % (ce qui est mesuré) | **jamais** (dérive négative) | — |
+> | 55 % | 2 558 | ~33 ans |
+> | 60 % | 1 212 | ~15 ans |
+> | 70 % (rien ne le soutient) | 590 | ~7,6 ans |
+>
+> **Le ×100 est la promesse de la martingale, pas celle d'une stratégie à stop.** Le panier du 11/08
+> a fait ×2,7 en 18 minutes — et il est passé à 3,45 $ du zéro. C'est le même mécanisme qui produit
+> les deux. Ce qui est mesuré chez nous : **−0,013 R sur 1 339 trades**.
+> Le vrai premier jalon n'est pas ×100, c'est : **est-ce que cette règle a une espérance positive ?**
+> Il faut 30-50 trades résolus pour le savoir — soit **4 à 6 mois** sur l'or seul à ce rythme.
+> Le seul levier honnête pour accélérer sans dénaturer la règle : **remettre des instruments**
+> (les mieux mesurés étaient les indices — USTEC +18,1 R, STOXX50 +15,0 R — pas l'or).
+>
+> **4. État.** 4 conteneurs up · `ZONE_LIVE=1` `BASKET_OFF=1` `LEGACY_OFF=1` `CLOSE_ALL=0` ·
+> chart : `ZoneRiskPercentMax=2.0` `ZoneMaxDailyLossPct=6.0` `StopWinDailyPct=20.` `AllowDemoOnly=true` ·
+> compte **1 524,10 $**, 0 position · 3 crons (surveillance, calendrier éco, butée objectif).
+
+
 > **>>> 2026-08-19 (~01h) : LE PANIER QUI VIDAIT TON COMPTE EST COUPÉ (+524 $ encaissés) · LE BOT
 > N'ACHÈTE PLUS AVANT LA CASSURE · L'OR SEUL, RISQUE 2 %.**
 > *(598 tests verts · EA compilé 0 erreur · déployé · exécution armée)*
