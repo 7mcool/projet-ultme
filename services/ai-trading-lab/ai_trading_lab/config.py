@@ -78,6 +78,7 @@ class Settings:
     web_max_pages: int
     freedom: str = "guarded"
     focus_max_symbols: int = 3
+    llm_keep_alive: str = "60m"
 
     @property
     def freedom_absolute(self) -> bool:
@@ -188,6 +189,7 @@ class Settings:
             web_max_pages=_int("ATL_WEB_MAX_PAGES", 4),
             freedom=os.getenv("ATL_FREEDOM", "guarded").strip().lower(),
             focus_max_symbols=_int("ATL_FOCUS_MAX_SYMBOLS", 3),
+            llm_keep_alive=os.getenv("ATL_LLM_KEEP_ALIVE", "60m").strip() or "60m",
         )
         settings.validate()
         settings.data_dir.mkdir(parents=True, exist_ok=True)

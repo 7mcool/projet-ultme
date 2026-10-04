@@ -100,6 +100,7 @@ class OllamaClient:
         context_tokens: int = 12_288,
         max_output_tokens: int = 1024,
         thinking: bool = False,
+        keep_alive: str = "60m",
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -107,6 +108,9 @@ class OllamaClient:
         self.context_tokens = context_tokens
         self.max_output_tokens = max_output_tokens
         self.thinking = thinking
+        # Keep the model loaded between agent steps: an unload discards the
+        # conversation cache and forces a full CPU re-read of the context.
+        self.keep_alive = keep_alive
 
     def health(self) -> dict[str, Any]:
         response = _request_json(
@@ -161,6 +165,7 @@ class OllamaClient:
             "tools": list(tools),
             "stream": False,
             "think": self.thinking,
+            "keep_alive": self.keep_alive,
             "options": {
                 "temperature": 0.2,
                 "num_ctx": self.context_tokens,
@@ -360,6 +365,7 @@ def model_from_settings(
             settings.llm_context_tokens,
             settings.llm_max_output_tokens,
             settings.llm_thinking,
+            settings.llm_keep_alive,
         )
     if settings.llm_provider == "deepseek":
         base_url = settings.llm_base_url

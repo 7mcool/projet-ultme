@@ -236,6 +236,8 @@ class CognitiveTradingEngine:
             if any(a.get("accepted") for a in free.actions)
             else "acted_rejected"
             if free.actions
+            else "model_error"
+            if free.model_error
             else "no_trade"
         )
         result = {

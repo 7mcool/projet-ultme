@@ -114,6 +114,28 @@ Never claim certainty or guaranteed profit. Return no private chain-of-thought.
 """.strip()
 
 
+def _hypothesis_summary(item: dict[str, Any]) -> dict[str, Any]:
+    evidence = item.get("evidence") or {}
+    holdout = evidence.get("holdout") or {}
+
+    def number(key: str) -> Any:
+        value = holdout.get(key)
+        return round(value, 3) if isinstance(value, (int, float)) else value
+
+    return {
+        "hypothesis_id": item.get("hypothesis_id"),
+        "verdict": item.get("verdict"),
+        "name": str(evidence.get("name", ""))[:80],
+        "thesis": str(evidence.get("thesis", ""))[:150],
+        "holdout": {
+            "trades": holdout.get("trades"),
+            "win_rate": number("win_rate"),
+            "expectancy_r": number("expectancy_r"),
+            "profit_factor": number("profit_factor"),
+        },
+    }
+
+
 @dataclass(frozen=True)
 class BrainResult:
     run_id: str
@@ -159,6 +181,7 @@ class CognitiveWorkspace:
             timeout=settings.web_timeout_seconds,
             max_searches=settings.web_max_searches,
             max_pages=settings.web_max_pages,
+            max_page_chars=8_000 if settings.freedom_absolute else 20_000,
         )
 
     def _inspect_market(self, arguments: dict[str, Any]) -> ToolResult:
@@ -222,6 +245,8 @@ class CognitiveWorkspace:
         hypotheses = self.memory.recent_cognitive_hypotheses(
             self.symbol, self.settings.timeframe, limit
         )
+        if self.settings.freedom_absolute:
+            hypotheses = [_hypothesis_summary(item) for item in hypotheses]
         lessons = self.memory.recent_lessons(self.symbol, limit)
         return ToolResult(
             {
@@ -386,11 +411,16 @@ class CognitiveWorkspace:
         )
         report = run.final_text or "Specialist returned no visible conclusion."
         self.specialist_reports[role] = report[:8000]
+        returned = self.specialist_reports[role]
+        if self.settings.freedom_absolute and len(returned) > 2000:
+            # The full memo stays in the run record; the agent re-reads its
+            # context on CPU, so it receives a bounded excerpt.
+            returned = returned[:2000] + " [...]"
         return ToolResult(
             {
                 "ok": True,
                 "role": role,
-                "report": self.specialist_reports[role],
+                "report": returned,
                 "tool_rounds": run.rounds,
             }
         )

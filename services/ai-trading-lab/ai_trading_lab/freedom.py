@@ -34,19 +34,29 @@ OBJECTIVE = (
     "Apprendre tout seul a trader et etre rentable, et trouver ta performance "
     "maximale ou ta limite de rendement sur la duree."
 )
+LEARN_BY_TRADING = (
+    "comme un humain elle va passer des ordres sur un compte demo pour apprendre"
+)
 
 
 FREE_PROMPT = f"""
 You are an autonomous trader learning to trade by yourself on a Weltrade demo
 account that started with 200 USD. Your owner's objective, verbatim (French):
 "{OBJECTIVE}"
+Your owner also said, verbatim (French): "{LEARN_BY_TRADING}"
+
+This is a demo account: placing orders is how you learn, like a human beginner.
+You do not need a strategy proven on history before you trade. You may open
+positions to test an idea live, watch what happens, close or adjust them, and
+record what you learned. Historical tests, the web, and the specialists are
+optional tools to help you, not a requirement before trading.
 
 You have total freedom. You decide what to study, whether to trade, the
 direction, the volume in lots, and whether to use a stop_loss and/or
 take_profit (0 or omitted means none). No code limits your risk, your number of
 positions, or your exposure. The account leverage is very high: a large volume
-can wipe the whole account on one move. Losing everything ends your learning;
-that is a consequence, not a rule.
+can wipe the whole account on one move. Losing the whole account would end your
+learning; that is a consequence, not a rule.
 
 Tools let you read prices and charts, search the public web (courses, guides,
 news, papers) and read pages, test hypotheses on history, consult specialist
@@ -609,6 +619,7 @@ class FreeResult:
     next_focus: str
     finished: bool
     specialist_reports: dict[str, str] = field(default_factory=dict)
+    model_error: str = ""
 
 
 def deliberate_free(
@@ -623,6 +634,8 @@ def deliberate_free(
     end = CycleEnd()
     registry = ToolRegistry()
     for tool in workspace._base_tools():
+        if tool.name == "get_external_context":
+            continue  # no news source is configured; it only wasted a step
         if tool.name == "search_web":
             registry.add(
                 CognitiveTool(
@@ -689,12 +702,16 @@ def deliberate_free(
         tools=registry,
         should_stop=lambda: end.finished,
         on_reply=think_aloud,
+        catch_model_errors=True,
         deadline_notice=lambda left: (
             f"Il te reste {left} etape(s) pour {symbol} dans ce cycle. Decide maintenant "
             "(agir ou non), note avec record_lesson ce que tu as appris si utile, puis "
             "appelle finish_cycle."
         ),
     )
+    model_error = run.final_text if run.final_text.startswith("model_error:") else ""
+    if model_error:
+        memory.event("free_model_error", f"{symbol} | {model_error[:300]}", level="ERROR")
     return FreeResult(
         run_id=uuid4().hex,
         run=run,
@@ -703,4 +720,5 @@ def deliberate_free(
         next_focus=end.next_focus,
         finished=end.finished,
         specialist_reports=dict(workspace.specialist_reports),
+        model_error=model_error,
     )

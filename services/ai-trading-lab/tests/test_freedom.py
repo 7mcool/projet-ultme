@@ -365,3 +365,123 @@ def test_agent_is_told_when_its_steps_run_out(demo_settings, trending_bars):
     result = deliberate_free(settings=replace(demo_settings, llm_max_tool_rounds=5), model=model,
                              workspace=workspace, trader=trader, memory=memory, symbol="BCHUSD")
     assert model.seen_notice and result.finished and result.run.rounds == 4
+
+
+def test_ollama_requests_keep_the_model_loaded(monkeypatch):
+    from ai_trading_lab import llm
+
+    sent = {}
+
+    def fake_request(url, *, payload=None, timeout=0, **_):
+        sent.update(payload or {})
+        return {"message": {"role": "assistant", "content": "ok"}}
+
+    monkeypatch.setattr(llm, "_request_json", fake_request)
+    client = llm.OllamaClient("http://127.0.0.1:11434", "qwen3.5:9b", keep_alive="60m")
+    client.chat([ChatMessage(role="user", content="hi")], [])
+    assert sent["keep_alive"] == "60m"
+
+
+def test_recall_memory_is_compact_in_free_mode(demo_settings, trending_bars):
+    from ai_trading_lab.brain import CognitiveWorkspace
+
+    memory = MemoryStore(demo_settings.database_path)
+    for index in range(6):
+        memory.save_cognitive_hypothesis(
+            hypothesis_id=f"cog-{index}", symbol="BCHUSD", timeframe=demo_settings.timeframe,
+            verdict="rejected", spec={"long_when": {"compare": {"left": {"field": "close"}, "op": "gt", "right": {"constant": index}}}, "padding": "x" * 800},
+            evidence={"name": f"idea {index}", "thesis": "t" * 400, "discovery": {"trades": 99}, "validation": {"trades": 9},
+                      "holdout": {"trades": 30, "win_rate": 0.266666, "expectancy_r": -0.636102, "profit_factor": 0.336157}},
+        )
+    session = FakeSession()
+    session.market_is_open = lambda symbol: True
+    workspace = CognitiveWorkspace(
+        settings=demo_settings, model=PickModel([]), memory=memory, session=session,
+        symbol="BCHUSD", bars=trending_bars, bid=100.0, ask=100.1,
+        spec=session.symbol_spec("BCHUSD"), account=_account(), objective_state=None,
+    )
+    compact = workspace._recall_memory({"limit": 10}).value["hypotheses"]
+    assert len(compact) == 6
+    first = compact[0]
+    assert set(first) == {"hypothesis_id", "verdict", "name", "thesis", "holdout"}
+    assert first["holdout"] == {"trades": 30, "win_rate": 0.267, "expectancy_r": -0.636, "profit_factor": 0.336}
+    assert len(first["thesis"]) == 150
+    import json as _json
+
+    workspace.settings = replace(demo_settings, freedom="guarded")
+    raw = workspace._recall_memory({"limit": 10}).value["hypotheses"]
+    assert len(_json.dumps(compact)) * 4 < len(_json.dumps(raw))
+
+
+class TimingOutModel:
+    provider, model = "fake", "fake"
+
+    def __init__(self):
+        self.turn = 0
+
+    def chat(self, messages, tools):
+        from ai_trading_lab.llm import ModelError
+
+        self.turn += 1
+        if self.turn == 1:
+            return ChatMessage(role="assistant", content="je regarde mes positions",
+                               tool_calls=(ToolCall("l", "list_my_positions", {}),))
+        raise ModelError("model connection failed: timed out")
+
+
+def test_model_timeout_keeps_the_study_instead_of_losing_it(demo_settings, trending_bars):
+    from ai_trading_lab.brain import CognitiveWorkspace
+    from ai_trading_lab.freedom import deliberate_free
+
+    session = FakeSession()
+    session.market_is_open = lambda symbol: True
+    memory = MemoryStore(demo_settings.database_path)
+    trader = FreeTrader(session, demo_settings, memory, MT5DemoBroker(session, demo_settings, memory))
+    workspace = CognitiveWorkspace(
+        settings=demo_settings, model=PickModel([]), memory=memory, session=session,
+        symbol="BCHUSD", bars=trending_bars, bid=100.0, ask=100.1,
+        spec=session.symbol_spec("BCHUSD"), account=_account(), objective_state=None,
+    )
+    result = deliberate_free(settings=demo_settings, model=TimingOutModel(), workspace=workspace,
+                             trader=trader, memory=memory, symbol="BCHUSD")
+    assert result.model_error.startswith("model_error:")
+    assert any(step.get("role") == "tool" and step.get("name") == "list_my_positions"
+               for step in result.run.transcript)
+    with memory.connect() as db:
+        assert db.execute("SELECT COUNT(*) AS n FROM events WHERE kind='free_model_error'").fetchone()["n"] == 1
+
+
+def test_dead_external_context_tool_is_not_offered_in_free_mode(demo_settings, trending_bars):
+    from ai_trading_lab.brain import CognitiveWorkspace
+    from ai_trading_lab.freedom import deliberate_free
+
+    offered = []
+
+    class Recorder:
+        provider, model = "fake", "fake"
+
+        def chat(self, messages, tools):
+            offered.extend(tool["function"]["name"] for tool in tools)
+            return ChatMessage(role="assistant", tool_calls=(ToolCall("f", "finish_cycle", {"summary": "x"}),))
+
+    session = FakeSession()
+    session.market_is_open = lambda symbol: True
+    memory = MemoryStore(demo_settings.database_path)
+    trader = FreeTrader(session, demo_settings, memory, MT5DemoBroker(session, demo_settings, memory))
+    workspace = CognitiveWorkspace(
+        settings=demo_settings, model=PickModel([]), memory=memory, session=session,
+        symbol="BCHUSD", bars=trending_bars, bid=100.0, ask=100.1,
+        spec=session.symbol_spec("BCHUSD"), account=_account(), objective_state=None,
+    )
+    deliberate_free(settings=demo_settings, model=Recorder(), workspace=workspace,
+                    trader=trader, memory=memory, symbol="BCHUSD")
+    assert "get_external_context" not in offered
+    assert {"search_web", "search_news", "open_position", "finish_cycle"} <= set(offered)
+
+
+def test_prompt_tells_the_agent_that_trading_is_how_it_learns():
+    from ai_trading_lab.freedom import FREE_PROMPT
+
+    assert "comme un humain elle va passer des ordres sur un compte demo pour apprendre" in FREE_PROMPT
+    assert "placing orders is how you learn" in FREE_PROMPT
+    assert "not a requirement before trading" in FREE_PROMPT

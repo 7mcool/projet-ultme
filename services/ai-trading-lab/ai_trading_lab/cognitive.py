@@ -97,6 +97,7 @@ class AgentLoop:
         initial_images: Sequence[str] = (),
         on_reply: Callable[[ChatMessage], None] | None = None,
         deadline_notice: Callable[[int], str] | None = None,
+        catch_model_errors: bool = False,
     ) -> AgentRun:
         messages = [
             ChatMessage(role="system", content=system_prompt),
@@ -114,7 +115,13 @@ class AgentLoop:
                 notice = deadline_notice(remaining)
                 messages.append(ChatMessage(role="user", content=notice))
                 transcript.append({"role": "user", "content": notice, "images": 0})
-            reply = self.model.chat(messages, tools.schemas)
+            try:
+                reply = self.model.chat(messages, tools.schemas)
+            except ModelError as exc:
+                if not catch_model_errors:
+                    raise
+                transcript.append({"role": "error", "content": f"ModelError: {exc}"})
+                return AgentRun(False, f"model_error: {exc}", round_number, tuple(transcript))
             if on_reply is not None:
                 on_reply(reply)
             messages.append(reply)
