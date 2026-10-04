@@ -1,0 +1,25 @@
+# Tests hors-ligne d'OMNI-AGENT (faux MT5 + faux modèle) — aucun ordre, aucun réseau.
+name: ai-agent-tests
+
+on:
+  pull_request:
+    paths:
+      - "services/ai_agent/**"
+      - "services/orderflow/orderflow/strategy/**"
+      - ".github/workflows/ai-agent-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest
+      - run: python -m pytest -q services/ai_agent/tests
+      - run: for f in services/ai_agent/deploy/*.sh; do bash -n "$f"; done

@@ -1,0 +1,285 @@
+"""Le cerveau : un modèle open source (Ollama, sur le VPS) raisonne, appelle ses outils et décide.
+
+Cycle `trade` (toutes les heures) : il voit son compte, ses résultats récents, sa stratégie et ses
+leçons, analyse librement le marché et agit (ou non).
+Cycle `reflect` (une fois par jour) : bilan de ses trades réels, leçons, réécriture de sa stratégie si
+ses résultats le justifient.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from .config import Settings
+from .guards import roll_day
+from .memory import Memory, utc_iso
+from .tools import TOOLS, Toolbox
+
+MAX_TOOL_RESULT_CHARS = 12_000
+CHARS_PER_TOKEN = 3.2                      # estimation prudente (français + chiffres)
+
+METHOD_SUMMARY = """Méthode des cours de l'utilisateur (SMC/ICT top-down par zones) — connaissance, pas obligation :
+1. Biais structurel D1 puis H4 par la structure seule (hauts et bas montants = haussier) ; ne pas trader
+   contre le H4.
+2. Repérer à l'avance les zones d'intérêt (Order Blocks, FVG) dans le sens du biais, fraîches (peu ou pas
+   retouchées), du bon côté du range : acheter en discount (< 50 % du range), vendre en premium (> 50 %).
+3. Attendre que le prix ENTRE dans une zone valide ; ne rien faire tant qu'il n'y vient pas.
+4. Confirmer la réaction dans la zone : prise de liquidité (sweep d'un plus haut/bas) puis réintégration,
+   rejet net, ou entrée limite directe avec stop large.
+5. Entrée limite sur la zone, stop au-delà de la zone, objectif ~1R ; risque égal par trade (0.5 à 1 %).
+6. Rester dehors autour des annonces à fort impact ; s'arrêter après −2 % sur la journée ou 3 pertes.
+Faits mesurés sur ce projet : le flux brut de signaux OMNI a perdu (PF ≈ 0.83–0.88) ; les filtres par IA
+n'ont jamais battu le hasard ; les gros R:R, le trailing et les sorties partielles ont été mesurés perdants."""
+
+SYSTEM_RULES = """Tu es OMNI-AGENT, un trader IA autonome. Tu gères SEUL le compte MT5 DÉMO {login} (Exness, \
+argent fictif) via tes outils. Objectif : faire croître l'equity de ce compte le plus vite possible, en \
+apprenant en continu des données du présent et de tes propres résultats.
+
+LIBERTÉ TOTALE sur la stratégie : instruments, sens, style (scalp, intraday, swing), types d'ordres, gestion, \
+méthode (celle des cours ci-dessous, une autre, ou un mélange). Ne pas trader est une décision valable.
+
+RÈGLES APPLIQUÉES PAR LE CODE (impossibles à contourner) : ordres refusés hors du compte démo {login} ; stop \
+obligatoire ; risque par trade ≤ {max_risk} % (la taille est calculée depuis ton risque et ton stop) ; tu ne \
+touches qu'à tes propres positions ; garde-fous du compte {guards} ; arrêt d'urgence posé par l'utilisateur = \
+plus aucune entrée.
+
+HONNÊTETÉ (non négociable) : décide uniquement sur des données obtenues par tes outils, jamais sur des prix \
+inventés ; chaque ordre a une thèse chiffrée et une invalidation ; une stratégie se juge sur une série, pas \
+sur un trade ; les coûts comptent (spread) : vérifie le spread avant un petit objectif.
+
+PRATIQUE : symboles broker avec suffixe « m » (EURUSDm, XAUUSDm, BTCUSDm, US500m…). Heures UTC. Forex, \
+métaux et indices fermés le week-end ; crypto 24/7. Utilise les outils un par un, lis leurs résultats, puis \
+décide.
+
+FIN DE CYCLE : quand tu as fini, réponds SANS appeler d'outil par un résumé en français de 3 à 8 lignes : \
+ce que tu as vu, ce que tu as fait et pourquoi, ce que tu surveilles."""
+
+TRADE_TASK = """Cycle de trading — {now} UTC.
+
+Compte et positions (début du cycle) :
+{account}
+
+Tes trades clôturés depuis le dernier cycle : {closed}
+
+Tes derniers trades et statistiques :
+{journal}
+
+Analyse le marché avec tes outils et agis comme tu le juges bon."""
+
+REFLECT_TASK = """Bilan quotidien — {now} UTC.
+
+Tes trades (thèse et résultat réel) :
+{journal}
+
+Compte : {account}
+
+Post-mortem chiffré : qu'est-ce qui a marché, qu'est-ce qui a échoué, pourquoi ? Ajoute les leçons utiles \
+(add_lesson). Si tes résultats mesurés le justifient, réécris ta stratégie (update_playbook). Tu peux gérer \
+tes positions ouvertes. Pas d'obligation de trader."""
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.S)
+_TOOL_TXT_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+
+
+def build_system(s: Settings, mem: Memory) -> str:
+    guards = ("ACTIFS : −2 %/jour, +1 %/jour → arrêt des entrées, 3 pertes de suite → pause, "
+              f"{s.max_open} positions/ordres max" if s.guards else "COUPÉS par l'utilisateur")
+    rules = SYSTEM_RULES.format(login=s.expected_login, max_risk=s.max_risk_pct, guards=guards)
+    return (f"{rules}\n\n{METHOD_SUMMARY}\n\n# Ta stratégie actuelle (playbook)\n\n{mem.playbook()}"
+            f"\n\n# Tes leçons\n\n{mem.lessons(4000)}")
+
+
+def ollama_tools() -> list[dict]:
+    return [{"type": "function", "function": t} for t in TOOLS]
+
+
+class OllamaError(RuntimeError):
+    pass
+
+
+def ollama_chat(s: Settings, messages: list[dict], think: bool) -> dict:
+    body = {"model": s.model, "messages": messages, "tools": ollama_tools(), "stream": False,
+            "options": {"num_ctx": s.num_ctx, "temperature": s.temperature}, "keep_alive": "10m"}
+    if think:
+        body["think"] = True
+    req = urllib.request.Request(f"{s.ollama_url}/api/chat", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=s.request_timeout_s) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        raise OllamaError(f"HTTP {e.code} : {e.read().decode(errors='replace')[:300]}") from e
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise OllamaError(f"Ollama injoignable ({s.ollama_url}) : {e}") from e
+
+
+def parse_tool_calls(msg: dict) -> list[tuple[str, dict]]:
+    """Appels d'outils d'une réponse Ollama ; tolère les arguments en texte JSON et les appels écrits dans le
+    texte (<tool_call>{...}</tool_call>) par certains modèles quand leur gabarit déraille."""
+    calls = []
+    for c in msg.get("tool_calls") or []:
+        fn = c.get("function") or {}
+        args = fn.get("arguments") or {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except json.JSONDecodeError:
+                args = {}
+        calls.append((fn.get("name", ""), args if isinstance(args, dict) else {}))
+    if not calls:
+        for raw in _TOOL_TXT_RE.findall(msg.get("content") or ""):
+            try:
+                d = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            calls.append((d.get("name", ""), d.get("arguments") or {}))
+    return calls
+
+
+def clean_text(text: str) -> str:
+    return _TOOL_TXT_RE.sub("", _THINK_RE.sub("", text or "")).strip()
+
+
+def fit_context(messages: list[dict], num_ctx: int) -> None:
+    """Ollama tronque SILENCIEUSEMENT le début du contexte s'il déborde (le système disparaîtrait) : on
+    efface d'abord le contenu des plus anciens résultats d'outils."""
+    budget = int(num_ctx * 0.75 * CHARS_PER_TOKEN)
+
+    def size() -> int:
+        return sum(len(m.get("content") or "") + len(json.dumps(m.get("tool_calls") or "")) for m in messages)
+    last_assistant = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=len(messages))
+    for m in messages[:last_assistant]:                 # les résultats du tour en cours restent intacts
+        if size() <= budget:
+            return
+        if m.get("role") == "tool" and not m.get("_trimmed"):
+            m["content"] = "(ancien résultat effacé pour garder de la place — rappelle l'outil si besoin)"
+            m["_trimmed"] = True
+    excess = size() - budget
+    if excess > 0:                                      # dernier recours : raccourcir les résultats du tour
+        current = [m for m in messages[last_assistant:] if m.get("role") == "tool"]
+        for m in current:
+            cut = min(len(m["content"]), excess // max(1, len(current)) + 1)
+            m["content"] = m["content"][:len(m["content"]) - cut] + "\n…(tronqué faute de place)"
+
+
+def make_notifier(s: Settings):
+    if not (s.telegram_token and s.telegram_chat_id):
+        return lambda text: None
+    chats = [c.strip() for c in s.telegram_chat_id.replace(";", ",").split(",") if c.strip()]
+
+    def send(text: str) -> None:
+        for chat in chats:
+            data = urllib.parse.urlencode({"chat_id": chat, "text": text[:4000]}).encode()
+            try:
+                urllib.request.urlopen(f"https://api.telegram.org/bot{s.telegram_token}/sendMessage", data, timeout=15)
+            except OSError:
+                pass                                           # une notif ratée ne doit jamais casser un cycle
+    return send
+
+
+def close_all_requested(s: Settings) -> bool:
+    """Arrêt d'urgence existant du projet : Common/Files/CLOSE_ALL.txt contenant 1."""
+    try:
+        with open(f"{s.common_files}/CLOSE_ALL.txt", encoding="utf-8", errors="ignore") as f:
+            return f.read().strip().startswith("1")
+    except OSError:
+        return False
+
+
+def housekeeping(s: Settings, bridge, mem: Memory, notify) -> tuple[dict, list[dict]]:
+    """Avant de réfléchir : résultats réels synchronisés, ordres expirés annulés, jour calé, arrêt d'urgence."""
+    st = mem.state()
+    since = int(st.get("history_since", time.time() - 7 * 86400))
+    hist = bridge.call("history", since=since)
+    closed = mem.apply_deals(hist.get("deals", [])) if hist.get("ok") else []
+    acct = bridge.call("account")
+    if acct.get("ok"):
+        roll_day(mem, float(acct["account"]["equity"]))
+        if close_all_requested(s):
+            for p in acct["positions"]:
+                bridge.call("close", ticket=int(p["ticket"]))
+            for o in acct["orders"]:
+                bridge.call("cancel", ticket=int(o["ticket"]))
+            if acct["positions"] or acct["orders"]:
+                mem.log("close_all", positions=len(acct["positions"]), orders=len(acct["orders"]))
+                notify("🛑 CLOSE_ALL.txt=1 : l'agent a fermé ses positions et annulé ses ordres.")
+            acct = bridge.call("account")
+        live_orders = {int(o["ticket"]) for o in acct.get("orders", [])}
+        trades = mem.trades()
+        for key, rec in trades.items():
+            exp = rec.get("expiry_ts")
+            if rec.get("status") == "placed" and exp and exp < time.time() and int(key) in live_orders:
+                if bridge.call("cancel", ticket=int(key)).get("ok"):
+                    rec["status"] = "expired"
+                    mem.log("expire", ticket=int(key))
+        mem.save_trades(trades)
+    st = mem.state()
+    st["history_since"] = int(time.time()) - 3 * 86400        # fenêtre glissante : rattrape les deals tardifs
+    mem.save_state(st)
+    return acct, closed
+
+
+def _compact(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def run_cycle(kind: str, s: Settings, bridge, mem: Memory, chat=None, notify=None) -> dict:
+    """Un cycle complet. `chat` est injectable pour les tests (par défaut : Ollama)."""
+    notify = notify or make_notifier(s)
+    chat = chat or (lambda msgs, think: ollama_chat(s, msgs, think))
+    t0 = time.time()
+    acct, closed = housekeeping(s, bridge, mem, notify)
+    for t in closed:
+        notify(f"🤖 Trade clôturé {t.get('symbol')} {t.get('side', '')} : {t.get('pnl_usd')} $ "
+               f"({t.get('r_multiple', '?')} R, {t.get('exit_reason')})")
+    tb = Toolbox(s, bridge, mem, notify)
+    now = utc_iso()
+    if kind == "reflect":
+        task = REFLECT_TASK.format(now=now, journal=_compact(tb.get_journal(60)), account=_compact(acct))
+    else:
+        task = TRADE_TASK.format(now=now, account=_compact(acct), closed=_compact(closed) if closed else "aucun",
+                                 journal=_compact(tb.get_journal(10)))
+    messages: list[dict] = [{"role": "system", "content": build_system(s, mem)}, {"role": "user", "content": task}]
+    think = s.think
+    final_text, notes, stop = "", [], "max_turns"
+    for _ in range(s.max_turns):
+        if time.time() - t0 > s.cycle_timeout_min * 60:
+            stop = "timeout"
+            break
+        fit_context(messages, s.num_ctx)
+        wire = [{k: v for k, v in m.items() if not k.startswith("_")} for m in messages]
+        try:
+            resp = chat(wire, think)
+        except OllamaError as e:
+            if think and "think" in str(e).lower():          # modèle sans mode « réflexion » : on continue sans
+                think = False
+                continue
+            stop = f"erreur Ollama : {e}"
+            break
+        msg = resp.get("message") or {}
+        if msg.get("thinking"):
+            notes.append(msg["thinking"][-1500:])
+        calls = parse_tool_calls(msg)
+        text = clean_text(msg.get("content", ""))
+        if msg.get("tool_calls"):
+            messages.append({"role": "assistant", "content": text, "tool_calls": msg["tool_calls"]})
+        else:                                  # appels écrits dans le texte : on garde le texte brut
+            messages.append({"role": "assistant", "content": _THINK_RE.sub("", msg.get("content") or "").strip()})
+        if not calls:
+            final_text, stop = text, "fin"
+            break
+        for name, args in calls:
+            out, is_err = tb.run(name, args)
+            if len(out) > MAX_TOOL_RESULT_CHARS:
+                out = out[:MAX_TOOL_RESULT_CHARS] + "\n…(tronqué)"
+            messages.append({"role": "tool", "tool_name": name, "content": ("ERREUR : " if is_err else "") + out})
+    mem.log("cycle", cycle_kind=kind, stop=stop, seconds=round(time.time() - t0), model=s.model, actions=tb.actions,
+            summary=final_text, reasoning=notes[-2:])
+    if tb.actions or kind == "reflect" or stop == "timeout" or stop.startswith("erreur"):
+        notify(f"🤖 OMNI-AGENT ({kind}, {stop}) — {final_text[:3000] or '(pas de résumé)'}")
+    return {"kind": kind, "stop": stop, "seconds": round(time.time() - t0), "actions": tb.actions,
+            "summary": final_text}
