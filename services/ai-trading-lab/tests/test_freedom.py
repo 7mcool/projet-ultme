@@ -485,3 +485,89 @@ def test_prompt_tells_the_agent_that_trading_is_how_it_learns():
     assert "comme un humain elle va passer des ordres sur un compte demo pour apprendre" in FREE_PROMPT
     assert "placing orders is how you learn" in FREE_PROMPT
     assert "not a requirement before trading" in FREE_PROMPT
+
+
+def _spec(long_when, name="natural"):
+    return {"name": name, "thesis": "test", "long_when": long_when, "short_when": None,
+            "stop_atr": 1.5, "target_r": 3, "max_hold_bars": 50}
+
+
+SMA20 = {"window": {"function": "mean", "expr": {"field": "close"}, "period": 20}}
+
+
+@pytest.mark.parametrize(
+    "natural, strict",
+    [
+        ({"compare": {"left": "close", "op": "gt", "right": "sma(close, 20)"}},
+         {"compare": {"left": {"field": "close"}, "op": "gt", "right": SMA20}}),
+        ({"compare": {"left": "close", "op": "gt", "right": 71}},
+         {"compare": {"left": {"field": "close"}, "op": "gt", "right": {"constant": 71}}}),
+        ({"compare": {"left": "close", "op": "gt", "right": "high(close, 10)"}},
+         {"compare": {"left": {"field": "close"}, "op": "gt",
+                      "right": {"window": {"function": "max", "expr": {"field": "close"}, "period": 10}}}}),
+        ({"compare": {"left": "close", "op": ">", "right": {"indicator": {"name": "sma", "period": 20}}}},
+         {"compare": {"left": {"field": "close"}, "op": "gt", "right": SMA20}}),
+        ({"compare": {"left": {"indicator": {"name": "rsi", "period": 14}}, "op": "lt", "right": 50}},
+         {"compare": {"left": {"indicator": {"name": "rsi", "period": 14}}, "op": "lt", "right": {"constant": 50}}}),
+    ],
+)
+def test_natural_spellings_mean_the_same_strategy(natural, strict, trending_bars, symbol_spec):
+    from ai_trading_lab.experiments import hypothesis_id, run_experiment, validate_hypothesis
+
+    assert hypothesis_id(validate_hypothesis(_spec(natural))) == hypothesis_id(validate_hypothesis(_spec(strict)))
+    assert run_experiment(trending_bars, symbol_spec, _spec(natural)).hypothesis_id
+
+
+def test_unsupported_function_is_refused_with_a_clear_message():
+    from ai_trading_lab.experiments import ExperimentError, validate_hypothesis
+
+    with pytest.raises(ExperimentError, match="ema is not available"):
+        validate_hypothesis(_spec({"compare": {"left": "close", "op": "gt", "right": "ema(close, 20)"}}))
+    with pytest.raises(ExperimentError, match="Valid examples"):
+        validate_hypothesis(_spec({"compare": {"left": ["close"], "op": "gt", "right": 1}}))
+
+
+class BadTester:
+    provider, model = "fake", "fake"
+
+    def __init__(self):
+        self.first_objective = ""
+        self.turn = 0
+
+    def chat(self, messages, tools):
+        self.turn += 1
+        if self.turn == 1:
+            self.first_objective = messages[1].content
+            return ChatMessage(role="assistant", tool_calls=(ToolCall("t", "test_hypothesis", {
+                "hypothesis": _spec({"compare": {"left": "close", "op": "gt", "right": "ema(close, 20)"}})}),))
+        return ChatMessage(role="assistant", tool_calls=(ToolCall("f", "finish_cycle", {"summary": "x"}),))
+
+
+def test_failed_tool_calls_are_journaled_and_track_record_is_shown(demo_settings, trending_bars):
+    from ai_trading_lab.brain import CognitiveWorkspace
+    from ai_trading_lab.freedom import deliberate_free
+
+    session = FakeSession()
+    session.market_is_open = lambda symbol: True
+    memory = MemoryStore(demo_settings.database_path)
+    trader = FreeTrader(session, demo_settings, memory, MT5DemoBroker(session, demo_settings, memory))
+    workspace = CognitiveWorkspace(
+        settings=demo_settings, model=PickModel([]), memory=memory, session=session,
+        symbol="LTCUSD", bars=trending_bars, bid=100.0, ask=100.1,
+        spec=session.symbol_spec("LTCUSD"), account=_account(), objective_state=None,
+    )
+    model = BadTester()
+    deliberate_free(settings=demo_settings, model=model, workspace=workspace,
+                    trader=trader, memory=memory, symbol="LTCUSD")
+    assert '"my_track_record": {"market_studies_done": 0, "order_attempts": 0, "orders_filled": 0}' in model.first_objective
+    with memory.connect() as db:
+        rows = [row["message"] for row in db.execute("SELECT message FROM events WHERE kind='free_step'")]
+    assert any("test_hypothesis" in row and "ERROR" in row and "ema is not available" in row for row in rows)
+
+
+def test_missing_name_and_thesis_get_defaults():
+    from ai_trading_lab.experiments import validate_hypothesis
+
+    spec = validate_hypothesis({"long_when": {"compare": {"left": "close", "op": "gt", "right": 1}},
+                                "stop_atr": 1, "target_r": 2, "max_hold_bars": 10})
+    assert spec["name"] == "unnamed hypothesis" and spec["thesis"] == "no thesis given"

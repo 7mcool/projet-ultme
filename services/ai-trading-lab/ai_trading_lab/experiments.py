@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 from math import isfinite, sqrt
+import re
 from statistics import mean, stdev
 from typing import Any, Sequence
 
@@ -20,6 +21,162 @@ _WINDOW_FUNCTIONS = {"mean", "std", "min", "max"}
 _MATH_OPERATIONS = {"add", "subtract", "multiply", "divide"}
 _COMPARISONS = {"gt", "gte", "lt", "lte", "crosses_above", "crosses_below"}
 
+_EXPRESSION_EXAMPLES = (
+    '{"field":"close"}, {"constant":71}, '
+    '{"window":{"function":"mean","expr":{"field":"close"},"period":20}}, '
+    '{"indicator":{"name":"rsi","period":14}}'
+)
+# Natural spellings a model tends to write, mapped onto the strict DSL.
+_WINDOW_ALIASES = {
+    "sma": "mean", "mean": "mean", "ma": "mean", "avg": "mean", "average": "mean",
+    "std": "std", "stdev": "std", "stddev": "std",
+    "max": "max", "high": "max", "highest": "max",
+    "min": "min", "low": "min", "lowest": "min",
+}
+_UNSUPPORTED_FUNCTIONS = {
+    "ema": "ema is not available in this engine; use a window mean (sma) instead",
+    "wma": "wma is not available in this engine; use a window mean (sma) instead",
+    "macd": "macd is not available; build it from window means with math subtract",
+    "vwap": "vwap is not available in this engine",
+    "bollinger": "bollinger is not available; use window mean and window std with math",
+}
+_COMPARISON_ALIASES = {
+    ">": "gt", ">=": "gte", "<": "lt", "<=": "lte",
+    "above": "gt", "below": "lt", "greater_than": "gt", "less_than": "lt",
+    "cross_above": "crosses_above", "crossover": "crosses_above",
+    "cross_below": "crosses_below", "crossunder": "crosses_below",
+}
+_CALL = re.compile(r"^\s*([A-Za-z_]+)\s*\(\s*([^()]*)\)\s*$")
+
+
+def _period(raw: str, text: str) -> int:
+    try:
+        return int(float(raw))
+    except ValueError as exc:
+        raise ExperimentError(f"cannot read the period in {text!r}") from exc
+
+
+def _call_to_expression(name: str, args: list[str], text: str) -> dict[str, Any]:
+    if name in _UNSUPPORTED_FUNCTIONS:
+        raise ExperimentError(_UNSUPPORTED_FUNCTIONS[name])
+    if name in _WINDOW_ALIASES:
+        if len(args) == 2:
+            source, period = args
+        elif len(args) == 1:
+            source, period = "close", args[0]
+        else:
+            raise ExperimentError(f"write {name}(close, 20); got {text!r}")
+        return {
+            "window": {
+                "function": _WINDOW_ALIASES[name],
+                "expr": _normalize_expression(source),
+                "period": _period(period, text),
+            }
+        }
+    if name in {"rsi", "atr"}:
+        if not args:
+            raise ExperimentError(f"write {name}(14); got {text!r}")
+        return {"indicator": {"name": name, "period": _period(args[-1], text)}}
+    if name in {"lag", "shift", "prev", "ref"}:
+        source = args[0] if args else "close"
+        bars = _period(args[1], text) if len(args) > 1 else 1
+        return {"lag": {"expr": _normalize_expression(source), "bars": bars}}
+    raise ExperimentError(
+        f"unknown function {name}() in {text!r}; supported: sma/mean, std, "
+        f"max/highest, min/lowest, rsi, atr, lag. Strict examples: {_EXPRESSION_EXAMPLES}"
+    )
+
+
+def _normalize_expression(value: Any) -> Any:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return {"constant": value}
+    if isinstance(value, str):
+        text = value.strip()
+        if text.lower() in _FIELDS:
+            return {"field": text.lower()}
+        try:
+            return {"constant": float(text)}
+        except ValueError:
+            pass
+        match = _CALL.match(text)
+        if match:
+            args = [item.strip() for item in match.group(2).split(",") if item.strip()]
+            return _call_to_expression(match.group(1).lower(), args, text)
+        return value
+    if isinstance(value, dict) and len(value) == 1:
+        kind, inner = next(iter(value.items()))
+        if kind == "field" and isinstance(inner, str):
+            return {"field": inner.strip().lower()}
+        if kind == "indicator" and isinstance(inner, dict):
+            name = str(inner.get("name", "")).strip().lower()
+            if name in _UNSUPPORTED_FUNCTIONS:
+                raise ExperimentError(_UNSUPPORTED_FUNCTIONS[name])
+            if name in _WINDOW_ALIASES:
+                source = inner.get("expr") or inner.get("source") or inner.get("field") or "close"
+                return {
+                    "window": {
+                        "function": _WINDOW_ALIASES[name],
+                        "expr": _normalize_expression(source),
+                        "period": inner.get("period"),
+                    }
+                }
+            return {"indicator": {**inner, "name": name}}
+        if kind == "window" and isinstance(inner, dict):
+            function = str(inner.get("function", "")).strip().lower()
+            return {
+                "window": {
+                    **inner,
+                    "function": _WINDOW_ALIASES.get(function, function),
+                    "expr": _normalize_expression(inner.get("expr", "close")),
+                }
+            }
+        if kind == "lag" and isinstance(inner, dict):
+            return {"lag": {**inner, "expr": _normalize_expression(inner.get("expr", "close"))}}
+        if kind == "math" and isinstance(inner, dict):
+            return {
+                "math": {
+                    **inner,
+                    "left": _normalize_expression(inner.get("left")),
+                    "right": _normalize_expression(inner.get("right")),
+                }
+            }
+    return value
+
+
+def _normalize_condition(condition: Any) -> Any:
+    if not isinstance(condition, dict) or len(condition) != 1:
+        return condition
+    kind, value = next(iter(condition.items()))
+    if kind in {"all", "any"} and isinstance(value, list):
+        return {kind: [_normalize_condition(item) for item in value]}
+    if kind == "not":
+        return {"not": _normalize_condition(value)}
+    if kind == "compare" and isinstance(value, dict):
+        op = str(value.get("op", "")).strip().lower()
+        return {
+            "compare": {
+                **value,
+                "op": _COMPARISON_ALIASES.get(op, op),
+                "left": _normalize_expression(value.get("left")),
+                "right": _normalize_expression(value.get("right")),
+            }
+        }
+    return condition
+
+
+def _numeric(value: Any) -> Any:
+    if isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            return value
+        return int(number) if number.is_integer() else number
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
 
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
@@ -32,8 +189,18 @@ def hypothesis_id(spec: dict[str, Any]) -> str:
 def validate_hypothesis(spec: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(spec, dict):
         raise ExperimentError("hypothesis must be an object")
-    name = str(spec.get("name", "")).strip()
-    thesis = str(spec.get("thesis", "")).strip()
+    spec = dict(spec)
+    for key in ("long_when", "short_when"):
+        if spec.get(key) is not None:
+            spec[key] = _normalize_condition(spec[key])
+    for key in ("stop_atr", "target_r"):
+        value = _numeric(spec.get(key))
+        if isinstance(value, int) and not isinstance(value, bool):
+            value = float(value)
+        spec[key] = value
+    spec["max_hold_bars"] = _numeric(spec.get("max_hold_bars"))
+    name = str(spec.get("name") or "unnamed hypothesis").strip()
+    thesis = str(spec.get("thesis") or "no thesis given").strip()
     if not name or len(name) > 100:
         raise ExperimentError("name must contain 1 to 100 characters")
     if not thesis or len(thesis) > 1000:
@@ -87,7 +254,10 @@ def _touch(counter: list[int], depth: int) -> None:
 def _validate_expression(expression: Any, depth: int, counter: list[int]) -> None:
     _touch(counter, depth)
     if not isinstance(expression, dict) or len(expression) != 1:
-        raise ExperimentError("each expression must be a one-key object")
+        raise ExperimentError(
+            "each expression must be a one-key object; got "
+            f"{json.dumps(expression, default=str)[:120]}. Valid examples: {_EXPRESSION_EXAMPLES}"
+        )
     kind, value = next(iter(expression.items()))
     if kind == "constant":
         _bounded_number(value, "constant", -1e12, 1e12)
@@ -112,7 +282,10 @@ def _validate_expression(expression: Any, depth: int, counter: list[int]) -> Non
         return
     if kind == "indicator":
         if not isinstance(value, dict) or value.get("name") not in {"atr", "rsi"}:
-            raise ExperimentError("indicator must be atr or rsi")
+            raise ExperimentError(
+                "indicator must be atr or rsi; for a moving average use "
+                '{"window":{"function":"mean","expr":{"field":"close"},"period":20}}'
+            )
         _bounded_int(value.get("period"), "indicator.period", 2, 250)
         return
     if kind == "math":
@@ -121,7 +294,9 @@ def _validate_expression(expression: Any, depth: int, counter: list[int]) -> Non
         _validate_expression(value.get("left"), depth + 1, counter)
         _validate_expression(value.get("right"), depth + 1, counter)
         return
-    raise ExperimentError(f"unsupported expression type: {kind}")
+    raise ExperimentError(
+        f"unsupported expression type: {kind}. Valid examples: {_EXPRESSION_EXAMPLES}"
+    )
 
 
 def _validate_condition(condition: Any, depth: int, counter: list[int]) -> None:

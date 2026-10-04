@@ -338,7 +338,10 @@ class CognitiveWorkspace:
             try:
                 hypothesis = json.loads(hypothesis)
             except json.JSONDecodeError as exc:
-                raise ValueError(f"hypothesis is not valid JSON: {exc}") from exc
+                raise ValueError(
+                    f"hypothesis is not valid JSON ({exc}); send hypothesis as a JSON "
+                    "object, not as a string"
+                ) from exc
         if not isinstance(hypothesis, dict):
             raise ValueError("hypothesis must be an object")
         result = run_experiment(self.bars, self.spec, hypothesis)

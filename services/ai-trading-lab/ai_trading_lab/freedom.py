@@ -597,7 +597,17 @@ def _journaled(tool: CognitiveTool, memory: MemoryStore, symbol: str) -> Cogniti
     """Write each tool call to the event journal as it happens (live follow-up)."""
 
     def handler(arguments: dict[str, Any]) -> ToolResult:
-        result = tool.handler(arguments)
+        try:
+            result = tool.handler(arguments)
+        except Exception as exc:
+            memory.event(
+                "free_step",
+                f"{symbol} | {tool.name} {json.dumps(arguments, ensure_ascii=False, default=str)[:300]}"
+                f" -> ERROR {type(exc).__name__}: {str(exc)[:400]}",
+                level="WARNING",
+                payload={"symbol": symbol, "tool": tool.name, "arguments": arguments},
+            )
+            raise
         value = result.value if isinstance(result.value, dict) else {"value": result.value}
         memory.event(
             "free_step",
@@ -620,6 +630,23 @@ class FreeResult:
     finished: bool
     specialist_reports: dict[str, str] = field(default_factory=dict)
     model_error: str = ""
+
+
+def _track_record(memory: MemoryStore) -> dict[str, int]:
+    with memory.connect() as db:
+        studies = db.execute("SELECT COUNT(*) AS n FROM cognitive_runs").fetchone()["n"]
+        attempts = db.execute(
+            "SELECT COUNT(*) AS n FROM events WHERE kind = 'free_open'"
+        ).fetchone()["n"]
+        filled = db.execute(
+            "SELECT COUNT(*) AS n FROM events WHERE kind = 'free_open' "
+            "AND message LIKE '%\"accepted\": true%'"
+        ).fetchone()["n"]
+    return {
+        "market_studies_done": int(studies),
+        "order_attempts": int(attempts),
+        "orders_filled": int(filled),
+    }
 
 
 def deliberate_free(
@@ -683,6 +710,7 @@ def deliberate_free(
                 for item in memory.recent_lessons(symbol, 8)
             ],
             "scoreboard": scoreboard_tool(settings).handler({}).value,
+            "my_track_record": _track_record(memory),
         },
         ensure_ascii=True,
         default=str,
