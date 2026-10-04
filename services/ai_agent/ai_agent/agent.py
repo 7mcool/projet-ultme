@@ -7,6 +7,7 @@ ses résultats le justifient.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import time
@@ -15,12 +16,12 @@ import urllib.parse
 import urllib.request
 
 from .config import Settings
-from .guards import roll_day
+from .guards import HALT_PREFIXES, close_all_requested, entry_block, roll_day
 from .memory import Memory, utc_iso
-from .tools import TOOLS, Toolbox
+from .tools import TOOLS, Toolbox, _hour_key, sync_results
 
-MAX_TOOL_RESULT_CHARS = 12_000
-CHARS_PER_TOKEN = 3.2                      # estimation prudente (français + chiffres)
+MAX_TOOL_RESULT_CHARS = 10_000
+NUM_PREDICT = 4096                         # plafond de génération par réponse (borne la durée d'un tour)
 
 METHOD_SUMMARY = """Méthode des cours de l'utilisateur (SMC/ICT top-down par zones) — connaissance, pas obligation :
 1. Biais structurel D1 puis H4 par la structure seule (hauts et bas montants = haussier) ; ne pas trader
@@ -101,20 +102,21 @@ class OllamaError(RuntimeError):
     pass
 
 
-def ollama_chat(s: Settings, messages: list[dict], think: bool) -> dict:
+def ollama_chat(s: Settings, messages: list[dict], think: bool, timeout: float | None = None) -> dict:
     body = {"model": s.model, "messages": messages, "tools": ollama_tools(), "stream": False,
-            "options": {"num_ctx": s.num_ctx, "temperature": s.temperature}, "keep_alive": "10m"}
+            "options": {"num_ctx": s.num_ctx, "temperature": s.temperature, "num_predict": NUM_PREDICT},
+            "keep_alive": "10m"}
     if think:
         body["think"] = True
     req = urllib.request.Request(f"{s.ollama_url}/api/chat", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=s.request_timeout_s) as r:
+        with urllib.request.urlopen(req, timeout=timeout or s.request_timeout_s) as r:
             return json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
         raise OllamaError(f"HTTP {e.code} : {e.read().decode(errors='replace')[:300]}") from e
-    except (urllib.error.URLError, TimeoutError) as e:
-        raise OllamaError(f"Ollama injoignable ({s.ollama_url}) : {e}") from e
+    except (OSError, http.client.HTTPException, ValueError) as e:  # injoignable, coupé, réponse illisible
+        raise OllamaError(f"Ollama ({s.ollama_url}) : {type(e).__name__}: {e}") from e
 
 
 def parse_tool_calls(msg: dict) -> list[tuple[str, dict]]:
@@ -130,13 +132,21 @@ def parse_tool_calls(msg: dict) -> list[tuple[str, dict]]:
             except json.JSONDecodeError:
                 args = {}
         calls.append((fn.get("name", ""), args if isinstance(args, dict) else {}))
-    if not calls:
-        for raw in _TOOL_TXT_RE.findall(msg.get("content") or ""):
+    if not calls:                       # appels écrits dans le texte (hors zone de réflexion <think>)
+        for raw in _TOOL_TXT_RE.findall(_THINK_RE.sub("", msg.get("content") or "")):
             try:
                 d = json.loads(raw)
             except json.JSONDecodeError:
                 continue
-            calls.append((d.get("name", ""), d.get("arguments") or {}))
+            if not isinstance(d, dict) or not isinstance(d.get("name"), str):
+                continue
+            args = d.get("arguments") or {}
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except json.JSONDecodeError:
+                    args = {}
+            calls.append((d["name"], args if isinstance(args, dict) else {}))
     return calls
 
 
@@ -144,13 +154,25 @@ def clean_text(text: str) -> str:
     return _TOOL_TXT_RE.sub("", _THINK_RE.sub("", text or "")).strip()
 
 
+def estimate_tokens(text: str) -> int:
+    """Estimation PRUDENTE : les tokenizers Qwen/Llama découpent chaque chiffre en un token ; le reste ≈ 3
+    caractères par token. Les données de marché étant surtout des chiffres, 1 caractère ≈ 1 token."""
+    digits = sum(c.isdigit() for c in text)
+    return digits + (len(text) - digits) // 3 + 1
+
+
+TOOLS_TOKENS = estimate_tokens(json.dumps(TOOLS, ensure_ascii=False))
+
+
 def fit_context(messages: list[dict], num_ctx: int) -> None:
     """Ollama tronque SILENCIEUSEMENT le début du contexte s'il déborde (le système disparaîtrait) : on
-    efface d'abord le contenu des plus anciens résultats d'outils."""
-    budget = int(num_ctx * 0.75 * CHARS_PER_TOKEN)
+    efface d'abord le contenu des plus anciens résultats d'outils. Budget = contexte − schémas d'outils −
+    place réservée à la réponse."""
+    budget = max(1000, num_ctx - TOOLS_TOKENS - NUM_PREDICT - 512)
 
     def size() -> int:
-        return sum(len(m.get("content") or "") + len(json.dumps(m.get("tool_calls") or "")) for m in messages)
+        return sum(estimate_tokens(m.get("content") or "") + estimate_tokens(json.dumps(m.get("tool_calls") or ""))
+                   for m in messages)
     last_assistant = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=len(messages))
     for m in messages[:last_assistant]:                 # les résultats du tour en cours restent intacts
         if size() <= budget:
@@ -162,7 +184,7 @@ def fit_context(messages: list[dict], num_ctx: int) -> None:
     if excess > 0:                                      # dernier recours : raccourcir les résultats du tour
         current = [m for m in messages[last_assistant:] if m.get("role") == "tool"]
         for m in current:
-            cut = min(len(m["content"]), excess // max(1, len(current)) + 1)
+            cut = min(len(m["content"]), excess // max(1, len(current)) + 1)   # ≥ 1 caractère par token
             m["content"] = m["content"][:len(m["content"]) - cut] + "\n…(tronqué faute de place)"
 
 
@@ -181,42 +203,44 @@ def make_notifier(s: Settings):
     return send
 
 
-def close_all_requested(s: Settings) -> bool:
-    """Arrêt d'urgence existant du projet : Common/Files/CLOSE_ALL.txt contenant 1."""
-    try:
-        with open(f"{s.common_files}/CLOSE_ALL.txt", encoding="utf-8", errors="ignore") as f:
-            return f.read().strip().startswith("1")
-    except OSError:
-        return False
-
-
 def housekeeping(s: Settings, bridge, mem: Memory, notify) -> tuple[dict, list[dict]]:
-    """Avant de réfléchir : résultats réels synchronisés, ordres expirés annulés, jour calé, arrêt d'urgence."""
-    st = mem.state()
-    since = int(st.get("history_since", time.time() - 7 * 86400))
-    hist = bridge.call("history", since=since)
-    closed = mem.apply_deals(hist.get("deals", [])) if hist.get("ok") else []
+    """Avant de réfléchir : résultats réels synchronisés, arrêts d'urgence et garde-fous appliqués aux ordres
+    en attente, ordres expirés ou disparus mis à jour, jour calé."""
+    closed = sync_results(bridge, mem)
     acct = bridge.call("account")
+    if not acct.get("ok"):
+        return acct, closed
+    roll_day(mem, float(acct["account"]["equity"]))
+    failures = []
+    if close_all_requested(s):
+        for p in acct["positions"]:
+            r = bridge.call("close", ticket=int(p["ticket"]))
+            if not r.get("ok"):
+                failures.append(f"position {p['ticket']} : {r.get('error') or r.get('retcode')}")
+    block = entry_block(s, mem, acct, _hour_key())
+    if block.startswith(HALT_PREFIXES):          # un ordre en attente ne doit pas devenir une entrée après un arrêt
+        for o in acct["orders"]:
+            r = bridge.call("cancel", ticket=int(o["ticket"]))
+            if r.get("ok"):
+                mem.set_status(int(o["ticket"]), "cancelled", cancel_reason=block)
+            else:
+                failures.append(f"ordre {o['ticket']} : {r.get('error') or r.get('retcode')}")
+        if acct["orders"] or (close_all_requested(s) and acct["positions"]):
+            mem.log("halt_cleanup", reason=block, positions=len(acct["positions"]), orders=len(acct["orders"]),
+                    failures=failures)
+            notify(f"🛑 {block} — l'agent a nettoyé ses ordres/positions"
+                   + (f" ; ÉCHECS : {'; '.join(failures)}" if failures else "."))
+        acct = bridge.call("account")
     if acct.get("ok"):
-        roll_day(mem, float(acct["account"]["equity"]))
-        if close_all_requested(s):
-            for p in acct["positions"]:
-                bridge.call("close", ticket=int(p["ticket"]))
-            for o in acct["orders"]:
-                bridge.call("cancel", ticket=int(o["ticket"]))
-            if acct["positions"] or acct["orders"]:
-                mem.log("close_all", positions=len(acct["positions"]), orders=len(acct["orders"]))
-                notify("🛑 CLOSE_ALL.txt=1 : l'agent a fermé ses positions et annulé ses ordres.")
-            acct = bridge.call("account")
-        live_orders = {int(o["ticket"]) for o in acct.get("orders", [])}
-        trades = mem.trades()
-        for key, rec in trades.items():
+        live = {int(x["ticket"]) for x in acct["orders"] + acct["positions"]}
+        now = time.time()
+        for key, rec in mem.trades().items():
             exp = rec.get("expiry_ts")
-            if rec.get("status") == "placed" and exp and exp < time.time() and int(key) in live_orders:
+            if rec.get("status") == "placed" and exp and exp < now and int(key) in live:
                 if bridge.call("cancel", ticket=int(key)).get("ok"):
-                    rec["status"] = "expired"
+                    mem.set_status(int(key), "expired")
                     mem.log("expire", ticket=int(key))
-        mem.save_trades(trades)
+        mem.mark_vanished(live)
     st = mem.state()
     st["history_since"] = int(time.time()) - 3 * 86400        # fenêtre glissante : rattrape les deals tardifs
     mem.save_state(st)
@@ -230,9 +254,20 @@ def _compact(obj) -> str:
 def run_cycle(kind: str, s: Settings, bridge, mem: Memory, chat=None, notify=None) -> dict:
     """Un cycle complet. `chat` est injectable pour les tests (par défaut : Ollama)."""
     notify = notify or make_notifier(s)
-    chat = chat or (lambda msgs, think: ollama_chat(s, msgs, think))
+    deadline = time.time() + s.cycle_timeout_min * 60
+    chat = chat or (lambda msgs, think: ollama_chat(s, msgs, think, timeout=max(30.0, deadline - time.time())))
     t0 = time.time()
-    acct, closed = housekeeping(s, bridge, mem, notify)
+    try:
+        acct, closed = housekeeping(s, bridge, mem, notify)
+    except Exception as e:                       # MT5 injoignable : on n'improvise pas sans données
+        mem.log("cycle", cycle_kind=kind, stop=f"erreur MT5 : {e}", seconds=round(time.time() - t0), model=s.model,
+                actions=[], summary="")
+        notify(f"⚠️ OMNI-AGENT : cycle annulé, MT5 injoignable ({e})")
+        return {"kind": kind, "stop": f"erreur MT5 : {e}", "actions": [], "summary": ""}
+    if close_all_requested(s):
+        mem.log("cycle", cycle_kind=kind, stop="close_all", seconds=round(time.time() - t0), model=s.model,
+                actions=[], summary="CLOSE_ALL.txt=1 : aucun raisonnement, aucune entrée.")
+        return {"kind": kind, "stop": "close_all", "actions": [], "summary": ""}
     for t in closed:
         notify(f"🤖 Trade clôturé {t.get('symbol')} {t.get('side', '')} : {t.get('pnl_usd')} $ "
                f"({t.get('r_multiple', '?')} R, {t.get('exit_reason')})")

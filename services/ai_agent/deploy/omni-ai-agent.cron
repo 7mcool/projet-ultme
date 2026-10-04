@@ -1,6 +1,7 @@
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-# OMNI-AGENT : un cycle de trading par heure, 24/7 (minute 10 : après la clôture H1 et la résolution
-# shadow de :07 qui utilise aussi l'API MT5), bilan quotidien à 21:40 UTC. Telegram si erreur.
-10 * * * * root /opt/mt5-monitor/cron_notify.sh omni_ai_agent /opt/ai-agent/run_cycle.sh trade >> /var/log/omni-ai-agent.log 2>&1
-40 21 * * * root /opt/mt5-monitor/cron_notify.sh omni_ai_agent_reflect /opt/ai-agent/run_cycle.sh reflect >> /var/log/omni-ai-agent.log 2>&1
+# OMNI-AGENT : un cycle par heure, 24/7, à la minute 10 (après la clôture H1 et la résolution shadow de :07
+# qui utilise aussi l'API MT5). À 21:10 UTC le cycle horaire est remplacé par le bilan quotidien (reflect),
+# pour qu'il ne soit jamais sauté par un cycle encore en cours. Telegram si erreur (cron_notify).
+10 0-20,22-23 * * * root /opt/mt5-monitor/cron_notify.sh omni_ai_agent /opt/ai-agent/run_cycle.sh trade >> /var/log/omni-ai-agent.log 2>&1
+10 21 * * * root /opt/mt5-monitor/cron_notify.sh omni_ai_agent_reflect /opt/ai-agent/run_cycle.sh reflect >> /var/log/omni-ai-agent.log 2>&1

@@ -16,11 +16,14 @@ COMMON_FILES = ("/var/lib/docker/volumes/metatrader-5-umed_mt5-config/_data/.win
 
 
 def _env(name: str, default: str) -> str:
-    return os.environ.get(name, default).strip()
+    v = os.environ.get(name, "").strip()
+    return v if v else default
 
 
 def _flag(name: str, default: bool) -> bool:
-    return _env(name, "1" if default else "0").lower() not in ("0", "false", "off", "no", "")
+    """Valeur vide = défaut (jamais « coupé » par une ligne effacée par erreur)."""
+    v = os.environ.get(name, "").strip().lower()
+    return default if v == "" else v not in ("0", "false", "off", "no")
 
 
 @dataclass(frozen=True)

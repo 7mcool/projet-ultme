@@ -23,10 +23,11 @@ from orderflow.strategy.news import load_calendar  # noqa: E402
 from orderflow.strategy.premium_discount import fib_position, pd_side  # noqa: E402
 from orderflow.strategy.structure import detect_bos, detect_choch, find_swings, market_bias  # noqa: E402
 from orderflow.strategy.types import Bar as OmniBar  # noqa: E402
-from orderflow.strategy.zones import find_fvg, find_order_blocks  # noqa: E402
+from orderflow.strategy.zones import find_fvg, find_order_blocks, refresh_zone_status  # noqa: E402
 
 TIMEFRAMES = ["M5", "M15", "M30", "H1", "H4", "D1", "W1"]
-MAX_BARS = 300                     # garde le contexte d'un petit modèle local lisible
+MAX_BARS = 300
+MAX_BARS_CHARS = 9000              # un petit modèle local a un contexte court : on garde les bougies RÉCENTES
 
 
 def _tool(name: str, description: str, props: dict, required: list[str]) -> dict:
@@ -92,12 +93,38 @@ TOOLS: list[dict] = [
 TOOL_NAMES = frozenset(t["name"] for t in TOOLS)
 
 
-def _bars_csv(rows: list[dict]) -> str:
-    out = ["time,open,high,low,close,volume,spread"]
+def _bars_csv(rows: list[dict], max_chars: int = MAX_BARS_CHARS) -> str:
+    """CSV des bougies ; si trop long, on retire les PLUS ANCIENNES (jamais les récentes)."""
+    header = "time,open,high,low,close,volume,spread"
+    lines = []
     for r in rows:
         t = datetime.fromtimestamp(r["time"], tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
-        out.append(f"{t},{r['open']},{r['high']},{r['low']},{r['close']},{r['volume']},{r['spread']}")
-    return "\n".join(out)
+        lines.append(f"{t},{r['open']},{r['high']},{r['low']},{r['close']},{r['volume']},{r['spread']}")
+    kept, size = [], len(header)
+    for ln in reversed(lines):
+        if size + len(ln) + 1 > max_chars:
+            break
+        kept.append(ln)
+        size += len(ln) + 1
+    kept.reverse()
+    note = [f"# {len(lines) - len(kept)} bougies plus anciennes omises faute de place"] if len(kept) < len(lines) else []
+    return "\n".join(note + [header] + kept)
+
+
+def _symbols(symbols) -> list[str] | None:
+    """Un petit modèle passe parfois « EURUSDm,XAUUSDm » en texte au lieu d'une liste."""
+    if isinstance(symbols, str):
+        return [x.strip() for x in symbols.split(",") if x.strip()] or None
+    if isinstance(symbols, list):
+        return [str(x).strip() for x in symbols if str(x).strip()] or None
+    return None
+
+
+def _num(v):
+    """Nombre venant du modèle ; 0, '' et None = absent."""
+    if v in (None, "", 0, "0"):
+        return None
+    return float(v)
 
 
 def structure_report(rows: list[dict], symbol: str, tf: str) -> dict:
@@ -124,9 +151,15 @@ def structure_report(rows: list[dict], symbol: str, tf: str) -> dict:
         choch = detect_choch(bars, swings, d)
         out["last_bos"] = {"time": t(bars[bos].ts), "close": bars[bos].close} if bos is not None else None
         out["choch_against_bias"] = {"time": t(bars[choch].ts), "close": bars[choch].close} if choch is not None else None
-        out["order_blocks"] = [{"side": z.side, "proximal": z.proximal, "distal": z.distal, "time": t(z.created_ts),
-                                "mitigations": z.mitigations, "has_fvg": z.has_fvg}
-                               for z in find_order_blocks(bars, swings, d, symbol, tf, max_ob=3)]
+        obs = []
+        for z in find_order_blocks(bars, swings, d, symbol, tf, max_ob=3):
+            after = [b for b in bars if b.ts > (z.formed_ts or z.created_ts)]
+            refresh_zone_status(z, after)
+            broken = any((b.close < z.distal) if z.side == "demand" else (b.close > z.distal) for b in after)
+            obs.append({"side": z.side, "proximal": z.proximal, "distal": z.distal, "time": t(z.created_ts),
+                        "mitigations": z.mitigations, "status": "invalidated" if broken else z.status,
+                        "has_fvg": z.has_fvg})
+        out["order_blocks"] = obs
     out["fresh_fvg"] = [{"side": z.side, "proximal": z.proximal, "distal": z.distal, "time": t(z.created_ts)}
                         for z in find_fvg(bars, 0, symbol, tf) if z.mitigations == 0][-6:]
     if highs and lows:
@@ -142,13 +175,14 @@ class Toolbox:
         self.s, self.bridge, self.mem = s, bridge, mem
         self.notify = notify or (lambda text: None)
         self.actions: list[dict] = []          # ce que l'agent a fait pendant ce cycle
+        self.order_uncertain = False           # un ordre à l'issue inconnue bloque les suivants ce cycle
 
     # ---------------------------------------------------------------- lecture
     def market_overview(self, symbols=None):
-        return self._call("overview", symbols=symbols or list(self.s.universe))
+        return self._call("overview", symbols=_symbols(symbols) or list(self.s.universe))
 
     def get_bars(self, symbol, timeframe, count=100):
-        count = max(10, min(int(count), MAX_BARS))
+        count = max(10, min(int(count or 100), MAX_BARS))
         r = self.bridge.call("bars", symbol=symbol, timeframe=timeframe, count=count)
         return _bars_csv(r["bars"]) if r.get("ok") else r
 
@@ -157,7 +191,10 @@ class Toolbox:
         return structure_report(r["bars"], symbol, timeframe) if r.get("ok") else r
 
     def get_quotes(self, symbols):
-        return self._call("quotes", symbols=symbols)
+        syms = _symbols(symbols)
+        if not syms:
+            return {"ok": False, "error": "donne une liste de symboles, ex. [\"EURUSDm\"]"}
+        return self._call("quotes", symbols=syms)
 
     def get_account(self):
         r = self.bridge.call("account")
@@ -167,8 +204,7 @@ class Toolbox:
         st = self.mem.state()
         start = float(st.get("day_start_equity", eq))
         r["day_pnl_pct"] = round((eq / start - 1) * 100, 3) if start else 0.0
-        r["new_entry_blocked"] = entry_block(self.s, self.mem, eq, len(r["positions"]) + len(r["orders"]),
-                                             _hour_key()) or None
+        r["new_entry_blocked"] = entry_block(self.s, self.mem, r, _hour_key()) or None
         r["guards_active"] = self.s.guards
         return r
 
@@ -191,50 +227,103 @@ class Toolbox:
         keep = ("ticket", "symbol", "side", "order_type", "entry_price", "stop_loss", "take_profit", "risk_pct",
                 "placed_at", "status", "fill_price", "closed_at", "exit_price", "exit_reason", "pnl_usd",
                 "r_multiple", "thesis", "invalidation")
-        return {"stats": stats, "trades": [{k: x.get(k) for k in keep if k in x} for x in trades[-limit:]]}
+        rows = []
+        for x in trades[-limit:]:
+            row = {k: x.get(k) for k in keep if k in x}
+            for k in ("thesis", "invalidation"):
+                if isinstance(row.get(k), str) and len(row[k]) > 300:
+                    row[k] = row[k][:300] + "…"
+            rows.append(row)
+        return {"stats": stats, "trades": rows}
 
     # ---------------------------------------------------------------- action
     def place_order(self, symbol, side, order_type, stop_loss, risk_pct, thesis, invalidation,
                     entry_price=None, take_profit=None, expiry_hours=24):
-        if not str(thesis).strip() or not str(invalidation).strip():
+        symbol, side, order_type = str(symbol).strip(), str(side).strip().lower(), str(order_type).strip().lower()
+        thesis, invalidation = str(thesis or "").strip(), str(invalidation or "").strip()
+        if not thesis or not invalidation:
             return {"ok": False, "error": "thesis et invalidation obligatoires"}
+        if self.order_uncertain:
+            return {"ok": False, "error": "un ordre précédent a une issue inconnue : plus d'ordre ce cycle "
+                                          "(vérifie get_account au prochain cycle)"}
         try:
             stop_loss, risk_pct = float(stop_loss), float(risk_pct)
-            entry_price = float(entry_price) if entry_price not in (None, "", 0) else None
-            take_profit = float(take_profit) if take_profit not in (None, "", 0) else None
-            expiry_hours = float(expiry_hours) if expiry_hours not in (None, "") else 24.0
+            entry_price, take_profit = _num(entry_price), _num(take_profit)
+            expiry_hours = min(max(float(expiry_hours or 24), 1.0), 168.0)
         except (TypeError, ValueError):
             return {"ok": False, "error": "prix/risque doivent être des nombres"}
+        if order_type != "market" and entry_price is None:
+            return {"ok": False, "error": "entry_price obligatoire pour un ordre limit/stop"}
+        sync_results(self.bridge, self.mem)                     # série de pertes à jour avant le garde-fou
         acct = self.bridge.call("account")
         if not acct.get("ok"):
             return acct
-        eq = float(acct["account"]["equity"])
         hk = _hour_key()
-        block = entry_block(self.s, self.mem, eq, len(acct["positions"]) + len(acct["orders"]), hk)
+        block = entry_block(self.s, self.mem, acct, hk)
         if block:
             return {"ok": False, "error": f"entrée refusée par un garde-fou : {block}"}
-        if order_type != "market" and entry_price is None:
-            return {"ok": False, "error": "entry_price obligatoire pour un ordre limit/stop"}
-        r = self.bridge.call("order", symbol=symbol, side=side, order_type=order_type, entry_price=entry_price,
-                             stop_loss=stop_loss, take_profit=take_profit, risk_pct=risk_pct,
-                             comment=f"AIAG {side} {order_type}")
-        self.mem.log("order", request={"symbol": symbol, "side": side, "order_type": order_type,
-                                       "entry_price": entry_price, "stop_loss": stop_loss,
-                                       "take_profit": take_profit, "risk_pct": risk_pct}, result=r)
+        for o in acct["orders"]:                                # doublon exact d'un ordre en attente
+            if o["symbol"] == symbol and o["side"] == side and abs(float(o["sl"]) - stop_loss) < 1e-9 \
+                    and (entry_price is None or abs(float(o["price"]) - entry_price) < 1e-9):
+                return {"ok": False, "error": f"doublon : l'ordre {o['ticket']} identique existe déjà"}
+        for p in acct["positions"]:
+            if p["symbol"] == symbol and p["side"] == side and abs(float(p["sl"]) - stop_loss) < 1e-9:
+                return {"ok": False, "error": f"doublon : la position {p['ticket']} identique existe déjà"}
+        request = {"symbol": symbol, "side": side, "order_type": order_type, "entry_price": entry_price,
+                   "stop_loss": stop_loss, "take_profit": take_profit, "risk_pct": risk_pct,
+                   "expiry_hours": expiry_hours}
+        try:
+            r = self.bridge.call("order", comment=f"AIAG {side} {order_type}", **request)
+        except Exception as e:                                  # issue INCONNUE : l'ordre a pu partir
+            r = self._reconcile_unknown(acct, request, thesis, invalidation, hk, e)
+            self.mem.log("order", request=request, result=r)
+            return r
+        self.mem.log("order", request=request, result=r)
         if r.get("ok") and r.get("order"):
-            expiry = (time.time() + float(expiry_hours) * 3600) if order_type != "market" and expiry_hours else None
-            self.mem.record_order(int(r["order"]), symbol=symbol, side=side, order_type=order_type,
-                                  entry_price=r.get("entry"), stop_loss=stop_loss, take_profit=take_profit,
-                                  risk_pct=risk_pct, risk_usd=r.get("risk_usd"), volume=r.get("volume_sent"),
-                                  thesis=thesis, invalidation=invalidation, expiry_ts=expiry)
-            count_new_order(self.mem, hk)
-            self.actions.append({"action": "order", "symbol": symbol, "side": side, "type": order_type,
-                                 "ticket": r["order"]})
-            self.notify(f"🤖 Ordre {side.upper()} {order_type} {symbol} — SL {stop_loss} TP {take_profit} — "
-                        f"risque {risk_pct}% ({r.get('risk_usd')} $)\nThèse : {thesis[:400]}")
+            try:
+                self._book(int(r["order"]), request, r, thesis, invalidation, hk)
+            except Exception as e:                              # la comptabilité ne doit jamais masquer un ordre passé
+                self.mem.log("bookkeeping_error", ticket=r.get("order"), error=str(e))
         return r
 
+    def _book(self, ticket, request, r, thesis, invalidation, hk):
+        expiry = time.time() + request["expiry_hours"] * 3600 if request["order_type"] != "market" else None
+        self.mem.record_order(ticket, symbol=request["symbol"], side=request["side"],
+                              order_type=request["order_type"], entry_price=r.get("entry"),
+                              stop_loss=request["stop_loss"], take_profit=request["take_profit"],
+                              risk_pct=request["risk_pct"], risk_usd=r.get("risk_usd"),
+                              volume=r.get("volume_filled") or r.get("volume_sent"),
+                              thesis=thesis, invalidation=invalidation, expiry_ts=expiry)
+        count_new_order(self.mem, hk)
+        self.actions.append({"action": "order", "symbol": request["symbol"], "side": request["side"],
+                             "type": request["order_type"], "ticket": ticket})
+        self.notify(f"🤖 Ordre {request['side'].upper()} {request['order_type']} {request['symbol']} — "
+                    f"SL {request['stop_loss']} TP {request['take_profit']} — risque {request['risk_pct']}% "
+                    f"({r.get('risk_usd')} $)\nThèse : {thesis[:400]}")
+
+    def _reconcile_unknown(self, before, request, thesis, invalidation, hk, err):
+        """Le pont n'a pas répondu : on regarde si un nouvel ordre/position de l'agent est apparu."""
+        self.order_uncertain = True
+        known = {int(x["ticket"]) for x in before["orders"] + before["positions"]}
+        try:
+            after = self.bridge.call("account")
+        except Exception:
+            after = {}
+        for x in after.get("orders", []) + after.get("positions", []):
+            if int(x["ticket"]) not in known and x["symbol"] == request["symbol"] and x["side"] == request["side"]:
+                r = {"ok": True, "order": int(x["ticket"]), "entry": x.get("price") or x.get("open_price"),
+                     "warning": f"réponse du pont perdue ({err}) mais l'ordre est bien passé"}
+                self._book(int(x["ticket"]), request, r, thesis, invalidation, hk)
+                return r
+        return {"ok": False, "error": f"résultat INCONNU ({err}) : aucun nouvel ordre visible pour l'instant ; "
+                                      "ne renvoie pas d'ordre ce cycle"}
+
     def modify_position(self, ticket, reason, stop_loss=None, take_profit=None):
+        reason = str(reason or "")
+        try:
+            stop_loss, take_profit = _num(stop_loss), _num(take_profit)   # 0 = « inchangé », jamais « retiré »
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "stop_loss/take_profit doivent être des nombres"}
         if stop_loss is None and take_profit is None:
             return {"ok": False, "error": "donne stop_loss et/ou take_profit"}
         r = self.bridge.call("modify", ticket=int(ticket), stop_loss=stop_loss, take_profit=take_profit)
@@ -244,6 +333,7 @@ class Toolbox:
         return r
 
     def close_position(self, ticket, reason):
+        reason = str(reason or "")
         r = self.bridge.call("close", ticket=int(ticket))
         self.mem.log("close", ticket=ticket, reason=reason, result=r)
         if r.get("ok"):
@@ -252,6 +342,7 @@ class Toolbox:
         return r
 
     def cancel_order(self, ticket, reason):
+        reason = str(reason or "")
         r = self.bridge.call("cancel", ticket=int(ticket))
         self.mem.log("cancel", ticket=ticket, reason=reason, result=r)
         if r.get("ok"):
@@ -263,13 +354,16 @@ class Toolbox:
         return r
 
     def update_playbook(self, content, reason):
+        content, reason = str(content or "").strip(), str(reason or "")
+        if len(content) < 50:
+            return {"ok": False, "error": "playbook trop court : réécris-le en entier"}
         self.mem.set_playbook(content, reason)
         self.actions.append({"action": "playbook"})
         self.notify(f"🤖 L'agent a réécrit sa stratégie — {reason[:300]}")
         return {"ok": True, "chars": len(content)}
 
     def add_lesson(self, lesson):
-        self.mem.add_lesson(lesson)
+        self.mem.add_lesson(str(lesson or "")[:800])
         return {"ok": True}
 
     # ---------------------------------------------------------------- dispatch
@@ -279,11 +373,13 @@ class Toolbox:
     def run(self, name: str, args: dict) -> tuple[str, bool]:
         """Exécute un outil ; renvoie (texte pour le modèle, est_une_erreur). Seuls les outils déclarés
         sont appelables ; les arguments inconnus inventés par le modèle sont ignorés."""
-        if name not in TOOL_NAMES:
+        if not isinstance(name, str) or name not in TOOL_NAMES:
             return f"outil inconnu : {name}. Outils disponibles : {', '.join(sorted(TOOL_NAMES))}", True
+        if not isinstance(args, dict):
+            args = {}
         fn = getattr(self, name)
         params = inspect.signature(fn).parameters
-        args = {k: v for k, v in (args or {}).items() if k in params}
+        args = {k: v for k, v in args.items() if k in params}
         try:
             out = fn(**args)
         except TypeError as e:
@@ -297,3 +393,11 @@ class Toolbox:
 
 def _hour_key() -> str:
     return utc_iso()[:13]
+
+
+def sync_results(bridge, mem: Memory) -> list[dict]:
+    """Rapatrie les deals MT5 (y compris les fermetures manuelles des positions de l'agent)."""
+    st = mem.state()
+    since = int(st.get("history_since", time.time() - 7 * 86400))
+    hist = bridge.call("history", since=since, position_ids=mem.open_position_ids())
+    return mem.apply_deals(hist.get("deals", [])) if hist.get("ok") else []

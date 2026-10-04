@@ -30,26 +30,59 @@ DEMO_MODE = 0                 # ACCOUNT_TRADE_MODE_DEMO
 
 # ---------------------------------------------------------------- logique pure (testée hors-ligne)
 
-def size_volume(risk_usd, loss_per_lot, vol_min, vol_max, vol_step):
-    """Volume = risque / perte par lot, arrondi AU-DESSOUS au pas. None si même le minimum dépasse
-    le risque de plus de 50 % (on refuse plutôt que de sur-risquer)."""
+def _step_decimals(step):
+    txt = ("%.10f" % step).rstrip("0")
+    return len(txt.split(".")[1]) if "." in txt else 0
+
+
+def size_volume(risk_usd, cap_usd, loss_per_lot, vol_min, vol_max, vol_step):
+    """Volume = risque / perte par lot, arrondi AU-DESSOUS au pas. Si cela tombe sous le lot minimum, le
+    lot minimum n'est accepté que s'il reste sous le PLAFOND dur (cap_usd) ; sinon None (refus)."""
+    vals = (risk_usd, cap_usd, loss_per_lot, vol_min, vol_max, vol_step)
+    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in vals):
+        return None
     if risk_usd <= 0 or loss_per_lot <= 0 or vol_step <= 0:
         return None
-    raw = risk_usd / loss_per_lot
-    vol = math.floor(raw / vol_step + 1e-9) * vol_step
+    raw = min(risk_usd, cap_usd) / loss_per_lot
+    n = math.floor(raw / vol_step + 1e-9)
+    vol = round(n * vol_step, _step_decimals(vol_step))
     vol = min(vol, vol_max)
     if vol < vol_min:
-        if vol_min * loss_per_lot > risk_usd * 1.5:
+        if vol_min * loss_per_lot > cap_usd + 1e-9:
             return None
         vol = vol_min
-    decimals = max(0, -int(math.floor(math.log10(vol_step)))) if vol_step < 1 else 0
-    return round(vol, decimals)
+    return round(vol, _step_decimals(vol_step))
+
+
+def min_distance_refusal(entry, sl, spread, stops_dist):
+    """Un stop plus proche que 2× le spread (ou que la distance minimale du broker) serait touché par le
+    simple écart achat/vente : la taille exploserait et la perte réelle dépasserait le risque prévu."""
+    need = max(stops_dist, 2.0 * spread)
+    if abs(entry - sl) < need:
+        return "stop trop proche : %.6g < %.6g (2× spread ou distance minimale broker)" % (abs(entry - sl), need)
+    return ""
+
+
+def modify_refusal(side, new_sl, bid, ask, stops_dist, new_loss_usd, cap_usd):
+    """Règles d'un déplacement de stop : jamais retiré, toujours du bon côté du marché, et la perte au
+    nouveau stop ne dépasse jamais le plafond de risque."""
+    if new_sl is None or not math.isfinite(new_sl) or new_sl <= 0:
+        return "impossible de retirer le stop (stop_loss doit être un prix > 0)"
+    if side == "buy" and new_sl >= bid - stops_dist:
+        return "le stop d'un achat doit rester sous le bid actuel"
+    if side == "sell" and new_sl <= ask + stops_dist:
+        return "le stop d'une vente doit rester au-dessus de l'ask actuel"
+    if new_loss_usd > cap_usd + 1e-9:
+        return "nouveau stop refusé : la perte possible (%.2f $) dépasserait le plafond (%.2f $)" % (new_loss_usd, cap_usd)
+    return ""
 
 
 def check_levels(side, order_type, price_ref, entry, sl, tp):
     """Cohérence des niveaux. side 'buy'|'sell' ; order_type 'market'|'limit'|'stop'. Renvoie '' si OK."""
-    if sl is None or sl <= 0:
+    if sl is None or not math.isfinite(sl) or sl <= 0:
         return "stop_loss obligatoire"
+    if not math.isfinite(entry) or entry <= 0 or (tp and not math.isfinite(tp)) or (tp is not None and tp < 0):
+        return "prix invalides"
     if order_type == "limit":
         if side == "buy" and entry >= price_ref:
             return "buy limit doit être SOUS le prix actuel (sinon utilise 'stop' ou 'market')"
@@ -175,8 +208,8 @@ def _send(request, symbol_info=None):
         last = _nt(res)
         if last["retcode"] != 10030:
             break
-    ok = last["retcode"] in (10008, 10009)
-    return {"ok": ok, "retcode": last["retcode"], "comment": last.get("comment"), "order": last.get("order"),
+    ok = last["retcode"] in (10008, 10009, 10010)          # 10010 = exécuté partiellement : position réelle
+    return {"ok": ok, "partial": last["retcode"] == 10010, "retcode": last["retcode"], "comment": last.get("comment"), "order": last.get("order"),
             "deal": last.get("deal"), "volume": last.get("volume"), "price": last.get("price")}
 
 
@@ -235,14 +268,21 @@ def cmd_overview(req):
 
 
 def cmd_history(req):
+    """Deals des positions de l'agent : celles du magic sur la fenêtre, PLUS tous les deals des positions
+    qu'il croit ouvertes (quel que soit le magic : une fermeture manuelle depuis le mobile a le magic 0)."""
     magic = int(req["magic"])
     since = int(req.get("since", time.time() - 7 * 86400))
-    deals = mt5.history_deals_get(since, int(time.time()) + 86400) or []
-    rows = []
+    deals = list(mt5.history_deals_get(since, int(time.time()) + 86400) or [])
+    pids = {int(_nt(d)["position_id"]) for d in deals if int(d.magic) == magic}
+    pids |= {int(x) for x in req.get("position_ids", [])}
+    for pid in req.get("position_ids", []):
+        deals += list(mt5.history_deals_get(position=int(pid)) or [])
+    rows, seen = [], set()
     for d in deals:
         x = _nt(d)
-        if x["magic"] != magic:
+        if int(x["position_id"]) not in pids or x["ticket"] in seen:
             continue
+        seen.add(x["ticket"])
         rows.append({"ticket": x["ticket"], "order": x["order"], "position_id": x["position_id"], "time": x["time"],
                      "symbol": x["symbol"], "type": x["type"], "entry": x["entry"], "volume": x["volume"],
                      "price": x["price"], "profit": x["profit"], "commission": x["commission"], "swap": x["swap"],
@@ -267,27 +307,36 @@ def cmd_order(req):
         raise ValueError("risk_pct doit être dans ]0 ; %s] %%" % max_risk)
     info = _symbol(sym)
     tick = mt5.symbol_info_tick(sym)
+    digits = info.digits
     ref = tick.ask if side == "buy" else tick.bid
-    entry = ref if kind == "market" else float(req["entry_price"])
-    sl = float(req["stop_loss"])
-    tp = float(req.get("take_profit") or 0.0)
+    # prix arrondis AVANT tout contrôle et calcul de taille : on mesure ce qui sera réellement envoyé
+    entry = round(ref if kind == "market" else float(req["entry_price"]), digits)
+    sl = round(float(req["stop_loss"]), digits)
+    tp = round(float(req.get("take_profit") or 0.0), digits)
     err = check_levels(side, kind, ref, entry, sl, tp)
     if err:
         raise ValueError(err)
-    min_dist = info.trade_stops_level * info.point
-    if min_dist and (abs(entry - sl) < min_dist or (tp and abs(tp - entry) < min_dist)):
-        raise ValueError("SL/TP trop proches (stops level broker = %s)" % min_dist)
+    stops_dist = info.trade_stops_level * info.point
+    err = min_distance_refusal(entry, sl, tick.ask - tick.bid, stops_dist)
+    if err:
+        raise ValueError(err)
+    if tp and abs(tp - entry) < stops_dist:
+        raise ValueError("take_profit trop proche (distance minimale broker = %s)" % stops_dist)
     otype = mt5.ORDER_TYPE_BUY if side == "buy" else mt5.ORDER_TYPE_SELL
     loss = mt5.order_calc_profit(otype, sym, 1.0, entry, sl)
     if loss is None:
         raise RuntimeError("order_calc_profit impossible : %s" % (mt5.last_error(),))
     equity = _account()["equity"]
     risk_usd = equity * risk_pct / 100.0
-    vol = size_volume(risk_usd, abs(loss), info.volume_min, info.volume_max, info.volume_step)
+    cap_usd = equity * max_risk / 100.0
+    vol = size_volume(risk_usd, cap_usd, abs(loss), info.volume_min, info.volume_max, info.volume_step)
     if vol is None:
-        raise ValueError("stop trop large pour ce risque : le volume minimum dépasserait le risque autorisé")
-    digits = info.digits
-    request = {"symbol": sym, "volume": vol, "sl": round(sl, digits), "tp": round(tp, digits) if tp else 0.0,
+        raise ValueError("stop trop large pour ce risque : même le lot minimum dépasserait le plafond de %s %%" % max_risk)
+    margin = mt5.order_calc_margin(otype, sym, vol, entry)
+    acc = _account()
+    if margin is not None and acc and margin > 0.5 * float(acc["margin_free"]):
+        raise ValueError("marge requise (%.2f) > 50 %% de la marge libre : refus" % margin)
+    request = {"symbol": sym, "volume": vol, "sl": sl, "tp": tp if tp else 0.0,
                "magic": int(req["magic"]), "comment": str(req.get("comment", "AIAG"))[:31],
                "type_time": mt5.ORDER_TIME_GTC, "deviation": 20}
     if kind == "market":
@@ -295,10 +344,15 @@ def cmd_order(req):
     else:
         types = {("buy", "limit"): mt5.ORDER_TYPE_BUY_LIMIT, ("sell", "limit"): mt5.ORDER_TYPE_SELL_LIMIT,
                  ("buy", "stop"): mt5.ORDER_TYPE_BUY_STOP, ("sell", "stop"): mt5.ORDER_TYPE_SELL_STOP}
-        request.update(action=mt5.TRADE_ACTION_PENDING, type=types[(side, kind)], price=round(entry, digits),
+        request.update(action=mt5.TRADE_ACTION_PENDING, type=types[(side, kind)], price=entry,
                        type_filling=mt5.ORDER_FILLING_RETURN)
+        hours = float(req.get("expiry_hours") or 24.0)
+        if int(info.expiration_mode) & 4:              # SYMBOL_EXPIRATION_SPECIFIED : expiration côté broker
+            request.update(type_time=mt5.ORDER_TIME_SPECIFIED, expiration=int(tick.time + hours * 3600))
     res = _send(request, info if kind == "market" else None)
-    res.update(volume_sent=vol, risk_usd=round(abs(loss) * vol, 2), entry=entry, equity=equity)
+    filled = res.get("volume") if res.get("partial") and res.get("volume") else vol
+    res.update(volume_sent=vol, volume_filled=filled, risk_usd=round(abs(loss) * filled, 2), entry=entry,
+               equity=equity, broker_expiry=request.get("expiration"))
     return res
 
 
@@ -315,12 +369,29 @@ def _own_position(ticket, magic):
 def cmd_modify(req):
     _guard_trading(req)
     p = _own_position(req["ticket"], req["magic"])
-    digits = _symbol(p.symbol).digits
+    info = _symbol(p.symbol)
+    digits = info.digits
     sl = req.get("stop_loss")
     tp = req.get("take_profit")
+    new_sl = round(float(sl), digits) if sl is not None else float(p.sl)
+    if sl is not None or float(p.sl) > 0:
+        tick = mt5.symbol_info_tick(p.symbol)
+        side = "buy" if int(p.type) == 0 else "sell"
+        otype = mt5.ORDER_TYPE_BUY if side == "buy" else mt5.ORDER_TYPE_SELL
+        loss = mt5.order_calc_profit(otype, p.symbol, float(p.volume), float(p.price_open), new_sl) \
+            if new_sl and math.isfinite(new_sl) else None
+        new_loss = -loss if loss is not None and loss < 0 else 0.0
+        cap = float(_account()["equity"]) * float(req["max_risk_pct"]) / 100.0
+        err = modify_refusal(side, new_sl, tick.bid, tick.ask, info.trade_stops_level * info.point, new_loss, cap)
+        if err:
+            raise ValueError(err)
+    new_tp = float(p.tp)
+    if tp is not None:
+        new_tp = round(float(tp), digits)
+        if not math.isfinite(new_tp) or new_tp < 0:
+            raise ValueError("take_profit invalide")
     return _send({"action": mt5.TRADE_ACTION_SLTP, "position": int(p.ticket), "symbol": p.symbol,
-                  "sl": round(float(sl), digits) if sl is not None else p.sl,
-                  "tp": round(float(tp), digits) if tp is not None else p.tp})
+                  "sl": new_sl, "tp": new_tp})
 
 
 def cmd_close(req):

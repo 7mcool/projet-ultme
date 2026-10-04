@@ -84,7 +84,8 @@ class Memory:
 
     def record_order(self, ticket: int, **info) -> None:
         t = self.trades()
-        t[str(ticket)] = {"ticket": ticket, "placed_at": utc_iso(), "status": "placed", **info}
+        t[str(ticket)] = {"ticket": ticket, "placed_at": utc_iso(), "placed_ts": int(time.time()),
+                          "status": "placed", **info}
         self.save_trades(t)
 
     def apply_deals(self, deals: list[dict]) -> list[dict]:
@@ -101,18 +102,24 @@ class Memory:
                                         "note": "position inconnue du journal (placée hors agent ?)"}
             ins = [d for d in ds if d["entry"] == 0]
             outs = [d for d in ds if d["entry"] in (1, 2, 3)]
+            if ins:
+                # coûts d'entrée mémorisés : le deal d'entrée peut sortir de la fenêtre d'historique plus tard
+                rec["in_volume"] = sum(d["volume"] for d in ins)
+                rec["in_cost"] = round(sum(d["commission"] + d.get("fee", 0.0) for d in ins), 2)
             if ins and rec["status"] == "placed":
                 rec["status"] = "open"
                 rec["filled_at"] = utc_iso(ins[0]["time"])
                 rec["fill_price"] = ins[0]["price"]
             if outs and rec.get("status") != "closed":
-                in_vol = sum(d["volume"] for d in ins) or None
+                in_vol = rec.get("in_volume")
                 out_vol = sum(d["volume"] for d in outs)
-                if in_vol is None or out_vol + 1e-9 >= in_vol:
-                    pnl = sum(d["profit"] + d["commission"] + d["swap"] + d.get("fee", 0.0) for d in ds)
-                    rec.update(status="closed", closed_at=utc_iso(max(d["time"] for d in outs)),
-                               exit_price=outs[-1]["price"], pnl_usd=round(pnl, 2),
-                               exit_reason={4: "SL", 5: "TP"}.get(outs[-1]["reason"], "manuel/agent"))
+                if not in_vol or out_vol + 1e-9 >= in_vol:
+                    pnl = sum(d["profit"] + d["commission"] + d["swap"] + d.get("fee", 0.0) for d in outs)
+                    pnl += rec.get("in_cost", 0.0)
+                    last = max(outs, key=lambda d: d["time"])
+                    rec.update(status="closed", closed_at=utc_iso(last["time"]), exit_price=last["price"],
+                               pnl_usd=round(pnl, 2),
+                               exit_reason={4: "SL", 5: "TP", 6: "STOP_OUT"}.get(last["reason"], "manuel/agent"))
                     risk = rec.get("risk_usd")
                     if risk:
                         rec["r_multiple"] = round(pnl / risk, 3)
@@ -120,11 +127,37 @@ class Memory:
         self.save_trades(t)
         return closed_now
 
+    def open_position_ids(self) -> list[int]:
+        return [int(k) for k, t in self.trades().items() if t.get("status") in ("open", "placed")]
+
+    def mark_vanished(self, live_tickets: set[int], min_age_s: int = 600) -> list[int]:
+        """Ordres en attente disparus sans aucun deal (annulés à la main / par le broker) → 'vanished'."""
+        t = self.trades()
+        gone = []
+        now = time.time()
+        for key, rec in t.items():
+            if rec.get("status") == "placed" and int(key) not in live_tickets \
+                    and now - float(rec.get("placed_ts", now)) > min_age_s:
+                rec["status"] = "vanished"
+                gone.append(int(key))
+        if gone:
+            self.save_trades(t)
+        return gone
+
+    def set_status(self, ticket: int, status: str, **extra) -> None:
+        t = self.trades()
+        if str(ticket) in t:
+            t[str(ticket)].update(status=status, **extra)
+            self.save_trades(t)
+
     # --- playbook & leçons
     def playbook(self) -> str:
         return self.playbook_path.read_text(encoding="utf-8")
 
+    MAX_PLAYBOOK_CHARS = 6000
+
     def set_playbook(self, content: str, reason: str) -> None:
+        content = str(content)[:self.MAX_PLAYBOOK_CHARS]
         stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%S")
         (self.dir / "playbook_history" / f"{stamp}.md").write_text(self.playbook(), encoding="utf-8")
         _write_atomic(self.playbook_path, content.rstrip() + "\n")

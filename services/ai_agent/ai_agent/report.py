@@ -63,7 +63,10 @@ def build(mem: Memory) -> str:
     cycles = []
     try:
         for line in mem.journal_path.read_text(encoding="utf-8").splitlines()[-400:]:
-            rec = json.loads(line)
+            try:
+                rec = json.loads(line)
+            except ValueError:                 # ligne tronquée (processus tué en pleine écriture) : ignorée
+                continue
             if rec.get("kind") == "cycle":
                 cycles.append(rec)
     except OSError:

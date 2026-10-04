@@ -26,9 +26,13 @@ class DockerBridge:
 
     def _install(self) -> None:
         c = self.s.mt5_container
-        subprocess.run(["docker", "cp", str(BRIDGE_SRC), f"{c}:{BRIDGE_DST}"], check=True, capture_output=True)
-        subprocess.run(["docker", "exec", c, "ln", "-sf", self.s.pywin_target, self.s.pywin_link],
-                       check=True, capture_output=True)
+        try:
+            subprocess.run(["docker", "cp", str(BRIDGE_SRC), f"{c}:{BRIDGE_DST}"], check=True, capture_output=True,
+                           timeout=60)
+            subprocess.run(["docker", "exec", c, "ln", "-sf", self.s.pywin_target, self.s.pywin_link],
+                           check=True, capture_output=True, timeout=60)
+        except (subprocess.SubprocessError, OSError) as e:
+            raise BridgeError(f"installation du pont MT5 impossible : {e}") from e
         self._installed = True
 
     def call(self, cmd: str, **args) -> dict:
@@ -39,10 +43,14 @@ class DockerBridge:
             req.update(expected_login=self.s.expected_login, allow_real=self.s.allow_real,
                        max_risk_pct=self.s.max_risk_pct)
         payload = base64.b64encode(json.dumps(req).encode()).decode()
-        proc = subprocess.run(
-            ["docker", "exec", "-u", "abc", self.s.mt5_container, "wine", self.s.pywin_link, BRIDGE_DST, payload],
-            capture_output=True, text=True, timeout=120,
-        )
+        try:
+            proc = subprocess.run(
+                ["docker", "exec", "-u", "abc", self.s.mt5_container, "wine", self.s.pywin_link, BRIDGE_DST, payload],
+                capture_output=True, text=True, timeout=120,
+            )
+        except (subprocess.SubprocessError, OSError) as e:
+            # le processus peut continuer dans le conteneur : pour un ordre, l'issue est INCONNUE
+            raise BridgeError(f"pont MT5 sans réponse ({type(e).__name__}) — état inconnu") from e
         lines = [ln for ln in proc.stdout.splitlines() if ln.startswith(MARKER)]
         if not lines:
             raise BridgeError(f"pont MT5 muet (code {proc.returncode}) : {proc.stderr.strip()[-300:]}")

@@ -9,6 +9,11 @@ REPO="$BASE/repo"
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
   || { echo "Python >= 3.10 requis" >&2; exit 1; }
 
+# Tant que `check` n'a pas réussi pour CETTE version, aucun cycle ne doit tourner.
+if [ -f /etc/cron.d/omni-ai-agent ]; then
+  rm -f /etc/cron.d/omni-ai-agent
+  echo "Cron OMNI-AGENT désactivé le temps de la vérification."
+fi
 mkdir -p "$BASE/data"
 install -m 755 "$HERE/run_cycle.sh" "$BASE/run_cycle.sh"
 [ -f "$BASE/agent.env" ] || install -m 600 "$HERE/agent.env.example" "$BASE/agent.env"
@@ -28,6 +33,7 @@ if ! docker ps --format '{{.Names}}' | grep -qx omni-ollama; then
 fi
 
 docker compose -f "$HERE/ollama-compose.yml" -p omni-ollama up -d
+for _ in $(seq 60); do curl -sf http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 1; done
 docker exec omni-ollama ollama pull "$MODEL"
 
 cd "$REPO/services/ai_agent"

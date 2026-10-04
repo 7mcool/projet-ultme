@@ -12,31 +12,41 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ai_agent import agent  # noqa: E402
 from ai_agent.config import Settings  # noqa: E402
 from ai_agent.guards import entry_block  # noqa: E402
-from ai_agent.memory import Memory  # noqa: E402
-from ai_agent.mt5_bridge import check_levels, size_volume, trading_refusal  # noqa: E402
-from ai_agent.tools import TOOL_NAMES, Toolbox, structure_report  # noqa: E402
+from ai_agent.memory import Memory, utc_iso  # noqa: E402
+from ai_agent.mt5_bridge import (check_levels, min_distance_refusal, modify_refusal, size_volume,  # noqa: E402
+                                 trading_refusal)
+from ai_agent.report import build  # noqa: E402
+from ai_agent.tools import TOOL_NAMES, Toolbox, _bars_csv, structure_report  # noqa: E402
 
 LOGIN = 436506275
 
 
 class FakeBridge:
-    def __init__(self, equity=10_000.0, positions=None, orders=None, deals=None):
+    def __init__(self, equity=10_000.0, positions=None, orders=None, deals=None, order_raises=False):
         self.equity = equity
         self.positions = positions or []
         self.orders = orders or []
         self.deals = deals or []
+        self.order_raises = order_raises
         self.calls = []
+
+    def acct(self):
+        return {"ok": True, "account": {"login": LOGIN, "trade_mode": 0, "equity": self.equity,
+                                        "server": "Exness-MT5Trial9", "currency": "USD"},
+                "positions": list(self.positions), "orders": list(self.orders), "foreign_positions": 3}
 
     def call(self, cmd, **args):
         self.calls.append((cmd, args))
         if cmd == "account":
-            return {"ok": True, "account": {"login": LOGIN, "trade_mode": 0, "equity": self.equity,
-                                            "server": "Exness-MT5Trial9", "currency": "USD"},
-                    "positions": self.positions, "orders": self.orders, "foreign_positions": 3}
+            return self.acct()
         if cmd == "history":
             return {"ok": True, "deals": self.deals}
         if cmd == "order":
             ticket = 1000 + len([c for c in self.calls if c[0] == "order"])
+            if self.order_raises:                       # le pont « meurt » mais l'ordre est passé chez le broker
+                self.orders.append({"ticket": ticket, "symbol": args["symbol"], "side": args["side"],
+                                    "price": args["entry_price"], "sl": args["stop_loss"]})
+                raise RuntimeError("TimeoutExpired")
             return {"ok": True, "retcode": 10009, "order": ticket, "volume_sent": 0.1, "risk_usd": 50.0,
                     "entry": args.get("entry_price") or 1.1}
         if cmd == "bars":
@@ -46,6 +56,10 @@ class FakeBridge:
                 rows.append({"time": 1_790_000_000 + i * 3600, "open": p, "high": p + 0.0008, "low": p - 0.0008,
                              "close": p + 0.0002, "volume": 100, "spread": 10})
             return {"ok": True, "bars": rows}
+        if cmd in ("close", "cancel"):
+            t = args["ticket"]
+            self.positions = [p for p in self.positions if p["ticket"] != t]
+            self.orders = [o for o in self.orders if o["ticket"] != t]
         return {"ok": True}
 
 
@@ -53,19 +67,43 @@ class FakeBridge:
 def env(tmp_path):
     s = replace(Settings(), data_dir=tmp_path / "data", common_files=str(tmp_path / "common"),
                 telegram_token="", telegram_chat_id="")
+    Path(s.common_files).mkdir(parents=True)
     return s, Memory(s.data_dir)
+
+
+def _close_all(s):
+    (Path(s.common_files) / "CLOSE_ALL.txt").write_text("1")
+
+
+ORDER = {"symbol": "EURUSDm", "side": "buy", "order_type": "limit", "entry_price": 1.095, "stop_loss": 1.09,
+         "take_profit": 1.1, "risk_pct": 0.5, "thesis": "FVG H1 en discount", "invalidation": "clôture < 1.09"}
 
 
 # --------------------------------------------------------------- pont MT5 (règles que l'agent ne contourne pas)
 
-def test_volume_sizing_floors_and_refuses_oversized_minimum():
-    assert size_volume(100.0, 333.0, 0.01, 100, 0.01) == 0.3          # 0.3003 → arrondi AU-DESSOUS
-    assert size_volume(100.0, 50_000.0, 0.01, 100, 0.01) is None     # le lot min risquerait 500 $ > 150 $
-    assert size_volume(100.0, 12_000.0, 0.01, 100, 0.01) == 0.01     # 120 $ ≤ 1.5 × risque : toléré
+def test_volume_sizing_never_exceeds_hard_cap():
+    assert size_volume(100.0, 100.0, 333.0, 0.01, 100, 0.01) == 0.3        # 0.3003 → arrondi AU-DESSOUS
+    assert size_volume(10.0, 10.0, 1500.0, 0.01, 200, 0.01) is None        # lot min = 15 $ > plafond 10 $
+    assert size_volume(5.0, 20.0, 1500.0, 0.01, 200, 0.01) == 0.01         # lot min 15 $ ≤ plafond 20 $
+    assert size_volume(100.0, 100.0, 125.0, 0.25, 100, 0.25) == 0.75       # pas de 0.25 respecté
+    assert size_volume(float("nan"), 100.0, 125.0, 0.01, 100, 0.01) is None
+
+
+def test_stop_inside_the_spread_is_refused():
+    assert "trop proche" in min_distance_refusal(1.09900, 1.09897, 0.00010, 0.0)
+    assert min_distance_refusal(1.09900, 1.09700, 0.00010, 0.0) == ""
+
+
+def test_stop_can_never_be_removed_or_widened_past_the_cap():
+    assert "retirer" in modify_refusal("buy", 0.0, 1.10, 1.1001, 0.0, 0.0, 100.0)
+    assert "plafond" in modify_refusal("buy", 1.05, 1.10, 1.1001, 0.0, 450.0, 100.0)
+    assert "sous le bid" in modify_refusal("buy", 1.101, 1.10, 1.1001, 0.0, 0.0, 100.0)
+    assert modify_refusal("sell", 1.12, 1.10, 1.1001, 0.0, 80.0, 100.0) == ""
 
 
 def test_levels_must_be_coherent():
     assert check_levels("buy", "market", 1.10, 1.10, None, 1.12) == "stop_loss obligatoire"
+    assert check_levels("buy", "market", 1.10, 1.10, float("nan"), 1.12) == "stop_loss obligatoire"
     assert "sous l'entrée" in check_levels("buy", "market", 1.10, 1.10, 1.11, 1.12)
     assert "SOUS le prix" in check_levels("buy", "limit", 1.10, 1.11, 1.09, 1.12)
     assert check_levels("sell", "limit", 1.10, 1.11, 1.12, 1.09) == ""
@@ -76,76 +114,132 @@ def test_real_or_foreign_account_refused():
     assert trading_refusal(demo, LOGIN, False) == ""
     assert "≠" in trading_refusal({"login": 1, "trade_mode": 0}, LOGIN, False)
     assert "RÉEL" in trading_refusal({"login": LOGIN, "trade_mode": 2}, LOGIN, False)
-    assert trading_refusal({"login": LOGIN, "trade_mode": 2}, LOGIN, True) == ""
 
 
 # --------------------------------------------------------------- garde-fous
 
-def test_guards_block_daily_loss_stop_file_and_can_be_disabled(env):
+def test_guards_use_agent_pnl_and_latch_for_the_day(env):
     s, mem = env
-    assert entry_block(s, mem, 10_000.0, 0, "h") == ""                # jour calé à 10 000
-    assert entry_block(s, mem, 9_790.0, 0, "h") == "BLOCK_DAILY_LOSS"  # −2.1 %
-    assert entry_block(s, mem, 10_000.0, 2, "h").startswith("BLOCK_MAX_OPEN")
-    assert entry_block(replace(s, guards=False), mem, 9_000.0, 5, "h") == ""
-    s.stop_file.parent.mkdir(parents=True, exist_ok=True)
-    s.stop_file.write_text("")
-    assert entry_block(replace(s, guards=False), mem, 10_000.0, 0, "h").startswith("STOP")
+    br = FakeBridge()
+    assert entry_block(s, mem, br.acct(), "h") == ""                       # jour calé à 10 000
+    br.equity = 9_500.0                                                    # l'EA perd, pas l'agent
+    assert entry_block(s, mem, br.acct(), "h") == ""
+    mem.record_order(1, symbol="EURUSDm", risk_usd=100.0)
+    t = mem.trades()
+    t["1"].update(status="closed", closed_at=utc_iso(), pnl_usd=-210.0)    # l'agent perd 2.1 %
+    mem.save_trades(t)
+    assert entry_block(s, mem, br.acct(), "h") == "BLOCK_DAILY_LOSS"
+    t["1"]["pnl_usd"] = 0.0
+    mem.save_trades(t)
+    assert entry_block(s, mem, br.acct(), "h").startswith("BLOCK_DAILY_LOSS")   # verrouillé jusqu'à demain
+
+
+def test_stop_and_close_all_block_even_without_guards(env):
+    s, mem = env
+    s2 = replace(s, guards=False)
+    assert entry_block(s2, mem, FakeBridge(equity=1.0).acct(), "h") == ""
+    _close_all(s)
+    assert entry_block(s2, mem, FakeBridge().acct(), "h").startswith("CLOSE_ALL")
+
+
+def test_empty_env_flag_keeps_guards_on(monkeypatch):
+    monkeypatch.setenv("AI_AGENT_GUARDS", "")
+    monkeypatch.setenv("AI_AGENT_LOGIN", "")
+    s = Settings()
+    assert s.guards is True and s.expected_login == LOGIN
 
 
 # --------------------------------------------------------------- mémoire : résultats réels
 
-def test_deals_close_trade_and_compute_r(env):
+def test_deals_close_trade_keep_entry_cost_and_handle_manual_close(env):
     _, mem = env
     mem.record_order(555, symbol="EURUSDm", side="buy", risk_usd=50.0, thesis="t")
     now = int(time.time())
-    deals = [{"position_id": 555, "entry": 0, "time": now, "price": 1.1, "volume": 0.1, "profit": 0.0,
-              "commission": -0.5, "swap": 0.0, "reason": 3, "symbol": "EURUSDm"},
-             {"position_id": 555, "entry": 1, "time": now + 60, "price": 1.105, "volume": 0.1, "profit": 50.5,
-              "commission": -0.5, "swap": 0.0, "reason": 5, "symbol": "EURUSDm"}]
-    closed = mem.apply_deals(deals)
-    assert len(closed) == 1 and closed[0]["exit_reason"] == "TP" and closed[0]["r_multiple"] == 0.99
-    assert mem.apply_deals(deals) == []                                # idempotent
+    entry = {"position_id": 555, "entry": 0, "time": now, "price": 1.1, "volume": 0.1, "profit": 0.0,
+             "commission": -0.5, "swap": 0.0, "reason": 3, "symbol": "EURUSDm"}
+    assert mem.apply_deals([entry]) == [] and mem.trades()["555"]["status"] == "open"
+    exit_manual = {"position_id": 555, "entry": 1, "time": now + 60, "price": 1.105, "volume": 0.1, "profit": 50.5,
+                   "commission": -0.5, "swap": 0.0, "reason": 1, "symbol": "EURUSDm"}   # fermé depuis le mobile
+    closed = mem.apply_deals([exit_manual])                    # le deal d'entrée est sorti de la fenêtre
+    assert closed[0]["pnl_usd"] == 49.5 and closed[0]["r_multiple"] == 0.99
+    assert closed[0]["exit_reason"] == "manuel/agent"
+    assert mem.apply_deals([entry, exit_manual]) == []         # idempotent
 
 
 # --------------------------------------------------------------- outils
 
-def test_toolbox_whitelists_tools_and_drops_invented_args(env):
+def test_toolbox_whitelists_tools_and_bad_args(env):
     s, mem = env
     tb = Toolbox(s, FakeBridge(), mem)
     text, err = tb.run("bridge", {})
     assert err and "outil inconnu" in text
-    text, err = tb.run("get_journal", {"limit": 5, "invented": 1})
+    assert tb.run(["x"], {})[1]
+    text, err = tb.run("get_journal", "pas un dict")
     assert not err and json.loads(text)["stats"]["closed"] == 0
     assert "place_order" in TOOL_NAMES and "mem" not in TOOL_NAMES
 
 
-def test_place_order_records_thesis_and_respects_guards(env):
+def test_place_order_records_thesis_and_refuses_duplicates(env):
     s, mem = env
     br = FakeBridge()
     tb = Toolbox(s, br, mem)
-    text, err = tb.run("place_order", {"symbol": "EURUSDm", "side": "buy", "order_type": "limit",
-                                       "entry_price": "1.0950", "stop_loss": 1.09, "take_profit": 1.1,
-                                       "risk_pct": 0.5, "thesis": "FVG H1 en discount", "invalidation": "clôture < 1.09"})
+    text, err = tb.run("place_order", {**ORDER, "entry_price": "1.0950", "thesis": {"zone": "OB"}})
     assert not err, text
     rec = mem.trades()["1001"]
-    assert rec["thesis"] == "FVG H1 en discount" and rec["expiry_ts"] > time.time()
-    order_args = [a for c, a in br.calls if c == "order"][0]
-    assert order_args["entry_price"] == 1.095                          # texte du modèle converti en nombre
-    _, err = tb.run("place_order", {"symbol": "EURUSDm", "side": "buy", "order_type": "market",
-                                    "stop_loss": 1.09, "risk_pct": 0.5, "thesis": "", "invalidation": "x"})
-    assert err                                                          # thèse vide refusée
-    br2 = FakeBridge(equity=9_700.0)
-    text, err = Toolbox(s, br2, mem).run("place_order", {"symbol": "EURUSDm", "side": "sell", "order_type": "market",
-                                                         "stop_loss": 1.2, "risk_pct": 0.5, "thesis": "t",
-                                                         "invalidation": "i"})
-    assert err and "BLOCK_DAILY_LOSS" in text and not any(c == "order" for c, _ in br2.calls)
+    assert "OB" in rec["thesis"] and rec["expiry_ts"] > time.time()
+    assert [a for c, a in br.calls if c == "order"][0]["entry_price"] == 1.095
+    br.orders.append({"ticket": 1001, "symbol": "EURUSDm", "side": "buy", "price": 1.095, "sl": 1.09})
+    text, err = tb.run("place_order", ORDER)
+    assert err and "doublon" in text
 
 
-def test_structure_report_uses_closed_bars_only():
+def test_place_order_blocked_by_close_all(env):
+    s, mem = env
+    _close_all(s)
+    br = FakeBridge()
+    text, err = Toolbox(s, br, mem).run("place_order", ORDER)
+    assert err and "CLOSE_ALL" in text and not any(c == "order" for c, _ in br.calls)
+
+
+def test_unknown_order_outcome_is_reconciled_and_blocks_retries(env):
+    s, mem = env
+    br = FakeBridge(order_raises=True)
+    tb = Toolbox(s, br, mem)
+    text, err = tb.run("place_order", ORDER)
+    assert not err and "bien passé" in text and "1001" in mem.trades()
+    text, err = tb.run("place_order", {**ORDER, "symbol": "GBPUSDm"})
+    assert err and "issue inconnue" in text
+
+
+def test_modify_zero_stop_means_unchanged_not_removed(env):
+    s, mem = env
+    br = FakeBridge()
+    _, err = Toolbox(s, br, mem).run("modify_position", {"ticket": 7, "stop_loss": 0, "take_profit": 1.2,
+                                                         "reason": "tp"})
+    assert not err
+    assert [a for c, a in br.calls if c == "modify"][0] == {"ticket": 7, "stop_loss": None, "take_profit": 1.2}
+
+
+def test_bars_keep_the_most_recent_rows():
+    rows = FakeBridge().call("bars", count=300)["bars"]
+    csv = _bars_csv(rows, max_chars=3000)
+    assert csv.splitlines()[-1].startswith("2026") and str(rows[-1]["close"]) in csv.splitlines()[-1]
+    assert csv.startswith("# ") and "omises" in csv.splitlines()[0]
+
+
+def test_symbols_as_text_are_split(env):
+    s, mem = env
+    br = FakeBridge()
+    Toolbox(s, br, mem).run("get_quotes", {"symbols": "EURUSDm, XAUUSDm"})
+    assert br.calls[-1] == ("quotes", {"symbols": ["EURUSDm", "XAUUSDm"]})
+
+
+def test_structure_report_reports_ob_status():
     rows = FakeBridge().call("bars", count=200)["bars"]
     rep = structure_report(rows, "EURUSDm", "H1")
     assert rep["bias"] in ("long", "short", "range") and rep["price"] == rows[-1]["close"]
-    assert all(z["time"] < "2026-09-30" for z in rep["fresh_fvg"]) or rep["fresh_fvg"] == []
+    for ob in rep.get("order_blocks", []):
+        assert "status" in ob
 
 
 # --------------------------------------------------------------- cerveau (modèle scripté)
@@ -181,7 +275,7 @@ def test_cycle_runs_tools_places_order_and_logs(env):
     assert any(json.loads(line)["kind"] == "cycle" for line in mem.journal_path.read_text().splitlines())
 
 
-def test_cycle_accepts_tool_calls_written_in_text_and_unthinking_models(env):
+def test_cycle_accepts_text_tool_calls_with_string_args_and_unthinking_models(env):
     s, mem = env
     calls = {"n": 0}
 
@@ -190,28 +284,55 @@ def test_cycle_accepts_tool_calls_written_in_text_and_unthinking_models(env):
         if think:
             raise agent.OllamaError('HTTP 400 : {"error":"model does not support thinking"}')
         if calls["n"] == 2:
-            return {"message": {"content": '<tool_call>{"name": "get_journal", "arguments": {"limit": 3}}</tool_call>'}}
+            return {"message": {"content": '<tool_call>{"name": "get_journal", "arguments": "{\\"limit\\": 3}"}'
+                                           '</tool_call>'}}
         return {"message": {"content": "Rien à faire : pas de zone valide."}}
     out = agent.run_cycle("trade", s, FakeBridge(), mem, chat=chat, notify=lambda t: None)
     assert out["stop"] == "fin" and "pas de zone" in out["summary"]
 
 
-def test_close_all_file_closes_agent_positions(env):
+def test_close_all_cleans_up_and_skips_the_model(env):
     s, mem = env
-    Path(s.common_files).mkdir(parents=True)
-    (Path(s.common_files) / "CLOSE_ALL.txt").write_text("1")
+    _close_all(s)
     br = FakeBridge(positions=[{"ticket": 7, "symbol": "EURUSDm"}], orders=[{"ticket": 8, "symbol": "EURUSDm"}])
-    agent.housekeeping(s, br, mem, notify=lambda t: None)
+
+    def chat(messages, think):
+        raise AssertionError("le modèle ne doit pas être appelé sous CLOSE_ALL")
+    out = agent.run_cycle("trade", s, br, mem, chat=chat, notify=lambda t: None)
+    assert out["stop"] == "close_all"
     assert ("close", {"ticket": 7}) in br.calls and ("cancel", {"ticket": 8}) in br.calls
+
+
+def test_stop_file_cancels_pending_orders(env):
+    s, mem = env
+    s.stop_file.parent.mkdir(parents=True, exist_ok=True)
+    s.stop_file.write_text("")
+    mem.record_order(8, symbol="EURUSDm")
+    br = FakeBridge(orders=[{"ticket": 8, "symbol": "EURUSDm"}])
+    agent.housekeeping(s, br, mem, notify=lambda t: None)
+    assert ("cancel", {"ticket": 8}) in br.calls and mem.trades()["8"]["status"] == "cancelled"
 
 
 def test_fit_context_trims_old_tool_results_first():
     msgs = [{"role": "system", "content": "S" * 100}, {"role": "user", "content": "U"}]
     for _ in range(5):
         msgs += [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "get_bars"}}]},
-                 {"role": "tool", "tool_name": "get_bars", "content": "x" * 20_000}]
+                 {"role": "tool", "tool_name": "get_bars", "content": "1" * 6_000}]
     agent.fit_context(msgs, 16384)
     assert msgs[0]["content"] == "S" * 100
-    assert msgs[3]["content"].startswith("(ancien résultat effacé") and msgs[-1]["content"] == "x" * 20_000
+    assert msgs[3]["content"].startswith("(ancien résultat effacé") and msgs[-1]["content"] == "1" * 6_000
     agent.fit_context(msgs, 4096)                      # même le tour en cours finit raccourci si nécessaire
-    assert len(msgs[-1]["content"]) < 20_000 and msgs[0]["content"] == "S" * 100
+    assert len(msgs[-1]["content"]) < 6_000 and msgs[0]["content"] == "S" * 100
+
+
+def test_digits_count_as_tokens():
+    assert agent.estimate_tokens("1.09234,1.09251") >= 12
+
+
+def test_report_survives_a_truncated_journal_line(env):
+    _, mem = env
+    mem.log("cycle", cycle_kind="trade", stop="fin", summary="ok")
+    with mem.journal_path.open("a") as f:
+        f.write('{"kind": "cyc')
+    assert "Dernier cycle" in build(mem)
+

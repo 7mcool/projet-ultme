@@ -67,7 +67,10 @@ def main(argv: list[str] | None = None) -> int:
         print(text)
         return 0
     out = run_cycle(a.kind, s, DockerBridge(s), mem)
-    (s.data_dir / "REPORT.md").write_text(build(mem), encoding="utf-8")
+    try:
+        (s.data_dir / "REPORT.md").write_text(build(mem), encoding="utf-8")
+    except Exception as e:                     # le rapport ne doit jamais faire échouer un cycle
+        print(f"avertissement : rapport non régénéré ({e})", file=sys.stderr)
     print(json.dumps(out, ensure_ascii=False))
     return 1 if str(out.get("stop", "")).startswith("erreur") else 0
 
