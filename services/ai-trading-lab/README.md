@@ -165,6 +165,32 @@ One process controls one MT5 installation. The Pro crypto/Forex terminal and the
 SyntX terminal therefore require separate processes, data directories, expected
 accounts, and risk budgets.
 
+## Absolute Freedom Mode (`ATL_FREEDOM=absolute`)
+
+Owner decision of 2026-10-04: the agent receives only the objective
+("apprendre tout seul a trader et etre rentable, et trouver ta performance
+maximale ou ta limite de rendement sur la duree") and full control of one demo
+account (Weltrade-Demo 43310275, 200 USD).
+
+- `ATL_SYMBOLS=ALL`: every tradable symbol of the account. Each cycle the fast
+  model picks up to `ATL_FOCUS_MAX_SYMBOLS` open markets from a compact table
+  (1h/24h change, 24h range, spread); markets with an open position are always
+  added. If the model fails, a labeled fallback ranks by recent movement.
+- For each focused market the main model runs one free tool loop
+  (`freedom.py`): prices, chart, general web search (DuckDuckGo) and news
+  (GDELT), arXiv, hypothesis tests, specialists, notes, scoreboard, and
+  `open_position` / `close_position` / `modify_position` / `list_my_positions`.
+- The model chooses the volume in lots; stop-loss and take-profit are optional.
+  No risk, exposure, position-count, spread, or confidence limit is applied and
+  the `ATL_RISK_*` / `ATL_MAX_*` values are ignored in this mode.
+- Kept outside its reach: the account lock (`MT5DemoBroker.preflight`: demo
+  account, exact arm token `DEMO_AUTO:<login>`, kill switch, no foreign
+  exposure), broker `order_check` before `order_send`, and the scoreboard.
+- `python -m ai_trading_lab score` writes `scoreboard.json` from the broker's
+  own deal history (deposits, trades, win rate, profit factor, drawdown,
+  per-symbol results, trades opened by anything else). The agent can read it
+  through `read_scoreboard`; no tool can write it.
+
 ## Tests
 
 ```powershell

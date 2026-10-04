@@ -76,6 +76,20 @@ class Settings:
     web_timeout_seconds: int
     web_max_searches: int
     web_max_pages: int
+    freedom: str = "guarded"
+    focus_max_symbols: int = 3
+
+    @property
+    def freedom_absolute(self) -> bool:
+        return self.freedom == "absolute"
+
+    @property
+    def all_symbols(self) -> bool:
+        return tuple(item.upper() for item in self.symbols) == ("ALL",)
+
+    @property
+    def scoreboard_file(self) -> Path:
+        return self.data_dir / "scoreboard.json"
 
     @property
     def database_path(self) -> Path:
@@ -172,6 +186,8 @@ class Settings:
             web_timeout_seconds=_int("ATL_WEB_TIMEOUT_SECONDS", 20),
             web_max_searches=_int("ATL_WEB_MAX_SEARCHES", 3),
             web_max_pages=_int("ATL_WEB_MAX_PAGES", 4),
+            freedom=os.getenv("ATL_FREEDOM", "guarded").strip().lower(),
+            focus_max_symbols=_int("ATL_FOCUS_MAX_SYMBOLS", 3),
         )
         settings.validate()
         settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -234,5 +250,9 @@ class Settings:
             raise ValueError("ATL_WEB_TIMEOUT_SECONDS must be between 5 and 60")
         if not 0 <= self.web_max_searches <= 10:
             raise ValueError("ATL_WEB_MAX_SEARCHES must be between 0 and 10")
+        if self.freedom not in {"guarded", "absolute"}:
+            raise ValueError("ATL_FREEDOM must be guarded or absolute")
+        if not 1 <= self.focus_max_symbols <= 10:
+            raise ValueError("ATL_FOCUS_MAX_SYMBOLS must be between 1 and 10")
         if not 0 <= self.web_max_pages <= 12:
             raise ValueError("ATL_WEB_MAX_PAGES must be between 0 and 12")

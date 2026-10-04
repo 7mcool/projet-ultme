@@ -5,16 +5,24 @@ import os
 import time
 from typing import Any
 
-from .brain import BrainResult, CognitiveBrain
+from .brain import BrainResult, CognitiveBrain, CognitiveWorkspace
 from .config import ExecutionMode, Settings
 from .domain import Direction, utc_now
 from .engine import _atomic_json, _process_is_running
 from .execution import MT5DemoBroker, PaperBroker
+from .freedom import (
+    FreeTrader,
+    choose_focus,
+    deliberate_free,
+    market_table,
+    tradable_symbols,
+)
 from .llm import LanguageModel, model_from_settings
 from .market import MT5Session
 from .memory import MemoryStore
 from .reflection import PostTradeReflector
 from .risk import CognitiveRiskContext, CognitiveRiskSupervisor, paper_account
+from .scoreboard import scoreboard_from_session
 
 
 log = logging.getLogger("ai_trading_lab.cognitive_engine")
@@ -42,6 +50,8 @@ class CognitiveTradingEngine:
         self.risk = CognitiveRiskSupervisor(settings, self.memory)
         self.reflector = PostTradeReflector(self.fast_model, self.memory)
         self.last_objective: dict[str, Any] | None = None
+        self.recent_focus: list[str] = []
+        self.next_focus = ""
 
     def model_status(self) -> dict[str, Any]:
         return self.model.health()
@@ -61,6 +71,8 @@ class CognitiveTradingEngine:
         if not self.settings.symbols:
             raise ValueError("ATL_SYMBOLS is empty")
         self._require_model()
+        if self.settings.freedom_absolute:
+            return self._run_free_cycle()
         results: list[dict[str, Any]] = []
         with MT5Session(
             self.settings.terminal_path,
@@ -113,6 +125,147 @@ class CognitiveTradingEngine:
                     payload={"reviews": reviews},
                 )
         return results
+
+    def _write_scoreboard(self, session: MT5Session) -> None:
+        try:
+            board = scoreboard_from_session(session, self.settings.magic)
+        except Exception as exc:
+            self.memory.event("scoreboard_error", f"{type(exc).__name__}: {exc}", level="ERROR")
+            return
+        _atomic_json(self.settings.scoreboard_file, board)
+
+    def _run_free_cycle(self) -> list[dict[str, Any]]:
+        cfg = self.settings
+        results: list[dict[str, Any]] = []
+        with MT5Session(
+            cfg.terminal_path,
+            expected_login=cfg.expected_login,
+            expected_server=cfg.expected_server,
+            magic=cfg.magic,
+        ) as session:
+            self.last_objective = None
+            demo_broker = MT5DemoBroker(session, cfg, self.memory)
+            if cfg.mode is ExecutionMode.DEMO_AUTO:
+                demo_broker.sync_closed_trades()
+            self._write_scoreboard(session)
+            universe = (
+                tradable_symbols(session) if cfg.all_symbols else list(cfg.symbols)
+            )
+            table = market_table(session, universe)
+            held = sorted({str(item.symbol) for item in session.own_positions()})
+            if not table and not held:
+                return [{"decision": "all_markets_closed", "universe": len(universe)}]
+            focus, how = choose_focus(
+                self.fast_model,
+                table,
+                limit=cfg.focus_max_symbols,
+                held=held,
+                recent=self.recent_focus,
+                next_focus=self.next_focus,
+            )
+            self.memory.event(
+                "free_focus",
+                f"{how}: {', '.join(focus)}",
+                payload={"focus": focus, "how": how, "open_markets": len(table)},
+            )
+            for symbol in focus:
+                try:
+                    result = self._run_free_symbol(session, demo_broker, symbol)
+                except Exception as exc:
+                    self.memory.event(
+                        "cognitive_cycle_error",
+                        f"{symbol}: {type(exc).__name__}: {exc}",
+                        level="ERROR",
+                    )
+                    result = {
+                        "symbol": symbol,
+                        "decision": "error",
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                result["focus_by"] = how
+                results.append(result)
+                self.recent_focus.append(symbol)
+                self.recent_focus = self.recent_focus[-20:]
+            if cfg.mode is ExecutionMode.DEMO_AUTO:
+                demo_broker.sync_closed_trades()
+            self._write_scoreboard(session)
+            reviews = self.reflector.review_pending()
+            if reviews:
+                self.memory.event(
+                    "cognitive_trade_reflections",
+                    f"reviewed {len(reviews)} closed trade(s)",
+                    payload={"reviews": reviews},
+                )
+        return results
+
+    def _run_free_symbol(
+        self, session: MT5Session, demo_broker: MT5DemoBroker, symbol: str
+    ) -> dict[str, Any]:
+        cfg = self.settings
+        bars = session.bars(symbol, cfg.timeframe, cfg.cognitive_research_bars)
+        bid, ask = session.tick(symbol)
+        spec = session.symbol_spec(symbol)
+        account = session.account_snapshot()
+        workspace = CognitiveWorkspace(
+            settings=cfg,
+            model=self.fast_model,
+            memory=self.memory,
+            session=session,
+            symbol=symbol,
+            bars=bars,
+            bid=bid,
+            ask=ask,
+            spec=spec,
+            account=account,
+            objective_state=None,
+        )
+        trader = FreeTrader(session, cfg, self.memory, demo_broker)
+        free = deliberate_free(
+            settings=cfg,
+            model=self.model,
+            workspace=workspace,
+            trader=trader,
+            memory=self.memory,
+            symbol=symbol,
+        )
+        if free.next_focus:
+            self.next_focus = free.next_focus
+        opened = [a for a in free.actions if a["action"] == "open" and a.get("accepted")]
+        decision = (
+            "traded"
+            if any(a.get("accepted") for a in free.actions)
+            else "acted_rejected"
+            if free.actions
+            else "no_trade"
+        )
+        result = {
+            "symbol": symbol,
+            "bar_time": bars[-1].time.isoformat(),
+            "decision": decision,
+            "actions": list(free.actions),
+            "summary": free.summary[:600],
+            "next_focus": free.next_focus[:300],
+            "finished_cleanly": free.finished,
+            "rounds": free.run.rounds,
+        }
+        transcript = list(free.run.transcript)
+        transcript.append(
+            {"specialist_reports": free.specialist_reports, "resolution": result}
+        )
+        self.memory.save_cognitive_run(
+            run_id=free.run_id,
+            symbol=symbol,
+            timeframe=cfg.timeframe,
+            bar_time=bars[-1].time,
+            provider=self.model.provider,
+            model=self.model.model,
+            outcome=decision,
+            hypothesis_id=None,
+            confidence=float(opened[0].get("confidence", 0.0)) if opened else 0.0,
+            summary=free.summary or "no summary",
+            transcript=transcript,
+        )
+        return result
 
     def _run_symbol(
         self,
@@ -328,7 +481,21 @@ class CognitiveTradingEngine:
         try:
             while not self.settings.stop_file.exists():
                 started = time.monotonic()
-                results = self.run_once()
+                min_wait = 1.0
+                try:
+                    results = self.run_once()
+                except Exception as exc:
+                    # A transient failure (MT5 disconnect, model restart) must not
+                    # end an unattended run; record it and retry after a pause.
+                    self.memory.event(
+                        "cycle_failed",
+                        f"{type(exc).__name__}: {exc}",
+                        level="ERROR",
+                    )
+                    results = [
+                        {"decision": "cycle_error", "error": f"{type(exc).__name__}: {exc}"}
+                    ]
+                    min_wait = 60.0
                 _atomic_json(
                     self.settings.heartbeat_file,
                     {
@@ -346,13 +513,13 @@ class CognitiveTradingEngine:
                 )
                 elapsed = time.monotonic() - started
                 deadline = time.monotonic() + max(
-                    1.0, self.settings.cycle_seconds - elapsed
+                    min_wait, self.settings.cycle_seconds - elapsed
                 )
                 while (
                     time.monotonic() < deadline
                     and not self.settings.stop_file.exists()
                 ):
-                    time.sleep(min(1.0, deadline - time.monotonic()))
+                    time.sleep(max(0.0, min(1.0, deadline - time.monotonic())))
         finally:
             try:
                 current = int(

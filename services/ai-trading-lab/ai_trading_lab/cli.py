@@ -77,7 +77,13 @@ def _doctor(settings: Settings) -> int:
         account = session.account_snapshot()
         foreign = session.foreign_exposure()
         symbols = []
-        for symbol in settings.symbols:
+        universe = settings.symbols
+        if settings.all_symbols:
+            from .freedom import tradable_symbols
+
+            universe = tuple(tradable_symbols(session))
+            symbols.append({"symbol": "ALL", "ok": True, "tradable_symbols": len(universe)})
+        for symbol in universe:
             try:
                 spec = session.symbol_spec(symbol)
                 bars = session.bars(symbol, settings.timeframe, 10)
@@ -192,6 +198,9 @@ def build_parser() -> argparse.ArgumentParser:
     legacy.add_argument("--symbols", nargs="+")
 
     sub.add_parser("status", help="show local learning memory status")
+    sub.add_parser("score", help="broker-truth scoreboard of the agent's account")
+    journal = sub.add_parser("journal", help="live journal of the agent's steps")
+    journal.add_argument("-n", type=int, default=30)
     arm = sub.add_parser("arm-demo", help="arm direct demo execution")
     arm.add_argument("--login", type=int, required=True)
     sub.add_parser("disarm", help="disable direct demo execution")
@@ -308,6 +317,33 @@ def main(argv: list[str] | None = None) -> int:
                 "error": f"{type(exc).__name__}: {exc}",
             }
         _print(status)
+        return 0
+    if args.command == "journal":
+        with MemoryStore(settings.database_path).connect() as db:
+            rows = db.execute(
+                """
+                SELECT created_at, kind, message FROM events
+                WHERE kind LIKE 'free_%' OR kind IN ('cycle_failed', 'cognitive_cycle_error')
+                ORDER BY id DESC LIMIT ?
+                """,
+                (max(1, args.n),),
+            ).fetchall()
+        for row in reversed(rows):
+            print(f"{row['created_at'][:19]}  {row['kind']:<14} {row['message']}")
+        return 0
+    if args.command == "score":
+        from .engine import _atomic_json
+        from .scoreboard import scoreboard_from_session
+
+        with MT5Session(
+            settings.terminal_path,
+            expected_login=settings.expected_login,
+            expected_server=settings.expected_server,
+            magic=settings.magic,
+        ) as session:
+            board = scoreboard_from_session(session, settings.magic)
+        _atomic_json(settings.scoreboard_file, board)
+        _print(board)
         return 0
     if args.command == "arm-demo":
         return _arm(settings, args.login)

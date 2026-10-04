@@ -8,13 +8,18 @@ import socket
 import time
 from typing import Any
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urlparse, urlunparse
+from html import unescape
+from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlunparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.etree import ElementTree
 
 
 class WebResearchError(RuntimeError):
     pass
+
+
+def _strip_tags(value: str) -> str:
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", value))).strip()
 
 
 def _safe_url(raw: str) -> str:
@@ -161,6 +166,69 @@ class WebResearchClient:
         return {
             "ok": True,
             "provider": "GDELT DOC 2.0",
+            "query": query,
+            "results": results,
+        }
+
+    def search_general(self, query: str, limit: int = 6) -> dict[str, Any]:
+        """General web search (courses, guides, forums) via DuckDuckGo HTML."""
+        query = query.strip()
+        if not 3 <= len(query) <= 300:
+            raise WebResearchError("query must contain 3 to 300 characters")
+        self._claim_search()
+        limit = max(1, min(limit, 8))
+        url = "https://html.duckduckgo.com/html/?" + urlencode({"q": query})
+        request = Request(
+            url,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/128 Safari/537.36"
+                ),
+                "Accept": "text/html",
+            },
+        )
+        try:
+            with self.opener.open(request, timeout=self.timeout) as response:
+                data = response.read(2_000_001)
+        except OSError as exc:
+            raise WebResearchError(f"web search failed: {exc}") from exc
+        if len(data) > 2_000_000:
+            raise WebResearchError("web search response exceeded size limit")
+        text = data.decode("utf-8", errors="replace")
+        links = re.findall(
+            r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', text, re.S
+        )
+        snippets = re.findall(
+            r'class="result__snippet"[^>]*>(.*?)</a>', text, re.S
+        )
+        results: list[dict[str, str]] = []
+        for index, (href, title) in enumerate(links):
+            if len(results) >= limit:
+                break
+            href = unescape(href)
+            if "uddg=" in href:
+                href = unquote(parse_qs(urlparse(href).query).get("uddg", [""])[0])
+            if href.startswith("//"):
+                href = "https:" + href
+            try:
+                safe_link = _safe_url(href)
+            except WebResearchError:
+                continue
+            if "duckduckgo.com" in (urlparse(safe_link).hostname or ""):
+                continue
+            self.allowed_urls.add(safe_link)
+            snippet = snippets[index] if index < len(snippets) else ""
+            results.append(
+                {
+                    "title": _strip_tags(title)[:300],
+                    "url": safe_link,
+                    "snippet": _strip_tags(snippet)[:500],
+                }
+            )
+        return {
+            "ok": True,
+            "provider": "DuckDuckGo",
             "query": query,
             "results": results,
         }

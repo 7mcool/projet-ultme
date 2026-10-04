@@ -95,6 +95,8 @@ class AgentLoop:
         tools: ToolRegistry,
         should_stop: Callable[[], bool] | None = None,
         initial_images: Sequence[str] = (),
+        on_reply: Callable[[ChatMessage], None] | None = None,
+        deadline_notice: Callable[[int], str] | None = None,
     ) -> AgentRun:
         messages = [
             ChatMessage(role="system", content=system_prompt),
@@ -107,7 +109,14 @@ class AgentLoop:
         ]
         final_text = ""
         for round_number in range(1, self.max_rounds + 1):
+            remaining = self.max_rounds - round_number + 1
+            if deadline_notice is not None and round_number > 1 and remaining <= 2:
+                notice = deadline_notice(remaining)
+                messages.append(ChatMessage(role="user", content=notice))
+                transcript.append({"role": "user", "content": notice, "images": 0})
             reply = self.model.chat(messages, tools.schemas)
+            if on_reply is not None:
+                on_reply(reply)
             messages.append(reply)
             final_text = reply.content.strip()
             transcript.append(

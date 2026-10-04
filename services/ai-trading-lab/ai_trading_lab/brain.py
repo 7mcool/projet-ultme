@@ -283,6 +283,15 @@ class CognitiveWorkspace:
             )
         )
 
+    def _search_general(self, arguments: dict[str, Any]) -> ToolResult:
+        if not self.settings.web_access:
+            return ToolResult({"ok": False, "error": "web access is disabled"})
+        return ToolResult(
+            self.web.search_general(
+                str(arguments.get("query", "")), int(arguments.get("limit", 6))
+            )
+        )
+
     def _fetch_web_page(self, arguments: dict[str, Any]) -> ToolResult:
         if not self.settings.web_access:
             return ToolResult({"ok": False, "error": "web access is disabled"})
@@ -299,6 +308,12 @@ class CognitiveWorkspace:
 
     def _test_hypothesis(self, arguments: dict[str, Any]) -> ToolResult:
         hypothesis = arguments.get("hypothesis")
+        if isinstance(hypothesis, str):
+            # Small models often send the object as a JSON string.
+            try:
+                hypothesis = json.loads(hypothesis)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"hypothesis is not valid JSON: {exc}") from exc
         if not isinstance(hypothesis, dict):
             raise ValueError("hypothesis must be an object")
         result = run_experiment(self.bars, self.spec, hypothesis)
