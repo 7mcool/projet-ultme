@@ -287,7 +287,8 @@ class Toolbox:
                               stop_loss=request["stop_loss"], take_profit=request["take_profit"],
                               risk_pct=request["risk_pct"], risk_usd=r.get("risk_usd"),
                               volume=r.get("volume_filled") or r.get("volume_sent"),
-                              thesis=thesis, invalidation=invalidation, expiry_ts=expiry)
+                              thesis=thesis, invalidation=invalidation, expiry_ts=expiry,
+                              broker_expiry=r.get("broker_expiry"))
         count_new_order(self.mem, hk)
         self.actions.append({"action": "order", "symbol": request["symbol"], "side": request["side"],
                              "type": request["order_type"], "ticket": ticket})
@@ -334,6 +335,8 @@ class Toolbox:
         if r.get("ok"):
             self.actions.append({"action": "close", "ticket": ticket})
             self.notify(f"🤖 Position {ticket} fermée par l'agent — {reason[:300]}")
+        elif r.get("remaining_volume"):
+            self.notify(f"⚠️ Position {ticket} fermée PARTIELLEMENT : {r['remaining_volume']} lot(s) encore ouverts")
         return r
 
     def cancel_order(self, ticket, reason):

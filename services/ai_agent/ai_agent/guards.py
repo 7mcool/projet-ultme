@@ -37,13 +37,13 @@ def _floating(positions: list[dict]) -> float:
     return sum(float(p.get("profit") or 0.0) + float(p.get("swap") or 0.0) for p in positions)
 
 
-def roll_day(mem: Memory, equity: float, positions: list[dict] | None = None) -> dict:
+def roll_day(mem: Memory, equity: float, positions: list[dict]) -> dict:
     """Mémorise l'equity et le flottant de l'agent au début du jour UTC ; efface l'arrêt de la veille.
     Le flottant de départ sert à ne compter que le P&L fait AUJOURD'HUI par les positions de la veille."""
     st = mem.state()
     today = utc_day()
     if st.get("day") != today:
-        st.update(day=today, day_start_equity=equity, day_start_floating=_floating(positions or []),
+        st.update(day=today, day_start_equity=equity, day_start_floating=_floating(positions),
                   new_orders_hour={}, halted_day=None, halted_reason=None)
         mem.save_state(st)
     return st

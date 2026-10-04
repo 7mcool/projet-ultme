@@ -426,15 +426,28 @@ def cmd_modify(req):
 
 
 def cmd_close(req):
+    """Ferme la position en entier ; une exécution partielle est complétée (3 essais), sinon ok=False avec
+    le volume restant — jamais « fermée » alors que du volume reste exposé."""
     _guard_trading(req)
     p = _own_position(req["ticket"], req["magic"])
     info = _symbol(p.symbol)
-    tick = mt5.symbol_info_tick(p.symbol)
-    buy = int(p.type) == 0
-    return _send({"action": mt5.TRADE_ACTION_DEAL, "position": int(p.ticket), "symbol": p.symbol,
-                  "volume": p.volume, "type": mt5.ORDER_TYPE_SELL if buy else mt5.ORDER_TYPE_BUY,
-                  "price": tick.bid if buy else tick.ask, "deviation": 20, "magic": int(req["magic"]),
-                  "comment": "AIAG close", "type_time": mt5.ORDER_TIME_GTC}, info)
+    res = {"ok": False, "error": "fermeture non tentée"}
+    for _ in range(3):
+        tick = mt5.symbol_info_tick(p.symbol)
+        buy = int(p.type) == 0
+        res = _send({"action": mt5.TRADE_ACTION_DEAL, "position": int(p.ticket), "symbol": p.symbol,
+                     "volume": float(p.volume), "type": mt5.ORDER_TYPE_SELL if buy else mt5.ORDER_TYPE_BUY,
+                     "price": tick.bid if buy else tick.ask, "deviation": 20, "magic": int(req["magic"]),
+                     "comment": "AIAG close", "type_time": mt5.ORDER_TIME_GTC}, info)
+        if not res.get("ok"):
+            return res
+        left = mt5.positions_get(ticket=int(p.ticket)) or []
+        if not left:
+            res["partial"] = False
+            return res
+        p = left[0]
+    res.update(ok=False, remaining_volume=float(p.volume), error="fermeture partielle : volume restant ouvert")
+    return res
 
 
 def cmd_cancel(req):

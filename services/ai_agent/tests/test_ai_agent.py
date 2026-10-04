@@ -146,6 +146,53 @@ def test_daily_halt_beats_max_open_and_ignores_yesterdays_floating(env):
     assert entry_block(s, mem, br.acct(), "h") == "BLOCK_DAILY_LOSS"         # l'arrêt passe avant le plafond
 
 
+def test_new_day_with_inherited_floating_does_not_halt(env):
+    s, mem = env
+    st = mem.state()
+    st.update(day="2000-01-01")                                           # hier
+    mem.save_state(st)
+    mem.record_order(88, symbol="EURUSDm")
+    br = FakeBridge(equity=10_150.0, positions=[{"ticket": 1, "symbol": "EURUSDm", "profit": 150.0, "swap": 0.0}],
+                    orders=[{"ticket": 88, "symbol": "EURUSDm"}])
+    agent.housekeeping(s, br, mem, notify=lambda t: None)
+    st = mem.state()
+    assert st["day_start_floating"] == 150.0 and not st.get("halted_reason")
+    assert ("cancel", {"ticket": 88}) not in br.calls                     # rien gagné aujourd'hui : pas d'arrêt
+    br.positions[0]["profit"] = -60.0                                     # −210 $ AUJOURD'HUI = −2.07 %
+    assert entry_block(s, mem, br.acct(), "h") == "BLOCK_DAILY_LOSS"
+
+
+def test_order_gone_after_its_expiry_is_labelled_expired(env):
+    _, mem = env
+    mem.record_order(9, symbol="EURUSDm", expiry_ts=time.time() - 10)
+    mem.record_order(10, symbol="EURUSDm", expiry_ts=time.time() + 3600)
+    t = mem.trades()
+    for k in ("9", "10"):
+        t[k]["placed_ts"] = time.time() - 7200
+    mem.save_trades(t)
+    mem.mark_vanished(set())
+    assert mem.trades()["9"]["status"] == "expired" and mem.trades()["10"]["status"] == "vanished"
+
+
+def test_closed_trades_are_announced_even_if_mt5_fails_mid_housekeeping(env):
+    s, mem = env
+    mem.record_order(555, symbol="EURUSDm", side="buy", risk_usd=50.0)
+    now = int(time.time())
+    deals = [{"position_id": 555, "entry": 0, "time": now, "price": 1.1, "volume": 0.1, "profit": 0.0,
+              "commission": 0.0, "swap": 0.0, "reason": 3, "symbol": "EURUSDm"},
+             {"position_id": 555, "entry": 1, "time": now, "price": 1.09, "volume": 0.1, "profit": -50.0,
+              "commission": 0.0, "swap": 0.0, "reason": 4, "symbol": "EURUSDm"}]
+
+    class Flaky(FakeBridge):
+        def call(self, cmd, **args):
+            if cmd == "account":
+                raise RuntimeError("pont MT5 sans réponse")
+            return super().call(cmd, **args)
+    sent = []
+    out = agent.run_cycle("trade", s, Flaky(deals=deals), mem, chat=lambda m, t: {}, notify=sent.append)
+    assert out["stop"].startswith("erreur MT5") and any("Trade clôturé" in m for m in sent)
+
+
 def test_stop_and_close_all_block_even_without_guards(env):
     s, mem = env
     s2 = replace(s, guards=False)

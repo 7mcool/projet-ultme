@@ -217,14 +217,16 @@ def make_notifier(s: Settings):
     return send
 
 
-def housekeeping(s: Settings, bridge, mem: Memory, notify) -> tuple[dict, list[dict]]:
+def housekeeping(s: Settings, bridge, mem: Memory, notify, closed: list[dict] | None = None) -> tuple[dict, list[dict]]:
     """Avant de réfléchir : résultats réels synchronisés, arrêts d'urgence et garde-fous appliqués aux ordres
-    en attente, ordres expirés ou disparus mis à jour, jour calé."""
-    closed = sync_results(bridge, mem)
+    en attente, ordres expirés ou disparus mis à jour, jour calé. `closed` reçoit les trades clôturés dès
+    leur synchro, pour qu'ils soient annoncés même si la suite échoue."""
+    closed = closed if closed is not None else []
+    closed += sync_results(bridge, mem)
     acct = bridge.call("account")
     if not acct.get("ok"):
         return acct, closed
-    roll_day(mem, float(acct["account"]["equity"]))
+    roll_day(mem, float(acct["account"]["equity"]), acct["positions"])
     failures = []
     if close_all_requested(s):
         for p in acct["positions"]:
@@ -259,7 +261,7 @@ def housekeeping(s: Settings, bridge, mem: Memory, notify) -> tuple[dict, list[d
         for x in acct["orders"] + acct["positions"]:          # ordre « orphelin » (réponse du pont perdue)
             if str(x["ticket"]) not in known:
                 pending = "type" in x
-                mem.record_order(int(x["ticket"]), symbol=x["symbol"], side=x["side"],
+                mem.record_order(int(x["ticket"]), symbol=x.get("symbol"), side=x.get("side"),
                                  order_type=x.get("type", "market"), stop_loss=x.get("sl"),
                                  take_profit=x.get("tp"), risk_usd=None, adopted=True,
                                  expiry_ts=now + 24 * 3600 if pending else None,
@@ -290,9 +292,11 @@ def run_cycle(kind: str, s: Settings, bridge, mem: Memory, chat=None, notify=Non
     deadline = time.time() + s.cycle_timeout_min * 60
     chat = chat or (lambda msgs, think: ollama_chat(s, msgs, think, timeout=max(30.0, deadline - time.time())))
     t0 = time.time()
+    closed: list[dict] = []
     try:
-        acct, closed = housekeeping(s, bridge, mem, notify)
+        acct, closed = housekeeping(s, bridge, mem, notify, closed)
     except Exception as e:                       # MT5 injoignable : on n'improvise pas sans données
+        _notify_closed(notify, closed)
         mem.log("cycle", cycle_kind=kind, stop=f"erreur MT5 : {e}", seconds=round(time.time() - t0), model=s.model,
                 actions=[], summary="")
         notify(f"⚠️ OMNI-AGENT : cycle annulé, MT5 injoignable ({e})")

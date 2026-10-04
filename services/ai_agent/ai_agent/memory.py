@@ -138,7 +138,10 @@ class Memory:
         for key, rec in t.items():
             if rec.get("status") == "placed" and int(key) not in live_tickets \
                     and now - float(rec.get("placed_ts", now)) > min_age_s:
-                rec["status"] = "vanished"
+                exp = min(float(x) for x in (rec.get("expiry_ts"), rec.get("broker_expiry")) if x) \
+                    if (rec.get("expiry_ts") or rec.get("broker_expiry")) else None
+                # expiré côté broker (heure serveur = UTC) ≠ annulé à la main
+                rec["status"] = "expired" if exp is not None and now >= exp - 120 else "vanished"
                 gone.append(int(key))
         if gone:
             self.save_trades(t)
