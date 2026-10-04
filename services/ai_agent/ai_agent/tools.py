@@ -176,6 +176,7 @@ class Toolbox:
         self.notify = notify or (lambda text: None)
         self.actions: list[dict] = []          # ce que l'agent a fait pendant ce cycle
         self.order_uncertain = False           # un ordre à l'issue inconnue bloque les suivants ce cycle
+        self.closed_midcycle: list[dict] = []  # trades clôturés pendant le cycle (à notifier en fin de cycle)
 
     # ---------------------------------------------------------------- lecture
     def market_overview(self, symbols=None):
@@ -254,7 +255,7 @@ class Toolbox:
             return {"ok": False, "error": "prix/risque doivent être des nombres"}
         if order_type != "market" and entry_price is None:
             return {"ok": False, "error": "entry_price obligatoire pour un ordre limit/stop"}
-        sync_results(self.bridge, self.mem)                     # série de pertes à jour avant le garde-fou
+        self.closed_midcycle += sync_results(self.bridge, self.mem)   # série de pertes à jour avant le garde-fou
         acct = self.bridge.call("account")
         if not acct.get("ok"):
             return acct
@@ -262,13 +263,6 @@ class Toolbox:
         block = entry_block(self.s, self.mem, acct, hk)
         if block:
             return {"ok": False, "error": f"entrée refusée par un garde-fou : {block}"}
-        for o in acct["orders"]:                                # doublon exact d'un ordre en attente
-            if o["symbol"] == symbol and o["side"] == side and abs(float(o["sl"]) - stop_loss) < 1e-9 \
-                    and (entry_price is None or abs(float(o["price"]) - entry_price) < 1e-9):
-                return {"ok": False, "error": f"doublon : l'ordre {o['ticket']} identique existe déjà"}
-        for p in acct["positions"]:
-            if p["symbol"] == symbol and p["side"] == side and abs(float(p["sl"]) - stop_loss) < 1e-9:
-                return {"ok": False, "error": f"doublon : la position {p['ticket']} identique existe déjà"}
         request = {"symbol": symbol, "side": side, "order_type": order_type, "entry_price": entry_price,
                    "stop_loss": stop_loss, "take_profit": take_profit, "risk_pct": risk_pct,
                    "expiry_hours": expiry_hours}
@@ -311,8 +305,9 @@ class Toolbox:
             after = {}
         for x in after.get("orders", []) + after.get("positions", []):
             if int(x["ticket"]) not in known and x["symbol"] == request["symbol"] and x["side"] == request["side"]:
-                r = {"ok": True, "order": int(x["ticket"]), "entry": x.get("price") or x.get("open_price"),
-                     "warning": f"réponse du pont perdue ({err}) mais l'ordre est bien passé"}
+                entry = x.get("open_price") if "open_price" in x else x.get("price")
+                r = {"ok": True, "order": int(x["ticket"]), "entry": entry, "risk_usd": None,
+                     "warning": f"réponse du pont perdue ({err}) mais l'ordre est bien passé (risque non mesuré)"}
                 self._book(int(x["ticket"]), request, r, thesis, invalidation, hk)
                 return r
         return {"ok": False, "error": f"résultat INCONNU ({err}) : aucun nouvel ordre visible pour l'instant ; "

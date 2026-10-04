@@ -62,7 +62,7 @@ def build(mem: Memory) -> str:
                      f"{str(t.get('thesis', ''))[:120]}")
     cycles = []
     try:
-        for line in mem.journal_path.read_text(encoding="utf-8").splitlines()[-400:]:
+        for line in mem.journal_path.read_text(encoding="utf-8", errors="replace").splitlines()[-400:]:
             try:
                 rec = json.loads(line)
             except ValueError:                 # ligne tronquée (processus tué en pleine écriture) : ignorée

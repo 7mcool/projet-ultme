@@ -13,8 +13,8 @@ from ai_agent import agent  # noqa: E402
 from ai_agent.config import Settings  # noqa: E402
 from ai_agent.guards import entry_block  # noqa: E402
 from ai_agent.memory import Memory, utc_iso  # noqa: E402
-from ai_agent.mt5_bridge import (check_levels, min_distance_refusal, modify_refusal, size_volume,  # noqa: E402
-                                 trading_refusal)
+from ai_agent.mt5_bridge import (check_levels, is_duplicate, min_distance_refusal, modify_refusal,  # noqa: E402
+                                 size_volume, trading_refusal)
 from ai_agent.report import build  # noqa: E402
 from ai_agent.tools import TOOL_NAMES, Toolbox, _bars_csv, structure_report  # noqa: E402
 
@@ -99,6 +99,9 @@ def test_stop_can_never_be_removed_or_widened_past_the_cap():
     assert "plafond" in modify_refusal("buy", 1.05, 1.10, 1.1001, 0.0, 450.0, 100.0)
     assert "sous le bid" in modify_refusal("buy", 1.101, 1.10, 1.1001, 0.0, 0.0, 100.0)
     assert modify_refusal("sell", 1.12, 1.10, 1.1001, 0.0, 80.0, 100.0) == ""
+    # position déjà au-delà du plafond (equity en baisse) : resserrer reste permis, élargir non
+    assert modify_refusal("buy", 1.0967, 1.0990, 1.0991, 0.0, 99.6, 99.5, cur_loss_usd=99.9) == ""
+    assert "plafond" in modify_refusal("buy", 1.0960, 1.0990, 1.0991, 0.0, 120.0, 99.5, cur_loss_usd=99.9)
 
 
 def test_levels_must_be_coherent():
@@ -132,6 +135,15 @@ def test_guards_use_agent_pnl_and_latch_for_the_day(env):
     t["1"]["pnl_usd"] = 0.0
     mem.save_trades(t)
     assert entry_block(s, mem, br.acct(), "h").startswith("BLOCK_DAILY_LOSS")   # verrouillé jusqu'à demain
+
+
+def test_daily_halt_beats_max_open_and_ignores_yesterdays_floating(env):
+    s, mem = env
+    br = FakeBridge(positions=[{"ticket": 1, "symbol": "EURUSDm", "profit": 110.0, "swap": 0.0}],
+                    orders=[{"ticket": 2, "symbol": "EURUSDm"}])
+    assert entry_block(s, mem, br.acct(), "h").startswith("BLOCK_MAX_OPEN")   # +110 $ d'hier : pas un objectif
+    br.positions[0]["profit"] = -100.0                                        # −210 $ aujourd'hui = −2.1 %
+    assert entry_block(s, mem, br.acct(), "h") == "BLOCK_DAILY_LOSS"         # l'arrêt passe avant le plafond
 
 
 def test_stop_and_close_all_block_even_without_guards(env):
@@ -179,7 +191,7 @@ def test_toolbox_whitelists_tools_and_bad_args(env):
     assert "place_order" in TOOL_NAMES and "mem" not in TOOL_NAMES
 
 
-def test_place_order_records_thesis_and_refuses_duplicates(env):
+def test_place_order_records_thesis(env):
     s, mem = env
     br = FakeBridge()
     tb = Toolbox(s, br, mem)
@@ -188,9 +200,13 @@ def test_place_order_records_thesis_and_refuses_duplicates(env):
     rec = mem.trades()["1001"]
     assert "OB" in rec["thesis"] and rec["expiry_ts"] > time.time()
     assert [a for c, a in br.calls if c == "order"][0]["entry_price"] == 1.095
-    br.orders.append({"ticket": 1001, "symbol": "EURUSDm", "side": "buy", "price": 1.095, "sl": 1.09})
-    text, err = tb.run("place_order", ORDER)
-    assert err and "doublon" in text
+
+
+def test_duplicates_detected_after_broker_rounding():
+    live = [{"ticket": 5, "symbol": "EURUSDm", "side": "buy", "sl": 1.08544, "price_open_pending": 1.09500}]
+    assert is_duplicate(live, "EURUSDm", "buy", 1.08544, 1.09500, 0.00001) == 5
+    assert is_duplicate(live, "EURUSDm", "buy", 1.08600, 1.09500, 0.00001) is None
+    assert is_duplicate(live, "EURUSDm", "sell", 1.08544, 1.09500, 0.00001) is None
 
 
 def test_place_order_blocked_by_close_all(env):
@@ -323,6 +339,34 @@ def test_fit_context_trims_old_tool_results_first():
     assert msgs[3]["content"].startswith("(ancien résultat effacé") and msgs[-1]["content"] == "1" * 6_000
     agent.fit_context(msgs, 4096)                      # même le tour en cours finit raccourci si nécessaire
     assert len(msgs[-1]["content"]) < 6_000 and msgs[0]["content"] == "S" * 100
+
+
+def test_last_resort_trim_keeps_the_most_recent_bars():
+    csv = _bars_csv(FakeBridge().call("bars", count=120)["bars"], max_chars=100_000)
+    msgs = [{"role": "system", "content": "S" * 200}, {"role": "user", "content": "U"},
+            {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "get_bars"}}]},
+            {"role": "tool", "tool_name": "get_bars", "content": csv}]
+    agent.fit_context(msgs, 4096)
+    assert msgs[-1]["content"].splitlines()[-1] == csv.splitlines()[-1]
+    assert "time,open" in msgs[-1]["content"] and len(msgs[-1]["content"]) < len(csv)
+
+
+def test_truncated_reply_is_retried_not_taken_as_final(env):
+    s, mem = env
+    chat = _scripted({"done_reason": "length", "message": {"content": "", "thinking": "long…"}},
+                     {"message": {"content": "Résumé : rien à faire."}})
+    out = agent.run_cycle("trade", s, FakeBridge(), mem, chat=chat, notify=lambda t: None)
+    assert out["stop"] == "fin" and "Résumé" in out["summary"]
+    assert chat.seen[1][-1]["role"] == "user" and "coupée" in chat.seen[1][-1]["content"]
+
+
+def test_orphan_order_is_adopted_with_expiry(env):
+    s, mem = env
+    sent = []
+    br = FakeBridge(orders=[{"ticket": 42, "symbol": "EURUSDm", "side": "buy", "type": "limit", "sl": 1.09}])
+    agent.housekeeping(s, br, mem, notify=sent.append)
+    rec = mem.trades()["42"]
+    assert rec["adopted"] and rec["expiry_ts"] > time.time() and any("42" in m for m in sent)
 
 
 def test_digits_count_as_tokens():

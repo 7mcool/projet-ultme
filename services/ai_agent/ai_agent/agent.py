@@ -164,6 +164,20 @@ def estimate_tokens(text: str) -> int:
 TOOLS_TOKENS = estimate_tokens(json.dumps(TOOLS, ensure_ascii=False))
 
 
+def _shrink(content: str, cut: int) -> str:
+    """Retire `cut` caractères d'un résultat : pour un CSV de bougies, les lignes les PLUS ANCIENNES
+    (la fin = le présent) ; sinon la fin du texte."""
+    lines = content.split("\n")
+    hi = next((i for i, ln in enumerate(lines) if ln.startswith("time,open")), None)
+    if hi is not None:
+        head, rows = lines[:hi + 1], lines[hi + 1:]
+        removed = 0
+        while len(rows) > 20 and removed < cut:          # on garde toujours au moins les 20 dernières bougies
+            removed += len(rows.pop(0)) + 1
+        return "\n".join(["# (bougies anciennes retirées faute de place)"] + head + rows)
+    return content[:max(0, len(content) - cut)] + "\n…(tronqué faute de place)"
+
+
 def fit_context(messages: list[dict], num_ctx: int) -> None:
     """Ollama tronque SILENCIEUSEMENT le début du contexte s'il déborde (le système disparaîtrait) : on
     efface d'abord le contenu des plus anciens résultats d'outils. Budget = contexte − schémas d'outils −
@@ -184,8 +198,8 @@ def fit_context(messages: list[dict], num_ctx: int) -> None:
     if excess > 0:                                      # dernier recours : raccourcir les résultats du tour
         current = [m for m in messages[last_assistant:] if m.get("role") == "tool"]
         for m in current:
-            cut = min(len(m["content"]), excess // max(1, len(current)) + 1)   # ≥ 1 caractère par token
-            m["content"] = m["content"][:len(m["content"]) - cut] + "\n…(tronqué faute de place)"
+            cut = min(len(m["content"]), 3 * (excess // max(1, len(current)) + 1))   # 1 token ≤ 3 caractères
+            m["content"] = _shrink(m["content"], cut)
 
 
 def make_notifier(s: Settings):
@@ -241,10 +255,29 @@ def housekeeping(s: Settings, bridge, mem: Memory, notify) -> tuple[dict, list[d
                     mem.set_status(int(key), "expired")
                     mem.log("expire", ticket=int(key))
         mem.mark_vanished(live)
+        known = mem.trades()
+        for x in acct["orders"] + acct["positions"]:          # ordre « orphelin » (réponse du pont perdue)
+            if str(x["ticket"]) not in known:
+                pending = "type" in x
+                mem.record_order(int(x["ticket"]), symbol=x["symbol"], side=x["side"],
+                                 order_type=x.get("type", "market"), stop_loss=x.get("sl"),
+                                 take_profit=x.get("tp"), risk_usd=None, adopted=True,
+                                 expiry_ts=now + 24 * 3600 if pending else None,
+                                 note="adopté : passé par l'agent mais absent du journal (réponse perdue)")
+                if not pending:
+                    mem.set_status(int(x["ticket"]), "open")
+                notify(f"⚠️ OMNI-AGENT : {'ordre' if pending else 'position'} {x['ticket']} {x['symbol']} "
+                       "retrouvé hors journal, repris (risque non mesuré).")
     st = mem.state()
     st["history_since"] = int(time.time()) - 3 * 86400        # fenêtre glissante : rattrape les deals tardifs
     mem.save_state(st)
     return acct, closed
+
+
+def _notify_closed(notify, closed: list[dict]) -> None:
+    for t in closed:
+        notify(f"🤖 Trade clôturé {t.get('symbol')} {t.get('side', '')} : {t.get('pnl_usd')} $ "
+               f"({t.get('r_multiple', '?')} R, {t.get('exit_reason')})")
 
 
 def _compact(obj) -> str:
@@ -264,13 +297,11 @@ def run_cycle(kind: str, s: Settings, bridge, mem: Memory, chat=None, notify=Non
                 actions=[], summary="")
         notify(f"⚠️ OMNI-AGENT : cycle annulé, MT5 injoignable ({e})")
         return {"kind": kind, "stop": f"erreur MT5 : {e}", "actions": [], "summary": ""}
+    _notify_closed(notify, closed)
     if close_all_requested(s):
         mem.log("cycle", cycle_kind=kind, stop="close_all", seconds=round(time.time() - t0), model=s.model,
                 actions=[], summary="CLOSE_ALL.txt=1 : aucun raisonnement, aucune entrée.")
         return {"kind": kind, "stop": "close_all", "actions": [], "summary": ""}
-    for t in closed:
-        notify(f"🤖 Trade clôturé {t.get('symbol')} {t.get('side', '')} : {t.get('pnl_usd')} $ "
-               f"({t.get('r_multiple', '?')} R, {t.get('exit_reason')})")
     tb = Toolbox(s, bridge, mem, notify)
     now = utc_iso()
     if kind == "reflect":
@@ -280,6 +311,7 @@ def run_cycle(kind: str, s: Settings, bridge, mem: Memory, chat=None, notify=Non
                                  journal=_compact(tb.get_journal(10)))
     messages: list[dict] = [{"role": "system", "content": build_system(s, mem)}, {"role": "user", "content": task}]
     think = s.think
+    truncated = 0
     final_text, notes, stop = "", [], "max_turns"
     for _ in range(s.max_turns):
         if time.time() - t0 > s.cycle_timeout_min * 60:
@@ -299,6 +331,14 @@ def run_cycle(kind: str, s: Settings, bridge, mem: Memory, chat=None, notify=Non
         if msg.get("thinking"):
             notes.append(msg["thinking"][-1500:])
         calls = parse_tool_calls(msg)
+        if resp.get("done_reason") == "length" and not calls:   # coupé par la limite : on relance, plus court
+            truncated += 1
+            if truncated > 2:
+                stop = "tronqué"
+                break
+            messages.append({"role": "user", "content": "Ta réponse a été coupée (limite de longueur). Réfléchis "
+                             "plus brièvement et appelle directement l'outil nécessaire, ou donne ton résumé."})
+            continue
         text = clean_text(msg.get("content", ""))
         if msg.get("tool_calls"):
             messages.append({"role": "assistant", "content": text, "tool_calls": msg["tool_calls"]})
@@ -312,6 +352,7 @@ def run_cycle(kind: str, s: Settings, bridge, mem: Memory, chat=None, notify=Non
             if len(out) > MAX_TOOL_RESULT_CHARS:
                 out = out[:MAX_TOOL_RESULT_CHARS] + "\n…(tronqué)"
             messages.append({"role": "tool", "tool_name": name, "content": ("ERREUR : " if is_err else "") + out})
+    _notify_closed(notify, tb.closed_midcycle)
     mem.log("cycle", cycle_kind=kind, stop=stop, seconds=round(time.time() - t0), model=s.model, actions=tb.actions,
             summary=final_text, reasoning=notes[-2:])
     if tb.actions or kind == "reflect" or stop == "timeout" or stop.startswith("erreur"):

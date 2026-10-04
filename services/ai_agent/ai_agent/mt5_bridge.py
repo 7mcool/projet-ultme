@@ -63,18 +63,34 @@ def min_distance_refusal(entry, sl, spread, stops_dist):
     return ""
 
 
-def modify_refusal(side, new_sl, bid, ask, stops_dist, new_loss_usd, cap_usd):
-    """Règles d'un déplacement de stop : jamais retiré, toujours du bon côté du marché, et la perte au
-    nouveau stop ne dépasse jamais le plafond de risque."""
+def modify_refusal(side, new_sl, bid, ask, stops_dist, new_loss_usd, cap_usd, cur_loss_usd=None):
+    """Règles d'un déplacement de stop : jamais retiré, toujours du bon côté du marché, et un stop ÉLARGI
+    ne peut pas porter la perte possible au-delà du plafond (resserrer reste toujours permis)."""
     if new_sl is None or not math.isfinite(new_sl) or new_sl <= 0:
         return "impossible de retirer le stop (stop_loss doit être un prix > 0)"
     if side == "buy" and new_sl >= bid - stops_dist:
         return "le stop d'un achat doit rester sous le bid actuel"
     if side == "sell" and new_sl <= ask + stops_dist:
         return "le stop d'une vente doit rester au-dessus de l'ask actuel"
-    if new_loss_usd > cap_usd + 1e-9:
+    widened = cur_loss_usd is None or new_loss_usd > cur_loss_usd + 1e-9
+    if widened and new_loss_usd > cap_usd + 1e-9:
         return "nouveau stop refusé : la perte possible (%.2f $) dépasserait le plafond (%.2f $)" % (new_loss_usd, cap_usd)
     return ""
+
+
+def is_duplicate(existing, symbol, side, sl, entry, point):
+    """Même instrument, même sens, même stop (et même prix d'entrée pour un ordre en attente), à un
+    demi-point près — comparaison APRÈS arrondi aux digits du broker."""
+    tol = point / 2.0 if point > 0 else 1e-9
+    for x in existing:
+        if x.get("symbol") != symbol or x.get("side") != side:
+            continue
+        if abs(float(x.get("sl") or 0.0) - sl) > tol:
+            continue
+        if entry is not None and "price_open_pending" in x and abs(float(x["price_open_pending"]) - entry) > tol:
+            continue
+        return int(x["ticket"])
+    return None
 
 
 def check_levels(side, order_type, price_ref, entry, sl, tp):
@@ -322,6 +338,13 @@ def cmd_order(req):
         raise ValueError(err)
     if tp and abs(tp - entry) < stops_dist:
         raise ValueError("take_profit trop proche (distance minimale broker = %s)" % stops_dist)
+    magic = int(req["magic"])
+    mine = [_pos(p) for p in (mt5.positions_get(symbol=sym) or []) if int(p.magic) == magic]
+    mine += [dict(_ord(o), price_open_pending=float(o.price_open)) for o in (mt5.orders_get(symbol=sym) or [])
+             if int(o.magic) == magic]
+    dup = is_duplicate(mine, sym, side, sl, None if kind == "market" else entry, info.point)
+    if dup is not None:
+        raise ValueError("doublon : l'ordre/la position %s identique existe déjà" % dup)
     otype = mt5.ORDER_TYPE_BUY if side == "buy" else mt5.ORDER_TYPE_SELL
     loss = mt5.order_calc_profit(otype, sym, 1.0, entry, sl)
     if loss is None:
@@ -374,15 +397,23 @@ def cmd_modify(req):
     sl = req.get("stop_loss")
     tp = req.get("take_profit")
     new_sl = round(float(sl), digits) if sl is not None else float(p.sl)
-    if sl is not None or float(p.sl) > 0:
+    if sl is not None:                                   # modification du TP seul : aucune règle de stop à vérifier
         tick = mt5.symbol_info_tick(p.symbol)
         side = "buy" if int(p.type) == 0 else "sell"
         otype = mt5.ORDER_TYPE_BUY if side == "buy" else mt5.ORDER_TYPE_SELL
-        loss = mt5.order_calc_profit(otype, p.symbol, float(p.volume), float(p.price_open), new_sl) \
-            if new_sl and math.isfinite(new_sl) else None
-        new_loss = -loss if loss is not None and loss < 0 else 0.0
+
+        def loss_at(level):
+            if not level or not math.isfinite(level):
+                return None
+            v = mt5.order_calc_profit(otype, p.symbol, float(p.volume), float(p.price_open), level)
+            if v is None:
+                raise RuntimeError("order_calc_profit impossible : %s" % (mt5.last_error(),))
+            return -v if v < 0 else 0.0
+        new_loss = loss_at(new_sl) or 0.0
+        cur_loss = loss_at(float(p.sl)) if float(p.sl) > 0 else None
         cap = float(_account()["equity"]) * float(req["max_risk_pct"]) / 100.0
-        err = modify_refusal(side, new_sl, tick.bid, tick.ask, info.trade_stops_level * info.point, new_loss, cap)
+        err = modify_refusal(side, new_sl, tick.bid, tick.ask, info.trade_stops_level * info.point, new_loss, cap,
+                             cur_loss)
         if err:
             raise ValueError(err)
     new_tp = float(p.tp)

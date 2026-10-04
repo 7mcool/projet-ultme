@@ -33,23 +33,29 @@ def close_all_requested(s: Settings) -> bool:
         return False
 
 
-def roll_day(mem: Memory, equity: float) -> dict:
-    """Mémorise l'equity du début de jour UTC ; efface l'arrêt journalier de la veille."""
+def _floating(positions: list[dict]) -> float:
+    return sum(float(p.get("profit") or 0.0) + float(p.get("swap") or 0.0) for p in positions)
+
+
+def roll_day(mem: Memory, equity: float, positions: list[dict] | None = None) -> dict:
+    """Mémorise l'equity et le flottant de l'agent au début du jour UTC ; efface l'arrêt de la veille.
+    Le flottant de départ sert à ne compter que le P&L fait AUJOURD'HUI par les positions de la veille."""
     st = mem.state()
     today = utc_day()
     if st.get("day") != today:
-        st.update(day=today, day_start_equity=equity, new_orders_hour={}, halted_day=None, halted_reason=None)
+        st.update(day=today, day_start_equity=equity, day_start_floating=_floating(positions or []),
+                  new_orders_hour={}, halted_day=None, halted_reason=None)
         mem.save_state(st)
     return st
 
 
 def own_day_pnl(mem: Memory, positions: list[dict]) -> float:
-    """P&L du jour de l'agent seul : trades clôturés aujourd'hui + flottant de ses positions ouvertes."""
+    """P&L du jour de l'agent seul : clôturé aujourd'hui + flottant actuel − flottant au début du jour."""
     today = utc_day()
     closed = sum(float(t.get("pnl_usd") or 0.0) for t in mem.trades().values()
                  if t.get("status") == "closed" and str(t.get("closed_at", "")).startswith(today))
-    floating = sum(float(p.get("profit") or 0.0) + float(p.get("swap") or 0.0) for p in positions)
-    return closed + floating
+    start_floating = float(mem.state().get("day_start_floating") or 0.0)
+    return closed + _floating(positions) - start_floating
 
 
 def consec_losses_today(mem: Memory) -> int:
@@ -71,13 +77,11 @@ def entry_block(s: Settings, mem: Memory, acct: dict, hour_key: str) -> str:
     if not s.guards:
         return ""
     equity = float(acct["account"]["equity"])
-    st = roll_day(mem, equity)
+    positions, orders = acct.get("positions", []), acct.get("orders", [])
+    st = roll_day(mem, equity, positions)
     if st.get("halted_day") == utc_day() and st.get("halted_reason"):
         return f"{st['halted_reason']} (verrouillé jusqu'à demain)"
-    positions, orders = acct.get("positions", []), acct.get("orders", [])
     n_open = len(positions) + len(orders)
-    if n_open >= s.max_open:
-        return f"BLOCK_MAX_OPEN : {n_open} positions/ordres ouverts (max {s.max_open})"
     start = float(st.get("day_start_equity", equity))
     agent_equity = start + own_day_pnl(mem, positions)
     state = AcctState(equity=agent_equity, day_start_equity=start, consec_losses=consec_losses_today(mem),
@@ -88,7 +92,11 @@ def entry_block(s: Settings, mem: Memory, acct: dict, hour_key: str) -> str:
         st = mem.state()
         st.update(halted_day=utc_day(), halted_reason=reason)
         mem.save_state(st)
-    return reason
+    if reason:                                   # un arrêt prime sur le plafond de positions
+        return reason
+    if n_open >= s.max_open:
+        return f"BLOCK_MAX_OPEN : {n_open} positions/ordres ouverts (max {s.max_open})"
+    return ""
 
 
 def count_new_order(mem: Memory, hour_key: str) -> None:

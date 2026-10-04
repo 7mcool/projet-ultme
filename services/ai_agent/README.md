@@ -11,7 +11,7 @@ Instruments (les 16 d'OMNI par défaut, d'autres si elle veut), sens, style, typ
 stop et objectif, risque (dans le plafond), gestion (déplacer le stop, fermer), et **ne pas trader**.
 Elle connaît la méthode des cours (résumé dans son prompt) et dispose des outils des cours (biais HH/HL,
 BOS/CHoCH, FVG, order blocks, premium/discount — le même code que le cerveau OMNI), mais rien ne l'oblige à
-les suivre. Chaque jour à 21:40 UTC, elle fait son bilan et peut réécrire son `playbook`.
+les suivre. Chaque jour à 21:10 UTC (à la place du cycle horaire), elle fait son bilan et peut réécrire son `playbook`.
 
 ## Ce qu'elle ne peut PAS faire (vérifié par le code, pas par le prompt)
 - **Trader un autre compte que la démo 436506275**, ni un compte réel (`AI_AGENT_ALLOW_REAL=0`, décision
@@ -19,10 +19,13 @@ les suivre. Chaque jour à 21:40 UTC, elle fait son bilan et peut réécrire son
 - passer un ordre **sans stop**, ou risquer plus que `AI_AGENT_MAX_RISK_PCT` (1 %) — la taille est calculée
   par le pont depuis le risque et le stop ;
 - toucher aux positions de l'EA OMNI ou aux trades manuels (magic dédié 770077) ;
-- ignorer les **garde-fous de la charte** (−2 %/jour, +1 %/jour, 3 pertes, 2 positions max) tant que
-  l'utilisateur ne les coupe pas (`AI_AGENT_GUARDS=0`) ;
-- ignorer l'**arrêt d'urgence** : `touch /opt/ai-agent/STOP` (plus d'entrées) ou `CLOSE_ALL.txt=1` dans
-  Common/Files (elle ferme ses positions et annule ses ordres).
+- retirer un stop, ou l'élargir au-delà du plafond de risque (le resserrer reste toujours permis) ;
+- ignorer les **garde-fous de la charte** (−2 %/jour, +1 %/jour sur SON P&L du jour, verrouillés jusqu'au
+  lendemain ; 3 pertes ; 2 positions/ordres max) tant que l'utilisateur ne les coupe pas (`AI_AGENT_GUARDS=0`) ;
+- ignorer l'**arrêt d'urgence** : `touch /opt/ai-agent/STOP` (plus d'entrées, ses ordres en attente sont
+  annulés) ou `CLOSE_ALL.txt=1` dans Common/Files (elle ferme ses positions, annule ses ordres et ne
+  réfléchit plus tant que le fichier vaut 1) ;
+- doubler un ordre identique, ou laisser un ordre en attente vivre indéfiniment (expiration chez le broker).
 
 ## Honnêteté : ce qu'il faut attendre
 - Sur ce projet, **toutes les décisions d'entrée par IA mesurées ont fait comme le hasard** (AUC ≈ 0.50) et
@@ -52,7 +55,7 @@ activé que si `check` passe.** Premier cycle à la minute :10 suivante.
 | Résultats | `cat /opt/ai-agent/data/REPORT.md` |
 | Ce qu'elle pense / fait | `tail -f /var/log/omni-ai-agent.log` · `tail /opt/ai-agent/data/journal.jsonl` |
 | Sa stratégie, ses leçons | `/opt/ai-agent/data/playbook.md`, `lessons.md` |
-| Plus de nouvelles entrées | `touch /opt/ai-agent/STOP` (supprimer le fichier pour reprendre) |
+| Plus de nouvelles entrées | `touch /opt/ai-agent/STOP` (ses ordres en attente sont annulés ; supprimer le fichier pour reprendre) |
 | Arrêt complet | `rm /etc/cron.d/omni-ai-agent` |
 | Changer de modèle | `docker exec omni-ollama ollama pull <modèle>` puis `AI_AGENT_MODEL=` dans agent.env |
 
@@ -66,5 +69,6 @@ Telegram : chaque ordre, chaque trade clôturé, le bilan du jour et les erreurs
   sinon silencieusement le début) ; tolère les modèles sans mode « réflexion ».
 - `ai_agent/tools.py` — outils ; `memory.py` — journal, trades + résultats réels MT5, playbook, leçons ;
   `guards.py` — garde-fous (fonction `risk_guards.evaluate` du cerveau OMNI) ; `report.py` — rapport.
-- Cycles à :10 (après la résolution shadow de :07 qui utilise aussi l'API MT5), un seul à la fois (`flock`).
+- Cycles à :10 (après la résolution shadow de :07 qui utilise aussi l'API MT5), un seul à la fois (`flock`) ;
+  à 21:10 UTC le bilan remplace le cycle horaire pour ne jamais être sauté.
 - Tests hors-ligne : `python3 -m pytest -q tests` (faux MT5 + faux modèle).
