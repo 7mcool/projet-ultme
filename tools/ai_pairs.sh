@@ -11,7 +11,7 @@ export FRED_KEY DEEPSEEK_KEY AI_MODEL 2>/dev/null   # FIX : sans export, le pyth
 DATE=$(date -u +%Y-%m-%d)
 PAIR_MODEL="${AI_PAIRS_MODEL:-deepseek-chat}"
 CAL_CACHE="${CAL_CACHE_DIR:-/opt/mt5-monitor/cache}"
-AI_PAIRS_LIST="${AI_PAIRS_LIST:-EURUSD USDJPY GBPUSD USDCHF AUDUSD USDCAD NZDUSD XAUUSD BTCUSD ETHUSD}"
+AI_PAIRS_LIST="${AI_PAIRS_LIST:-EURUSD USDJPY GBPUSD USDCHF AUDUSD USDCAD NZDUSD XAUUSD BTCUSD ETHUSD USOIL UKOIL XNGUSD XPTUSD}"
 if command -v market_guard_filter_pairs >/dev/null 2>&1; then
   FILTERED_PAIRS="$(market_guard_filter_pairs $AI_PAIRS_LIST)"
   if [ -z "$FILTERED_PAIRS" ]; then
@@ -38,15 +38,16 @@ elif [ -s "$CAL_CACHE/ff_calendar_thisweek.json" ]; then
 else
   mv /tmp/aipairs.json.tmp /tmp/aipairs.json 2>/dev/null || true
 fi
-# ETAT DU COMPTE : l'IA VOIT desormais les trades (P&L, drawdown, serie recente)
+# ETAT DU COMPTE : lire le ledger OMNI ACTUEL, pas l'ancienne table forward_trades.
 PGC="${PG_CONTAINER:-trading-pg-db-1}"
 SESS=$(cat /opt/mt5-monitor/ai_session_start 2>/dev/null || echo '2000-01-01')   # ARDOISE PROPRE : l'IA ne compte que les trades depuis le top-up (ignore les vieilles pertes)
-STATE=$(docker exec "$PGC" psql -U trading -d trading -tA -c "SELECT 'net '||round(coalesce(sum(profit),0)::numeric,2)||' USD sur '||count(*)||' trades, '||count(*) FILTER(WHERE profit>0)||' gagnes' FROM forward_trades WHERE reason='CLOSE' AND ingest_at >= '$SESS';" 2>/dev/null)
-DDNOW=$(docker exec "$PGC" psql -U trading -d trading -tA -c "WITH c AS (SELECT id,sum(profit) OVER (ORDER BY id) eq FROM forward_trades WHERE reason='CLOSE' AND ingest_at >= '$SESS'), m AS (SELECT eq,max(eq) OVER (ORDER BY id) pk FROM c) SELECT coalesce(round(max(CASE WHEN pk>0 THEN (pk-eq)/(1000+pk)*100 ELSE 0 END),1),0) FROM m;" 2>/dev/null)
-RECENT=$(docker exec "$PGC" psql -U trading -d trading -tA -c "SELECT string_agg(CASE WHEN profit>0 THEN 'G' ELSE 'P' END,'') FROM (SELECT profit FROM forward_trades WHERE reason='CLOSE' AND ingest_at >= '$SESS' ORDER BY id DESC LIMIT 6) t;" 2>/dev/null)
+STATE=$(docker exec "$PGC" psql -U trading -d trading -tA -c "SELECT 'net '||round(coalesce(sum(profit),0)::numeric,2)||' USD sur '||count(*)||' trades, '||count(*) FILTER(WHERE result_r>0)||' gagnes' FROM omni_trades WHERE status='CLOSED' AND closed_at >= '$SESS';" 2>/dev/null)
+RECENT=$(docker exec "$PGC" psql -U trading -d trading -tA -c "SELECT string_agg(CASE WHEN result_r>0 THEN 'G' ELSE 'P' END,'') FROM (SELECT result_r FROM omni_trades WHERE status='CLOSED' AND result_r IS NOT NULL AND closed_at >= '$SESS' ORDER BY closed_at DESC LIMIT 6) t;" 2>/dev/null)
 [ -z "$STATE" ] && STATE="aucun trade ferme"
 CT=metatrader-5-umed-mt5-1
 CF="/config/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/Common/Files"
+ACCOUNT=$(docker exec "$CT" sh -c "cat '$CF/ACCT.txt' 2>/dev/null" 2>/dev/null | cut -c1-900)
+[ -z "$ACCOUNT" ] && ACCOUNT="etat compte indisponible"
 symbol_key() {
   printf '%s' "$1" | sed -E 's/^([A-Z0-9]+).*/\1/'
 }
@@ -66,7 +67,7 @@ SUMMARY=""
 for p in $AI_PAIRS_LIST; do
   key=$(symbol_key "$p")
   case "$key" in
-    XAU*|XAG*|BTC*|ETH*) c1=USD; c2=ZZZ;;
+    XAU*|XAG*|XPT*|BTC*|ETH*|USOIL*|UKOIL*|XNGUSD*) c1=USD; c2=ZZZ;;
     ??????) c1=${key:0:3}; c2=${key:3:3};;
     *) c1=USD; c2=ZZZ;;
   esac
@@ -88,30 +89,93 @@ try:
 except Exception: print("calendrier indispo")
 PY
 )
-  TCINFO=$(docker exec "$CT" bash -lc "f=\"$CF/AI_TC_${key}.txt\"; d=\"$CF/AI_TC_DETAIL_${key}.txt\"; if [ ! -f \"\$f\" ]; then echo 'MISSING|NA'; else age=\$(( \$(date +%s) - \$(stat -c %Y \"\$f\" 2>/dev/null || echo 0) )); v=\$(tr -d '\r\n ' < \"\$f\"); status=FRESH; [ \"\$age\" -gt 21600 ] && status=STALE; [ ! -f \"\$d\" ] && status=DETAIL_MISSING; if [ -f \"\$d\" ] && grep -qi 'freshness=old\|freshness=stale' \"\$d\"; then status=OLD_PUBLICATION; fi; echo \"\$status|\${v:-NA}\"; fi" 2>/dev/null)
+  TCINFO=$(docker exec "$CT" bash -lc "f=\"$CF/AI_TC_${key}.txt\"; d=\"$CF/AI_TC_DETAIL_${key}.txt\"; if [ ! -f \"\$f\" ]; then echo 'MISSING|NA'; else age=\$(( \$(date +%s) - \$(stat -c %Y \"\$f\" 2>/dev/null || echo 0) )); v=\$(tr -d '\r\n ' < \"\$f\"); status=FRESH; [ \"\$age\" -gt 21600 ] && status=STALE; [ ! -f \"\$d\" ] && status=DETAIL_MISSING; if [ -f \"\$d\" ] && grep -qi 'freshness=old\|freshness=stale' \"\$d\"; then status=OLD_PUBLICATION; fi; if [ -f \"\$d\" ] && grep -qi 'freshness=no_coverage\|score_action=NO_COVERAGE' \"\$d\"; then status=NO_COVERAGE; fi; echo \"\$status|\${v:-NA}\"; fi" 2>/dev/null)
   TCSTATUS=${TCINFO%%|*}; TCBIAS=${TCINFO#*|}
   [ -z "$TCSTATUS" ] && TCSTATUS="MISSING"
   [ -z "$TCBIAS" ] && TCBIAS="NA"
   TCDETAIL=$(docker exec "$CT" bash -lc "d=\"$CF/AI_TC_DETAIL_${key}.txt\"; [ -f \"\$d\" ] && tr '|' '\n' < \"\$d\" | grep -E '^(score_action|score_confidence|score_reason|rr|assessment|trend)=' | tr '\n' '; ' || true" 2>/dev/null)
   [ -z "$TCDETAIL" ] && TCDETAIL="detail indisponible"
-  SYS="Tu es un gestionnaire de RISQUE par paire pour un EA mecanique. Tu ne predis jamais la direction et tu ne crees jamais un signal. Tu ajustes uniquement la TAILLE du lot via un facteur. Reponds EXACTEMENT 'nombre|raison'. nombre est entre 0.3 et 1.3. Tu peux monter au-dessus de 1.0 seulement si toutes les conditions sont presentes: aucune news HIGH proche, stress FRED calme, compte stable ou gagnant, drawdown faible, et Trading Central non contradictoire ou neutre. Si une donnee externe est absente, perimee, contradictoire, ou si le compte est en perte/serie de pertes, reduis ou reste a 1.0. Le biais Trading Central est un contexte de risque, pas une autorisation de trade. raison=phrase courte en francais citant le facteur dominant."
-  USR="Paire $key (devises $c1 et $c2), $DATE. Annonces HIGH imminentes: $HIGH. Stress marche (FRED): $FREDCTX. Trading Central: statut $TCSTATUS, biais lu par l'EA [-1 baissier, +1 haussier, NA absent]: $TCBIAS. Detail scoring TC: $TCDETAIL. ETAT DU COMPTE: $STATE, drawdown $DDNOW%, 6 derniers trades (recent->ancien): $RECENT (G=gain,P=perte). Donne le facteur de taille [0.3-1.3] et la raison."
-  BODY=$(python3 -c "import json,sys; print(json.dumps({'model':sys.argv[3],'temperature':0,'max_tokens':360,'messages':[{'role':'system','content':sys.argv[1]},{'role':'user','content':sys.argv[2]}]}))" "$SYS" "$USR" "$PAIR_MODEL")
+  TVINFO=$(docker exec "$CT" bash -lc "f=\"$CF/AI_TV_${key}.txt\"; if [ ! -f \"\$f\" ]; then echo 'MISSING|NA'; else age=\$(( \$(date +%s) - \$(stat -c %Y \"\$f\" 2>/dev/null || echo 0) )); v=\$(tr -d '\r\n ' < \"\$f\"); status=FRESH; [ \"\$age\" -gt 21600 ] && status=STALE; echo \"\$status|\${v:-NA}\"; fi" 2>/dev/null)
+  TVSTATUS=${TVINFO%%|*}; TVBIAS=${TVINFO#*|}
+  [ -z "$TVSTATUS" ] && TVSTATUS="MISSING"
+  [ -z "$TVBIAS" ] && TVBIAS="NA"
+  EVIDENCE=$(docker exec "$PGC" psql -U trading -d trading -tA -c "SELECT 'shadow resolu paire: n='||count(*)||', gains='||count(*) FILTER(WHERE result_r>0)||', R moyen='||coalesce(round(avg(result_r)::numeric,3)::text,'NA')||', PF='||coalesce(round((sum(result_r) FILTER(WHERE result_r>0)/nullif(abs(sum(result_r) FILTER(WHERE result_r<0)),0))::numeric,3)::text,'NA') FROM omni_setups WHERE symbol='${key}m' AND result_r IS NOT NULL AND coalesce(resolved_at,updated_at)>=now()-interval '90 days';" 2>/dev/null)
+  [ -z "$EVIDENCE" ] && EVIDENCE="historique shadow indisponible"
+  SYS="Tu es l'analyste contextuel SHADOW d'un EA mecanique. Tu ne passes jamais d'ordre et tu ne remplaces pas le signal technique OMNI. Tu dois exploiter toutes les preuves fournies sans inventer les donnees manquantes. Reponds uniquement avec un objet JSON valide contenant: risk_factor (0.3 a 1.3), directional_bias (-1 a 1, observation seulement), market_regime (TREND_UP,TREND_DOWN,RANGE,HIGH_VOL,LOW_LIQUIDITY,UNCERTAIN), pair_priority (0 a 100), confidence (0 a 100, confiance dans l'analyse et non probabilite de gain), data_quality (COMPLETE,PARTIAL,INSUFFICIENT), action (FAVOR,NEUTRAL,REDUCE,AVOID,WAIT), thesis, opposite_case, invalidation, monitor_next, history_assessment. risk_factor peut depasser 1.0 uniquement si aucune news HIGH n'est proche, FRED est calme, le compte est stable, le drawdown est faible, les donnees sont fraiches et TC n'est pas contradictoire. Une source absente ou perimee interdit seulement l'amplification; elle n'interdit pas l'analyse ni une reduction. Le biais et la priorite sont faits pour etre mesures en shadow, jamais pour ouvrir seuls un trade. Explique les limites d'un petit echantillon."
+  USR="Paire $key (devises $c1 et $c2), $DATE. Annonces HIGH imminentes: $HIGH. Stress marche (FRED): $FREDCTX. Trading Central: statut $TCSTATUS, biais [-1 baissier,+1 haussier,NA absent]: $TCBIAS. Detail TC: $TCDETAIL. TradingView H1: statut $TVSTATUS, note [-1 vente,+1 achat,NA absent]: $TVBIAS. RESULTATS MESURES: $EVIDENCE. TRADES REELS OMNI: $STATE; 6 derniers (recent vers ancien): $RECENT. ETAT LIVE DU COMPTE: $ACCOUNT. Produis l'analyse JSON demandee, concise, en francais."
+  BODY=$(python3 -c "import json,sys; print(json.dumps({'model':sys.argv[3],'temperature':0,'max_tokens':750,'messages':[{'role':'system','content':sys.argv[1]},{'role':'user','content':sys.argv[2]}]}))" "$SYS" "$USR" "$PAIR_MODEL")
   RESP=$(curl -s --max-time 120 https://api.deepseek.com/chat/completions -H "Authorization: Bearer $DEEPSEEK_KEY" -H "Content-Type: application/json" -d "$BODY" 2>/dev/null)
-  CONTENT=$(echo "$RESP" | python3 -c "import json,sys
-try: print(json.load(sys.stdin)['choices'][0]['message']['content'])
-except Exception: print('')" 2>/dev/null)
-  MULT=$(printf '%s' "$CONTENT" | grep -oE '0?\.[0-9]+|1\.[0-9]+' | awk '{v=$1+0; if(v>=0.3&&v<=1.3) last=v} END{if(last!="")print last}')
-  RAISON=$(printf '%s' "$CONTENT" | tr '\n' ' ' | grep -oE '[^|]+$' | sed 's/^ *//' | cut -c1-120)
-  [ -z "$MULT" ] && { MULT=1.0; RAISON="${RAISON:-IA indispo}"; }
-  MULT=$(python3 -c "v=float('$MULT'); print('%.2f'%(0.3 if v<0.3 else (1.3 if v>1.3 else v)))" 2>/dev/null || echo 1.0)
-  if { [ "$TCSTATUS" != "FRESH" ] || printf '%s\n%s' "$HIGH" "$FREDCTX" | grep -Eqi 'indispo|indisponible|\\?'; } && python3 -c "import sys; sys.exit(0 if float('$MULT')>1.0 else 1)" 2>/dev/null; then
+  CONTEXT=$(printf '%s' "$RESP" | python3 -c '
+import datetime as dt, json, re, sys
+symbol = sys.argv[1]
+def clip(value, lo, hi, default):
+    try: return max(lo, min(hi, float(value)))
+    except (TypeError, ValueError): return default
+def text(value, limit=360):
+    return " ".join(str(value or "").split())[:limit]
+raw = {}
+status = "ERROR"
+try:
+    envelope = json.load(sys.stdin)
+    content = envelope["choices"][0]["message"]["content"].strip()
+    content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.I)
+    start, end = content.find("{"), content.rfind("}")
+    raw = json.loads(content[start:end + 1])
+    status = "OK"
+except Exception:
+    raw = {}
+regime = str(raw.get("market_regime") or "UNCERTAIN").upper()
+if regime not in {"TREND_UP","TREND_DOWN","RANGE","HIGH_VOL","LOW_LIQUIDITY","UNCERTAIN"}:
+    regime = "UNCERTAIN"
+action = str(raw.get("action") or "WAIT").upper()
+if action not in {"FAVOR","NEUTRAL","REDUCE","AVOID","WAIT"}:
+    action = "WAIT"
+quality = str(raw.get("data_quality") or "INSUFFICIENT").upper()
+if quality not in {"COMPLETE","PARTIAL","INSUFFICIENT"}:
+    quality = "INSUFFICIENT"
+out = {
+    "schema": 1,
+    "asof": dt.datetime.now(dt.timezone.utc).isoformat(),
+    "symbol": symbol,
+    "analysis_status": status,
+    "risk_factor_proposed": clip(raw.get("risk_factor"), 0.3, 1.3, 1.0),
+    "directional_bias_shadow": clip(raw.get("directional_bias"), -1.0, 1.0, 0.0),
+    "market_regime": regime,
+    "pair_priority_shadow": round(clip(raw.get("pair_priority"), 0, 100, 0)),
+    "confidence_shadow": round(clip(raw.get("confidence"), 0, 100, 0)),
+    "data_quality": quality,
+    "action_shadow": action,
+    "thesis": text(raw.get("thesis") or "Analyse IA indisponible"),
+    "opposite_case": text(raw.get("opposite_case")),
+    "invalidation": text(raw.get("invalidation")),
+    "monitor_next": text(raw.get("monitor_next")),
+    "history_assessment": text(raw.get("history_assessment")),
+}
+print(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
+' "$key")
+  MULT=$(python3 -c "import json,sys; print('%.2f'%json.loads(sys.argv[1])['risk_factor_proposed'])" "$CONTEXT" 2>/dev/null || echo 1.00)
+  RAISON=$(python3 -c "import json,sys; print(json.loads(sys.argv[1]).get('thesis') or 'Analyse IA indisponible')" "$CONTEXT" 2>/dev/null | cut -c1-300)
+  DATA_GUARD=""
+  [ "$TCSTATUS" != "FRESH" ] && DATA_GUARD="TC_${TCSTATUS}"
+  [ "$TVSTATUS" != "FRESH" ] && DATA_GUARD="${DATA_GUARD:+$DATA_GUARD,}TV_${TVSTATUS}"
+  if printf '%s\n%s' "$HIGH" "$FREDCTX" | grep -Eqi 'indispo|indisponible|\\?'; then
+    DATA_GUARD="${DATA_GUARD:+$DATA_GUARD,}EXTERNAL_DATA_MISSING"
+  fi
+  if [ -n "$DATA_GUARD" ] && python3 -c "import sys; sys.exit(0 if float('$MULT')>1.0 else 1)" 2>/dev/null; then
     MULT=1.00
-    RAISON="plafonne a 1.0: donnee externe absente/perimee"
   fi
   [ -z "$RAISON" ] && RAISON="contexte calme"
+  CONTEXT=$(python3 -c '
+import json,sys
+d=json.loads(sys.argv[1]); effective=float(sys.argv[2]); guard=sys.argv[3]
+d["risk_factor_effective"]=effective
+d["amplification_applied"]=bool(effective>1.0 and not guard)
+d["risk_guard"]=guard or "NONE"
+print(json.dumps(d,ensure_ascii=False,separators=(",",":")))
+' "$CONTEXT" "$MULT" "$DATA_GUARD")
   SAFE_RAISON=$(printf '%s' "$RAISON" | tr -d "'\r\n")
-  docker exec "$CT" bash -lc "tmp=\"$CF/AI_RISK_${key}.txt.tmp\"; printf '%s\n' '$MULT' > \"\$tmp\" && mv \"\$tmp\" \"$CF/AI_RISK_${key}.txt\"; tmp=\"$CF/AIWHY_${key}.txt.tmp\"; printf '%s\n' '$SAFE_RAISON' > \"\$tmp\" && mv \"\$tmp\" \"$CF/AIWHY_${key}.txt\"" 2>/dev/null
+  CONTEXT_B64=$(printf '%s' "$CONTEXT" | base64 -w0)
+  docker exec "$CT" bash -lc "tmp=\"$CF/AI_RISK_${key}.txt.tmp\"; printf '%s\n' '$MULT' > \"\$tmp\" && mv \"\$tmp\" \"$CF/AI_RISK_${key}.txt\"; tmp=\"$CF/AIWHY_${key}.txt.tmp\"; printf '%s\n' '$SAFE_RAISON' > \"\$tmp\" && mv \"\$tmp\" \"$CF/AIWHY_${key}.txt\"; tmp=\"$CF/AI_CONTEXT_${key}.json.tmp\"; printf '%s' '$CONTEXT_B64' | base64 -d > \"\$tmp\" && mv \"\$tmp\" \"$CF/AI_CONTEXT_${key}.json\"" 2>/dev/null
   ic=$([ "$MULT" = "0.4" ] && echo 🔴 || ([ "$MULT" = "1.3" ] && echo 🟢 || ([ "$MULT" = "0.7" ] && echo 🟡 || echo ⚪)))
   SUMMARY="$SUMMARY
 $ic <b>$key</b> ×$MULT — ${RAISON}"

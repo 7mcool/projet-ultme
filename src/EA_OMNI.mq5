@@ -173,6 +173,7 @@ input group "─── ZONE-BASED (méthode des cours, piloté par le cerveau Py
 input bool            UseZoneFeed            = true;      // 2026-07-18 : true = stratégie zone-based (cerveau omni-strategy via POI_<SYM>.txt) ; l'ancien CHoCH-sur-clôture est bypassé. Exporte BARS/ACCT, pose des ordres LIMITE aux zones armées (SL distal, TP 1R). PRISE D'ORDRE contrôlée par le fichier Common ZONE_LIVE.txt (="1" => démo live ; absent => DRY-RUN, aucun ordre). DiagnosticOnly=true force aussi le dry-run.
 input double          ZoneRiskPercentMax     = 1.0;       // plafond DUR propre au moteur zone, appliqué APRES le multiplicateur IA défensif
 input double          ZoneMaxDailyLossPct    = 2.0;       // perte zone réalisée + flottante du jour : annule les pending et bloque les nouvelles entrées
+input double          ZoneMaxCommittedRiskPctV2 = 7.0;    // plafond DUR demandé le 24/07 : risque SL total positions + pending et budget journalier engagé. Nom neuf = appliqué aux charts existants.
 input double          ZoneMaxDrawdownPct     = 12.0;      // drawdown compte depuis le pic réel : ferme les positions zone et bloque les entrées
 input double          ZoneMaxAggregateRiskPct = 10.0;     // risque SL total (decision utilisateur 19/07 : 10%, a REDUIRE progressivement) ; 0 = aucune nouvelle exposition
 input bool            ZoneIncludeAllAccountExposure = true; // compte aussi positions/ordres legacy ; sans SL = blocage

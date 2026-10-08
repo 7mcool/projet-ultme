@@ -7,7 +7,7 @@
 #
 # 2026-07-20, choix utilisateur « TC chaque heure » :
 #   - seuil de rattrapage    2 h -> 1 h  ($FreshHours)
-#   - verification            10 min (inchangee : c'est aussi le tour de garde du drapeau)
+#   - verification             2 min (le bouton Telegram ne doit pas sembler inactif)
 #   - anti-doublon du fetch   2 h -> 50 min (tools\tc_fetch_task.cmd, aligne pour ne jamais
 #     bloquer un rattrapage horaire : 50 < 60)
 #   - week-end : regles existantes conservees (samedi entier + dimanche avant 21 h = pas de
@@ -16,7 +16,7 @@
 # CONTRAT PARTAGE K3 — DRAPEAU DE RAFRAICHISSEMENT :
 #   Le bot Telegram ecrit <mt5_cmd_dir>/TC_REFRESH.flag (dossier tg_bridge, sa seule zone rw)
 #   contenant l'epoch de la demande ; sources_watch.sh le pose aussi quand TC est perime.
-#   A CHAQUE TOUR (10 min), ce veilleur lit le drapeau via ssh + docker exec (meme chemin que
+#   A CHAQUE TOUR (2 min), ce veilleur lit le drapeau via ssh + docker exec (meme chemin que
 #   tc_fetch_pw.py pour ecrire) : s'il est plus recent que le dernier succes -> fetch immediat,
 #   puis SUPPRESSION du drapeau.
 #
@@ -39,7 +39,7 @@ $log = Join-Path $root 'logs\tc_watchdog.log'
 $FreshHours = 1                      # 2026-07-20 : TC chaque heure
 $WeekendCryptoFreshHours = 4
 $WeekendCryptoEnabled = $true
-$CheckSeconds = 600                  # tour de garde : fraicheur + drapeau K3
+$CheckSeconds = 120                  # tour de garde : fraicheur + drapeau K3
 
 # --- Drapeau K3 cote VPS ---
 $VpsHost = if ($env:TC_VPS_SSH) { $env:TC_VPS_SSH } else { 'vps-mt5' }
@@ -48,9 +48,13 @@ $Common = '/config/.wine/drive_c/users/abc/AppData/Roaming/MetaQuotes/Terminal/C
 $FlagPath = "$Common/tg_bridge/TC_REFRESH.flag"
 $FlagEnabled = $true
 
-function Invoke-TcFetch([string]$why) {
+function Invoke-TcFetch([string]$why, [bool]$force = $false) {
     Add-Content $log "[$(Get-Date -Format s)] $why -> fetch"
-    & cmd.exe /c "`"$root\tools\tc_fetch_task.cmd`""
+    if ($force) {
+        & cmd.exe /c "`"$root\tools\tc_fetch_task.cmd`" force"
+    } else {
+        & cmd.exe /c "`"$root\tools\tc_fetch_task.cmd`""
+    }
     $rc = $LASTEXITCODE
     Add-Content $log "[$(Get-Date -Format s)] fetch rc=$rc"
     return $rc
@@ -92,7 +96,7 @@ while ($true) {
     if ($null -ne $flagEpoch) {
         $flagTime = [System.DateTimeOffset]::FromUnixTimeSeconds([long]$flagEpoch).LocalDateTime
         if (($null -eq $markerTime) -or ($flagTime -gt $markerTime)) {
-            Invoke-TcFetch "demande de rafraichissement recue (drapeau du $($flagTime.ToString('s')))" | Out-Null
+            Invoke-TcFetch "demande de rafraichissement recue (drapeau du $($flagTime.ToString('s')))" $true | Out-Null
             Remove-TcRefreshFlag
             $markerTime = if (Test-Path $marker) { (Get-Item $marker).LastWriteTime } else { $null }
         } else {

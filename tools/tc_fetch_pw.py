@@ -38,6 +38,10 @@ DEFAULT_PAIRS = {"XAU/USD":"XAUUSD","EUR/USD":"EURUSD","USD/JPY":"USDJPY","GBP/U
                  # place. Route "recognia" comme les indices : TC publie une vue niveaux pour le
                  # brut, sans R/R -> bareme plafonne (jamais GOOD/STRONG sans R/R).
                  "Crude Oil":{"symbol":"USOIL","route":"recognia","ric":".CLc1","asset_class":"COMMODITY"},
+                 # Couverture TC confirmee par technical_views_coverage (23/07) :
+                 # Brent ICE = 0#LCO:, gaz naturel NYMEX = 0#NG:.
+                 "Brent (ICE)":{"symbol":"UKOIL","route":"recognia","ric":"0#LCO:","asset_class":"COMMODITY"},
+                 "Natural Gas (NYMEX)":{"symbol":"XNGUSD","route":"recognia","ric":"0#NG:","asset_class":"COMMODITY"},
                  # CRYPTO (14/07) : le stream fibi n'existe PAS pour la crypto (5 formats d'id
                  # testes = 404 ; verdict sonde tc_probe_btc : la vue est rendue SERVEUR par
                  # site.recognia.com/exness/serve.shtml?symbol=<ric>) -> route "recognia" :
@@ -60,7 +64,10 @@ DEFAULT_PAIRS = {"XAU/USD":"XAUUSD","EUR/USD":"EURUSD","USD/JPY":"USDJPY","GBP/U
                  "FTSE 100":{"symbol":"UK100","route":"recognia","ric":".FTSE","asset_class":"INDEX"},
                  "Euro Stoxx 50":{"symbol":"STOXX50","route":"recognia","ric":".STOXX50E","asset_class":"INDEX"},
                  "Hang Seng":{"symbol":"HK50","route":"recognia","ric":".HSI","asset_class":"INDEX"},
-                 "Platinum":{"symbol":"XPTUSD","route":"recognia","ric":".XPT","asset_class":"COMMODITY"}}
+                 # Platinum est absent de la couverture TC capturee le 23/07. Ne plus interroger
+                 # l'identifiant invente .XPT : publier un etat neutre explicite et mesurable.
+                 "Platinum":{"symbol":"XPTUSD","route":"none","asset_class":"COMMODITY",
+                             "reason":"instrument_absent_tc_coverage"}}
 
 def load_pairs():
     raw=os.environ.get("TC_PAIRS","").strip()
@@ -99,6 +106,34 @@ def push_file(name, content):
 
 def push(sym, val):
     return push_file(f"AI_TC_{symbol_key(sym)}.txt", f"{val:.3f}")
+
+def push_no_coverage(tc_pair, sym, reason="instrument_absent_tc_coverage"):
+    """Publie un etat TC neutre, valide et explicite pour un instrument non couvert."""
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    fields = {
+        "asof": now,
+        "published": "",
+        "published_age_h": "",
+        "freshness": "no_coverage",
+        "tc_pair": tc_pair,
+        "symbol": sym,
+        "symbol_key": symbol_key(sym),
+        "bias": "0.000",
+        "score_model": "no_coverage",
+        "score_action": "NO_COVERAGE",
+        "score_confidence": "0",
+        "score_reason": clean_text(reason, 80),
+        "trend": "",
+        "horizon": "",
+        "rr": "",
+        "assessment": "no_coverage",
+        "source": "tc_fetch_pw",
+        "tc_coverage": "none",
+    }
+    detail = "|".join(f"{k}={v}" for k, v in fields.items())
+    return push(sym, 0.0) and push_file(
+        f"AI_TC_DETAIL_{symbol_key(sym)}.txt", detail
+    )
 
 def dump_raw_events(pair, ev):
     """ADDITIF : append des payloads SSE bruts par paire dans logs/tc_raw.jsonl
@@ -296,7 +331,7 @@ def _recognia_frame(pg):
         if "site.recognia.com" in fr.url: return fr
     return None
 
-def fetch_recognia(pg, sid, pairs, n_ref, failures):
+def fetch_recognia(pg, sid, pairs, n_ref, failures, no_coverage):
     """Route widget : NAVIGATION DANS L'IFRAME Recognia (JS execute -> l'heure de publication
     est rendue, contrairement au GET statique qui sort STALE) + parse + push.
     Bareme prudent (widget = niveaux sans R/R ni entree) : bias 0.50 WEAK
@@ -339,10 +374,9 @@ def fetch_recognia(pg, sid, pairs, n_ref, failures):
         # trace claire écrite pour que l'aval sache que c'est « non couvert », pas « en panne ».
         if html and re.search(r"[Nn]o analysis is available|[Aa]ucune analyse (n'est )?disponible", html):
             print(f"{sym}: pas de couverture Trading Central (normal pour cet instrument) — saut sans erreur")
-            try:
-                push_file(f"AI_TC_{sym}.txt", "TCbias=0.00|TCassess=NO_COVERAGE|TCreason=pas de couverture TC pour cet instrument")
-            except Exception:
-                pass
+            push_no_coverage(tcp, sym, "no_analysis_available_for_instrument")
+            no_coverage.append(sym)
+            n_ref[0] += 1
             continue
         if v is None:
             print(f"{sym}: vue illisible/incoherente -> saut")
@@ -418,6 +452,29 @@ def main():
         if not cap["hdrs"] and not cap["token"]:
             print("[tc_fetch] AUCUN appel fibi ni token TC capté -> la page Vues techniques ne s'est pas chargée connectée.")
             print("           Relance tc_login.py, connecte-toi, passe le switch de domaine, puis relance avec TC_HEADLESS=0 si besoin.")
+            # La couverture statique ne dépend pas de la session. Publier cet état même en panne
+            # d'authentification empêche de confondre "TC ne couvre pas ce marché" avec TC_STALE.
+            no_coverage = []
+            for tcp, raw in PAIRS.items():
+                if not isinstance(raw, dict) or raw.get("route") != "none":
+                    continue
+                sym = str(raw.get("symbol") or tcp.replace("/", ""))
+                reason = str(raw.get("reason") or "instrument_absent_tc_coverage")
+                if push_no_coverage(tcp, sym, reason):
+                    no_coverage.append(sym)
+                    print(f"{sym}: NO_COVERAGE ({reason}) [VPS]")
+            failed = [
+                pair_spec(tcp, raw)[0]
+                for tcp, raw in PAIRS.items()
+                if not isinstance(raw, dict) or raw.get("route") != "none"
+            ]
+            status = (
+                f"asof={dt.datetime.now(dt.timezone.utc).isoformat()}|ok={len(no_coverage)}"
+                f"|expected={len(PAIRS)}|complete=0|failed={','.join(sorted(set(failed)))}"
+                f"|no_coverage={','.join(sorted(set(no_coverage)))}"
+                f"|max_published_h={MAX_PUBLISHED_HOURS:g}|source=tc_fetch_pw|auth=missing"
+            )
+            push_file("TC_FETCH_STATUS.txt", status)
             # 2026-07-14 : sortir en ECHEC (avant : return -> exit 0 -> tc_fetch_task.cmd ecrivait
             # le marker de succes sur un fetch VIDE et le veilleur croyait TC frais pendant 2h).
             ctx.close(); sys.exit(2)
@@ -430,10 +487,14 @@ def main():
             hdrs.update({"accept":"text/event-stream","authorization":"Bearer "+cap["token"],"origin":"https://site.recognia.com","referer":"https://site.recognia.com/"})
         n=0
         failures=[]
+        no_coverage=[]
         recognia_pairs=[(tcp,raw) for tcp,raw in PAIRS.items()
                         if isinstance(raw,dict) and raw.get("route")=="recognia"]
+        no_coverage_pairs=[(tcp,raw) for tcp,raw in PAIRS.items()
+                           if isinstance(raw,dict) and raw.get("route")=="none"]
         for tcp, raw in PAIRS.items():
-            if isinstance(raw,dict) and raw.get("route")=="recognia": continue   # route crypto apres la boucle fibi
+            if isinstance(raw,dict) and raw.get("route") in ("recognia","none"):
+                continue
             sym, tc_id = pair_spec(tcp, raw)
             # 2026-07-14 : essais multiples d'id (cle id_alt) — TC ne documente pas le format
             # des ids hors FOREX ; on tente les variantes jusqu'au premier 200 (cout : 1 GET/404).
@@ -495,14 +556,23 @@ def main():
             old_txt=" OLD->neutral" if old else ""
             print(f"{sym}: {tr or 'n/a':8} pivot(SL)={intr.get('pivot')} RR={rrv}({assess}) horizon={j.get('horizon')}{age_txt}{old_txt} -> bias={bias:+.3f} action={score.get('action')} conf={score.get('confidence')} {'[VPS]' if ok and ok_detail else ''}")
             n+=1
+        for tcp, raw in no_coverage_pairs:
+            sym = str(raw.get("symbol") or tcp.replace("/", ""))
+            reason = str(raw.get("reason") or "instrument_absent_tc_coverage")
+            ok = push_no_coverage(tcp, sym, reason)
+            print(f"{sym}: NO_COVERAGE ({reason}){' [VPS]' if ok else ''}")
+            no_coverage.append(sym)
+            n += 1
         if recognia_pairs:
             n_ref=[n]
-            fetch_recognia(pg, cap.get("rec_sid"), recognia_pairs, n_ref, failures)
+            fetch_recognia(pg, cap.get("rec_sid"), recognia_pairs, n_ref, failures, no_coverage)
             n=n_ref[0]
         failures=sorted(set(failures))
+        no_coverage=sorted(set(no_coverage))
         status=(
             f"asof={dt.datetime.now(dt.timezone.utc).isoformat()}|ok={n}|expected={len(PAIRS)}"
             f"|complete={1 if n==len(PAIRS) else 0}|failed={','.join(failures)}"
+            f"|no_coverage={','.join(no_coverage)}"
             f"|max_published_h={MAX_PUBLISHED_HOURS:g}|source=tc_fetch_pw"
         )
         try:

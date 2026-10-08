@@ -1,3 +1,16 @@
+# PROJET_ULTME
+
+> **Direction actuelle (2026-10-03)** : le moteur actif est
+> [`services/ai-trading-lab`](services/ai-trading-lab/README.md), une IA cognitive
+> locale a appels d'outils. Le modele observe MT5 et les graphiques, recherche sur
+> Internet, invente et teste ses propres hypotheses, consulte des agents
+> specialises et conserve des lecons durables. Le code ne choisit plus une
+> strategie predefinie; il fournit les outils et les limites de risque. Le mode
+> par defaut est `research`, sans ordre. Les sections ci-dessous documentent
+> l'ancien laboratoire EA et sont conservees comme historique experimental.
+
+## Ancien laboratoire EA
+
 # MT5_AI_TRADING_V1 — Laboratoire de recherche de stratégies MT5
 
 Point d'entrée du projet. Objectif : trouver/construire une base EA rentable et **robuste** en backtest,

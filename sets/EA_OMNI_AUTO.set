@@ -70,6 +70,7 @@ AllowDemoOnly=true
 UseZoneFeed=true
 ZoneRiskPercentMax=1.0
 ZoneMaxDailyLossPct=2.0
+ZoneMaxCommittedRiskPctV2=7.0
 ZoneMaxDrawdownPct=12.0
 ZoneMaxAggregateRiskPct=10.0
 ZoneIncludeAllAccountExposure=true

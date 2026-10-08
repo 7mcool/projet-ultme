@@ -48,9 +48,9 @@ bool ZX_MasterActive()
 
 bool ZX_OwnsExecution(string sym)
 {
-   if(ZX_IsMasterChart()) return ZX_MasterCovers(sym);
-   if(ZX_MasterActive() && ZX_MasterCovers(sym)) return false;
-   return (sym==g_symbol);
+   // Un seul écrivain pour les ordres et le journal. Si le maître est absent, on s'arrête
+   // proprement au lieu de laisser plusieurs charts prendre la main en même temps.
+   return ZX_IsMasterChart() && ZX_MasterCovers(sym);
 }
 
 // ================= OMNI_v2 : garde-fous ZONE-ONLY (indépendants du legacy) =================
@@ -224,7 +224,7 @@ string ZX_ExtraSymbols()
    // Noms Exness CONFIRMÉS par le broker (BARS exportés) : UK100m/STOXX50m/XPTUSDm/USDCNHm/HK50m/
    // EURGBPm/EURJPYm, puis DE30m (Allemagne/DAX) + FR40m (France) confirmés par l'utilisateur.
    // (GER40m/FRA40m/CN50m testés puis retirés : Exness ne les cote pas ; la Chine n'existe pas ici.)
-   return "EURUSDm,GBPUSDm,USDJPYm,AUDUSDm,NZDUSDm,USDCADm,USDCHFm,USOILm,"
+   return "EURUSDm,GBPUSDm,USDJPYm,AUDUSDm,NZDUSDm,USDCADm,USDCHFm,USOILm,UKOILm,XNGUSDm,"
           "XAUUSDm,XAGUSDm,BTCUSDm,ETHUSDm,USTECm,US500m,JP225m,AUS200m,"
           "UK100m,STOXX50m,XPTUSDm,USDCNHm,HK50m,EURGBPm,EURJPYm,DE30m,FR40m,"
           "DXY";
@@ -353,10 +353,16 @@ void ZX_ExportAcct()
    }
    bool acctUnbounded=false;
    double acctRisk=ZX_AccountExposureRiskPct(acctUnbounded);
-   FileWriteString(h,StringFormat("equity=%.2f|balance=%.2f|day_loss_pct=%.2f|day_profit_pct=%.2f|positions=%d|orders=%d|streak=%d|zday_loss=%.2f|zday_profit=%.2f|zstreak=%d|zpos=%d|zpending=%d|zrisk=%.4f|acct_risk=%.4f|acct_unbounded=%d|zdd=%.2f",
+   bool dayUnbounded=false;
+   double dayCommitted=ZX_ZoneCommittedDayLossPct(dayUnbounded);
+   FileWriteString(h,StringFormat("equity=%.2f|balance=%.2f|day_loss_pct=%.2f|day_profit_pct=%.2f|positions=%d|orders=%d|streak=%d|zday_loss=%.2f|zday_profit=%.2f|zstreak=%d|zpos=%d|zpending=%d|zrisk=%.4f|zfilled_risk=%.4f|zpending_risk=%.4f|zcommitted=%.4f|zday_committed=%.4f|acct_risk=%.4f|acct_filled_risk=%.4f|acct_pending_risk=%.4f|acct_committed=%.4f|acct_unbounded=%d|zdd=%.2f|day_loss_cap=%.4f|day_committed_cap=%.4f|risk_cap=%.4f",
       eq,bal,GetDailyLossPercent(),GetDailyProfitPercent(),PositionsTotal(),OrdersTotal(),g_closedStreak,
       ZX_ZoneDayLossPct(),ZX_ZoneDayProfitPct(),ZX_ZoneLossStreak(),zpos,zpending,
-      ZX_ZoneExposureRiskPct(),acctRisk,acctUnbounded?1:0,ZX_AccountDrawdownPct()));
+      ZX_ZoneExposureRiskPct(),ZX_ZoneFilledRiskPct(),ZX_ZonePendingRiskPct(),ZX_ZoneExposureRiskPct(),
+      dayCommitted,acctRisk,ZX_AccountFilledRiskPct(),ZX_AccountPendingRiskPct(),acctRisk,
+      (acctUnbounded || dayUnbounded)?1:0,ZX_AccountDrawdownPct(),
+      ZoneMaxDailyLossPct,ZoneMaxCommittedRiskPctV2,
+      MathMin(ZoneMaxAggregateRiskPct,ZoneMaxCommittedRiskPctV2)));
    FileClose(h);
 }
 
@@ -759,29 +765,66 @@ double ZX_FlatLotSym(string sym,int dir,double entry,double sl,double finalRiskP
    return lot;
 }
 
-double ZX_ZoneExposureRiskPct()
+bool ZX_IsPendingType(long typ)
 {
+   return (typ==ORDER_TYPE_BUY_LIMIT || typ==ORDER_TYPE_SELL_LIMIT ||
+           typ==ORDER_TYPE_BUY_STOP || typ==ORDER_TYPE_SELL_STOP ||
+           typ==ORDER_TYPE_BUY_STOP_LIMIT || typ==ORDER_TYPE_SELL_STOP_LIMIT);
+}
+
+int ZX_OrderDirection(long typ)
+{
+   return (typ==ORDER_TYPE_BUY_LIMIT || typ==ORDER_TYPE_BUY_STOP ||
+           typ==ORDER_TYPE_BUY_STOP_LIMIT)?1:-1;
+}
+
+double ZX_RiskPctFromMoney(double money)
+{
+   double eq=AccountInfoDouble(ACCOUNT_EQUITY);
+   return (eq>0.0)?MathMax(0.0,money)/eq*100.0:0.0;
+}
+
+double ZX_ZoneFilledRiskMoney(bool &unbounded)
+{
+   unbounded=false;
    double riskMoney=0.0;
    for(int i=PositionsTotal()-1;i>=0;i--)
    {
       ulong tk=PositionGetTicket(i); if(tk==0) continue;
       if(!ZX_IsZoneMagic((ulong)PositionGetInteger(POSITION_MAGIC))) continue;
       string sym=PositionGetString(POSITION_SYMBOL);
+      double entry=PositionGetDouble(POSITION_PRICE_OPEN), sl=PositionGetDouble(POSITION_SL);
+      double volume=PositionGetDouble(POSITION_VOLUME);
+      if(sl<=0.0 || volume<=0.0){ unbounded=true; continue; }
       int dir=(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)?1:-1;
-      double loss=ZX_LossPerLot(sym,dir,PositionGetDouble(POSITION_PRICE_OPEN),PositionGetDouble(POSITION_SL));
-      riskMoney+=loss*PositionGetDouble(POSITION_VOLUME);
+      double loss=ZX_LossPerLot(sym,dir,entry,sl);
+      if(loss<=0.0){ unbounded=true; continue; }
+      riskMoney+=loss*volume;
    }
-   // DÉCISION UTILISATEUR 19/07 : un ordre EN ATTENTE n'est PAS un risque tant qu'il n'est pas
-   // rempli — les caps d'exposition ne comptent que le risque REMPLI (positions). Les ordres se
-   // posent sur toutes les zones valides ; chaque fill entre alors dans les caps (et les gardes
-   // perte-jour / série / DD restent la vraie ceinture de sécurité).
-   double eq=AccountInfoDouble(ACCOUNT_EQUITY);
-   return (eq>0.0)?riskMoney/eq*100.0:0.0;
+   return riskMoney;
 }
 
-// Risque au SL de TOUT le compte. Une exposition sans SL est considérée non bornée : aucune
-// nouvelle position zone ne peut alors être ajoutée tant que cette exposition existe.
-double ZX_AccountExposureRiskPct(bool &unbounded)
+double ZX_ZonePendingRiskMoney(bool &unbounded)
+{
+   unbounded=false;
+   double riskMoney=0.0;
+   for(int i=OrdersTotal()-1;i>=0;i--)
+   {
+      ulong tk=OrderGetTicket(i); if(tk==0) continue;
+      if(StringFind(OrderGetString(ORDER_COMMENT),"ZL:")!=0) continue;
+      long typ=OrderGetInteger(ORDER_TYPE); if(!ZX_IsPendingType(typ)) continue;
+      string sym=OrderGetString(ORDER_SYMBOL);
+      double entry=OrderGetDouble(ORDER_PRICE_OPEN), sl=OrderGetDouble(ORDER_SL);
+      double volume=OrderGetDouble(ORDER_VOLUME_CURRENT);
+      if(sl<=0.0 || volume<=0.0){ unbounded=true; continue; }
+      double loss=ZX_LossPerLot(sym,ZX_OrderDirection(typ),entry,sl);
+      if(loss<=0.0){ unbounded=true; continue; }
+      riskMoney+=loss*volume;
+   }
+   return riskMoney;
+}
+
+double ZX_AccountFilledRiskMoney(bool &unbounded)
 {
    unbounded=false;
    double riskMoney=0.0;
@@ -790,14 +833,84 @@ double ZX_AccountExposureRiskPct(bool &unbounded)
       ulong tk=PositionGetTicket(i); if(tk==0) continue;
       string sym=PositionGetString(POSITION_SYMBOL);
       double entry=PositionGetDouble(POSITION_PRICE_OPEN), sl=PositionGetDouble(POSITION_SL);
-      if(sl<=0.0){ unbounded=true; continue; }
+      double volume=PositionGetDouble(POSITION_VOLUME);
+      if(sl<=0.0 || volume<=0.0){ unbounded=true; continue; }
       int dir=(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)?1:-1;
-      riskMoney+=ZX_LossPerLot(sym,dir,entry,sl)*PositionGetDouble(POSITION_VOLUME);
+      double loss=ZX_LossPerLot(sym,dir,entry,sl);
+      if(loss<=0.0){ unbounded=true; continue; }
+      riskMoney+=loss*volume;
    }
-   // DÉCISION UTILISATEUR 19/07 : le risque du compte = positions REMPLIES uniquement (un ordre
-   // en attente ne perd rien tant qu'il n'est pas rempli). Voir ZX_ZoneExposureRiskPct.
-   double eq=AccountInfoDouble(ACCOUNT_EQUITY);
-   return (eq>0.0)?riskMoney/eq*100.0:0.0;
+   return riskMoney;
+}
+
+double ZX_AccountPendingRiskMoney(bool &unbounded)
+{
+   unbounded=false;
+   double riskMoney=0.0;
+   for(int i=OrdersTotal()-1;i>=0;i--)
+   {
+      ulong tk=OrderGetTicket(i); if(tk==0) continue;
+      long typ=OrderGetInteger(ORDER_TYPE); if(!ZX_IsPendingType(typ)) continue;
+      string sym=OrderGetString(ORDER_SYMBOL);
+      double entry=OrderGetDouble(ORDER_PRICE_OPEN), sl=OrderGetDouble(ORDER_SL);
+      double volume=OrderGetDouble(ORDER_VOLUME_CURRENT);
+      if(sl<=0.0 || volume<=0.0){ unbounded=true; continue; }
+      double loss=ZX_LossPerLot(sym,ZX_OrderDirection(typ),entry,sl);
+      if(loss<=0.0){ unbounded=true; continue; }
+      riskMoney+=loss*volume;
+   }
+   return riskMoney;
+}
+
+double ZX_ZoneFilledRiskPct()
+{
+   bool unbounded=false;
+   return ZX_RiskPctFromMoney(ZX_ZoneFilledRiskMoney(unbounded));
+}
+
+double ZX_ZonePendingRiskPct()
+{
+   bool unbounded=false;
+   return ZX_RiskPctFromMoney(ZX_ZonePendingRiskMoney(unbounded));
+}
+
+// Risque engagé = positions déjà remplies + ordres prêts à se déclencher.
+double ZX_ZoneExposureRiskPct()
+{
+   bool uf=false,up=false;
+   return ZX_RiskPctFromMoney(ZX_ZoneFilledRiskMoney(uf)+ZX_ZonePendingRiskMoney(up));
+}
+
+double ZX_AccountFilledRiskPct()
+{
+   bool unbounded=false;
+   return ZX_RiskPctFromMoney(ZX_AccountFilledRiskMoney(unbounded));
+}
+
+double ZX_AccountPendingRiskPct()
+{
+   bool unbounded=false;
+   return ZX_RiskPctFromMoney(ZX_AccountPendingRiskMoney(unbounded));
+}
+
+// Risque engagé de TOUT le compte. Une position ou un ordre sans SL rend l'exposition non bornée.
+double ZX_AccountExposureRiskPct(bool &unbounded)
+{
+   bool uf=false,up=false;
+   double money=ZX_AccountFilledRiskMoney(uf)+ZX_AccountPendingRiskMoney(up);
+   unbounded=(uf || up);
+   return ZX_RiskPctFromMoney(money);
+}
+
+// Perte maximale de la journée si toutes les expositions zone restantes touchent leur SL.
+// Les gains déjà réalisés compensent ce budget ; les pertes déjà réalisées le consomment.
+double ZX_ZoneCommittedDayLossPct(bool &unbounded)
+{
+   bool uf=false,up=false;
+   double committed=ZX_ZoneFilledRiskMoney(uf)+ZX_ZonePendingRiskMoney(up)-ZX_ZoneDayPnL();
+   unbounded=(uf || up);
+   double base=ZX_ZoneRiskBase();
+   return (base>0.0)?MathMax(0.0,committed)/base*100.0:0.0;
 }
 
 int ZX_CountZoneExposureSym(string sym)
@@ -871,7 +984,7 @@ double ZX_AccountDrawdownPct()
 string ZX_HardGuardReason()
 {
    // OMNI_v2 : garde-fous sur les trades ZONE UNIQUEMENT (les pertes legacy ne bloquent JAMAIS v2).
-   if(ZoneMaxDailyLossPct<=0.0) return "BLOCK_CONFIG_RISK";
+   if(ZoneMaxDailyLossPct<=0.0 || ZoneMaxCommittedRiskPctV2<=0.0) return "BLOCK_CONFIG_RISK";
    if(ZX_ZoneDayLossPct() >= ZoneMaxDailyLossPct) return "BLOCK_DAILY_LOSS";
    if(StopWinDailyPct>0.0 && ZX_ZoneDayProfitPct() >= StopWinDailyPct) return "BLOCK_DAILY_TARGET";
    if(UseConsecutiveLossStop && ZX_ZoneLossStreak() >= 3) return "BLOCK_LOSS_STREAK";
@@ -879,10 +992,12 @@ string ZX_HardGuardReason()
    if(ZoneIncludeAllAccountExposure)
    {
       bool unbounded=false;
-      double acctRisk=ZX_AccountExposureRiskPct(unbounded);
-      if(unbounded || ZoneMaxAggregateRiskPct<=0.0 || acctRisk>=ZoneMaxAggregateRiskPct)
-         return "BLOCK_ACCOUNT_EXPOSURE";
+      ZX_AccountExposureRiskPct(unbounded);
+      if(unbounded) return "BLOCK_ACCOUNT_UNBOUNDED";
+      if(ZoneMaxAggregateRiskPct<=0.0) return "BLOCK_CONFIG_RISK";
    }
+   // Atteindre le plafond engagé bloque les NOUVELLES poses dans ZX_SyncOrdersForSym.
+   // Ce n'est pas un motif d'annulation des ordres déjà réservés, sinon annulation/repose en boucle.
    return "";
 }
 
@@ -905,12 +1020,16 @@ string ZX_GuardReason()
 
 // Interrupteur de PRISE D'ORDRE via fichier Common ZONE_LIVE.txt (contient "1" = live démo). Absent/0 =
 // DRY-RUN (défaut sûr). Découplé des inputs persistés par chart → bascule sans restart, sans lutte de persistance.
-bool ZX_LiveEnabled()
+int ZX_LiveState()
 {
+   if(!FileIsExist("ZONE_LIVE.txt",FILE_COMMON)) return 0;
    int h=FileOpen("ZONE_LIVE.txt",FILE_READ|FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_COMMON|FILE_TXT|FILE_ANSI);
-   if(h==INVALID_HANDLE) return false;
+   if(h==INVALID_HANDLE) return -1;                       // fichier présent mais momentanément verrouillé
    string s=FileReadString(h); FileClose(h);
-   return (StringToInteger(s)==1);
+   StringTrimLeft(s); StringTrimRight(s);
+   if(s=="1") return 1;
+   if(s=="0") return 0;
+   return -1;                                             // écriture partielle : ne rien modifier
 }
 
 bool ZX_PoiMarketAlive(string sym,ZXPoi &z)
@@ -1040,11 +1159,13 @@ void ZX_SyncOrdersForSym(string sym)
       ZXPoi z=pois[k];
       if(!z.armed || z.block!="") continue;
       if(!ZX_PoiMarketAlive(sym,z)) continue;
+      string entryPassedKey="ZX.ENTRY_PASSED."+z.key;
+      if(GlobalVariableCheck(entryPassedKey)) continue;          // cette occurrence a déjà été manquée
       // LOT 4 : le contrôle de côté dépend du SCÉNARIO (A limite / B stop) — cf. ZX_IsRightSide.
       if(!ZX_IsRightSide(sym,z))
       {
-         string ep="ZX.ENTRY_PASSED."+z.key;
-         if(!GlobalVariableCheck(ep)){ GlobalVariableSet(ep,(double)TimeGMT()); ZX_EventSym(sym,"ZONE_ENTRY_PASSED",z.setup_id,z.dir,z.entry,z.sl,z.tp,0); }
+         GlobalVariableSet(entryPassedKey,(double)TimeGMT());
+         ZX_EventSym(sym,"ZONE_ENTRY_PASSED",z.setup_id,z.dir,z.entry,z.sl,z.tp,0);
          continue;
       }
       if(ZX_HasPendingSym(sym,z.key)) continue;
@@ -1144,10 +1265,25 @@ void ZX_SyncOrdersForSym(string sym)
       bool unbounded=false;
       double currentRisk=ZoneIncludeAllAccountExposure
                          ?ZX_AccountExposureRiskPct(unbounded):ZX_ZoneExposureRiskPct();
-      if(unbounded || ZoneMaxAggregateRiskPct<=0.0 || currentRisk+finalRisk>ZoneMaxAggregateRiskPct)
+      double effectiveRiskCap=MathMin(ZoneMaxAggregateRiskPct,ZoneMaxCommittedRiskPctV2);
+      if(unbounded || effectiveRiskCap<=0.0 || currentRisk+finalRisk>effectiveRiskCap)
       {
          string exk="ZX.EXPOSURE."+z.key;
          if(!GlobalVariableCheck(exk)){ GlobalVariableSet(exk,(double)TimeGMT()); ZX_EventSym(sym,"BLOCK_ZONE_EXPOSURE",z.setup_id,z.dir,z.entry,z.sl,z.tp,0,finalRisk,z.key); }
+         continue;
+      }
+      bool dayUnbounded=false;
+      double committedDayLoss=ZX_ZoneCommittedDayLossPct(dayUnbounded);
+      if(dayUnbounded || ZoneMaxCommittedRiskPctV2<=0.0 ||
+         committedDayLoss+finalRisk>ZoneMaxCommittedRiskPctV2)
+      {
+         string dck="ZX.DAYCOMMIT."+z.key;
+         if(!GlobalVariableCheck(dck))
+         {
+            GlobalVariableSet(dck,(double)TimeGMT());
+            ZX_EventSym(sym,"BLOCK_DAILY_COMMITTED",z.setup_id,z.dir,z.entry,z.sl,z.tp,
+                        0,finalRisk,z.key);
+         }
          continue;
       }
       double lot=ZX_FlatLotSym(sym,z.dir,z.entry,z.sl,finalRisk);
@@ -1226,8 +1362,21 @@ void ZX_SyncOrdersForSym(string sym)
 //    les autres charts zone n'exécutent QUE leur propre symbole (chaque symbole traité par exactement 1 chart). ---
 void ZX_SyncOrders()
 {
+   if(!ZX_IsMasterChart()) return;                         // défense en profondeur : un seul écrivain
+   int liveState=ZX_LiveState();
+   if(liveState<0)
+   {
+      string lk="ZX.LIVEFILE.UNKNOWN";
+      if(!GlobalVariableCheck(lk))
+      {
+         GlobalVariableSet(lk,(double)TimeGMT());
+         Print("OMNI|ZONE_LIVE_UNREADABLE|aucun ordre modifie");
+      }
+      return;                                              // état transitoire : ni pose, ni annulation
+   }
+   GlobalVariableDel("ZX.LIVEFILE.UNKNOWN");
    // Une bascule en dry-run/compte bloqué doit aussi retirer les pending déjà posés : aucun ordre orphelin.
-   if(DiagnosticOnly || IsRealAccountBlocked() || !ZX_LiveEnabled())
+   if(DiagnosticOnly || IsRealAccountBlocked() || liveState==0)
    {
       ZX_CancelAllZonePending();
       return;
@@ -1334,6 +1483,7 @@ void ZX_PruneLatches()
    {
       string nm=GlobalVariableName(i);
       bool ours=(StringFind(nm,"ZX.ENTRY_PASSED.")==0 || StringFind(nm,"ZX.EXPOSURE.")==0 ||
+                 StringFind(nm,"ZX.DAYCOMMIT.")==0    ||
                  StringFind(nm,"ZX.EMERGENCY.")==0    || StringFind(nm,"ZX.FEEDERR.")==0 ||
                  StringFind(nm,"ZLOG.")==0            || StringFind(nm,"ZCLOSE.")==0);
       if(!ours) continue;
@@ -1734,20 +1884,21 @@ void TG_ExportPositions()
 //--- point d'entrée appelé depuis OnTick quand UseZoneFeed=true ---
 void OmniZoneExec_OnTick()
 {
-   if(ZX_IsMasterChart()) GlobalVariableSet(ZX_MasterHeartbeatKey(),(double)TimeGMT());
-   bool owner=ZX_IsMasterChart() || !ZX_MasterActive() || !ZX_MasterCovers(g_symbol);
-   if(owner) ZX_ExportBars();             // le master exporte la couverture ; un symbole hors registre exporte son chart
-   ZX_SyncOrders();                       // le propriétaire unique synchronise ; les autres charts restent passifs
-   if(owner) ZX_LogFills();               // une seule instance journalise chaque symbole
-   if(ZX_IsMasterChart()) TG_ProcessCommand();   // pont Telegram MANUEL (démo) : un seul exécuteur
+   bool master=ZX_IsMasterChart();
+   if(master) GlobalVariableSet(ZX_MasterHeartbeatKey(),(double)TimeGMT());
+   bool exportOwner=master || !ZX_MasterActive() || !ZX_MasterCovers(g_symbol);
+   if(exportOwner) ZX_ExportBars();        // les charts secondaires peuvent seulement maintenir les données
+   if(master) ZX_SyncOrders();             // ordres, annulations et journal : maître unique
+   if(master) ZX_LogFills();
+   if(master) TG_ProcessCommand();         // pont Telegram MANUEL (démo) : un seul exécuteur
    // Scans HistorySelect lourds (ACCT zone-only + capture des clôtures) : au plus 1×/15s (perf 24/7).
-   if(owner && TimeCurrent()-g_zx_lastHeavy>=15)
+   if(master && TimeCurrent()-g_zx_lastHeavy>=15)
    {
       g_zx_lastHeavy=TimeCurrent();
       ZX_ExportAcct();
       ZX_LogCloses();
       ZX_PruneLatches();
-      if(ZX_IsMasterChart()) TG_ExportPositions();   // photo positions/ordres pour le menu Telegram
+      TG_ExportPositions();                         // photo positions/ordres pour le menu Telegram
    }
 }
 

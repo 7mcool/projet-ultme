@@ -58,6 +58,7 @@ DiagnosticOnly=false
 UseZoneFeed=true
 ZoneRiskPercentMax=3.0
 ZoneMaxDailyLossPct=15.0
+ZoneMaxCommittedRiskPctV2=15.0
 ZoneMaxDrawdownPct=30.0
 ZoneMaxAggregateRiskPct=20.0
 ZoneIncludeAllAccountExposure=true

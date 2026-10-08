@@ -1,5 +1,23 @@
 # ENV_MT5.md — Environnement MT5 Exness pour développement EA
 
+> ⚠️ **CORRECTION 2026-08-18 — ce document décrit un environnement qui n'existe plus.**
+> L'installation `C:\Program Files\MetaTrader 5 EXNESS` et son data-folder `53785E09…` ont été
+> supprimés (constaté le 06/07). Le compte démo local **436237293 est INVALIDE** : le broker répond
+> `authorization on Exness-MT5Trial9 failed (Invalid account)`.
+>
+> **État réel aujourd'hui** :
+> - Terminal local : `C:\Program Files\MetaTrader 5` — data-folder
+>   `C:\Users\hp\AppData\Roaming\MetaQuotes\Terminal\D0E8209F77C8CF37AD8BF550E51FF075`
+>   (MetaEditor : `C:\Program Files\MetaTrader 5\MetaEditor64.exe`). AutoTrading **désactivé**,
+>   aucun graphique/EA attaché.
+> - MCP `metatrader-demo` : repointé sur ce terminal + compte **436506275 / Exness-MT5Trial9**
+>   (le compte de mesure OMNI). ✔ Connected. **Usage lecture seule** — ne rien poser dessus sans
+>   décision explicite de l'utilisateur, sous peine de polluer la base de mesures.
+> - Les sections 1, 2, 3 et 7 ci-dessous sont donc **périmées** ; `tools/backtest.ps1`,
+>   `backtest_ag_research.ps1`, `backtest_ob.ps1` et `sweep_choch.ps1` pointent encore dans le vide
+>   (`tools/run_suite.ps1` a été réparé le 06/07).
+
+
 Récapitulatif de la configuration (objectifs 1–10).
 
 ## 1. Dossier data MT5 Exness

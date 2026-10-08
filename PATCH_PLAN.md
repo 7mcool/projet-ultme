@@ -1,5 +1,60 @@
 # Audit securite/coherence - rapport unique
 
+> **>>> 2026-10-08 (~19h05-19h30 UTC) : OMNI ARRÊTÉ ET ARCHIVÉ.** Ta demande : « Arrête les vps on
+> archive tout on arrête tout ». *(archive vérifiée : 17 fichiers identiques sur le VPS et sur le PC)*
+>
+> **1. Ce qui est coupé.**
+> - **VPS, partie trading seulement** : exécution du bot désarmée (`ZONE_LIVE=0`) ; 3 crons coupés
+>   (surveillance + chien de garde MT5, échelle journalière, calendrier éco + digest) ; 6 conteneurs
+>   arrêtés : `orderflow`, `omni-strategy`, bot Telegram, MetaTrader du live, base de mesures et son
+>   interface. **Arrêtés, pas supprimés** : ils ne redémarrent pas seuls, même si le VPS redémarre.
+> - **PC** : Ollama (le moteur de l'IA autonome abandonnée le 05/10, qui se relançait encore à chaque
+>   démarrage de Windows) arrêté et retiré du démarrage. Raccourci gardé dans l'archive.
+>
+> **2. Ce qui n'est PAS touché, volontairement.**
+> - **Ton compte démo 436506275** : rien fermé, rien annulé. Le bot n'y avait ni position ni ordre.
+>   Les ventes EURUSD en attente ont été posées **à la main depuis ton MetaTrader de ce PC** ce soir
+>   (18h50-19h00 UTC) ; ce MetaTrader aussi est resté ouvert, je n'y ai pas touché.
+> - **Les autres projets du VPS** : Vortex, ETF-Bénin SI, Sevenpro, Siresto, Roméo, Achitophel,
+>   KTALYZ bilan, n8n, Coolify, Traefik… tournent toujours, et **la machine VPS est allumée**.
+>   L'éteindre couperait tous ces sites et bots : c'est à toi de le décider.
+> - `/opt/mt5-monitor/monitor.env` reste en place : deux crons Vortex y lisent le jeton Telegram.
+>
+> **3. L'archive — deux copies identiques.**
+> - VPS : `/root/OMNI_ARRET_20261008/` (372 Mo). PC : `C:\Users\hp\Documents\PROJET_ULTME_ARCHIVE_2026-10-08\`.
+> - Dedans : la base de mesures complète (5 646 setups, 9 059 zones, 103 trades du bot, 62 054 lignes
+>   du forward-test de juin-juillet) ; le code et la config du VPS (**contient des secrets** : jetons
+>   Telegram, clés API — ne pas partager ce dossier) ; journaux et fichiers des 3 MetaTrader du VPS ;
+>   une copie complète du dépôt Git (toutes les branches + le travail non commité).
+> - Git : branche `archive/arret-2026-10-08` = l'état exact du dossier ce soir. Ta branche de travail
+>   n'a pas bougé. **Rien n'a été envoyé sur GitHub.**
+>
+> **4. Ce que la mesure dit, au moment d'arrêter — à lire.**
+> - Compte démo : **1 524 $ le 19/08 → 62,12 $ ce soir.**
+> - **Le bot n'a envoyé AUCUN ordre depuis le 19/08 vers 01h** — vérifié dans le journal de son
+>   MetaTrader : ses dernières requêtes sont la fermeture du panier ce jour-là. La baisse du compte
+>   ne vient donc pas de lui : les opérations depuis ont été passées depuis d'autres appareils — ton
+>   MetaTrader de ce PC (29/09 → ce soir, dont 108 ordres le seul 07/10) et un autre appareil que je ne
+>   vois pas d'ici (téléphone ou web), dont le 01/09 : 246 transactions sur l'or, jusqu'à 2,97 lots.
+> - **La base de mesures était aveugle depuis 7 semaines** : aucun nouveau setup depuis le 10/08,
+>   aucun trade depuis le 19/08. La règle « cassure → retest » sur l'or n'a donc jamais été mesurée.
+> - Le bilan mesuré reste celui du 31/07 : −0,013 R par trade sur 1 339 trades, pas d'avantage démontré.
+>
+> **5. Le VPS était à genoux ce soir — surtout à cause de Vortex.** Charge ~108 pour 2 processeurs,
+> 83 % du temps processeur retenu par l'hébergeur (bridage Hostinger), commandes Docker de plusieurs
+> minutes. En cause visible : **4 reconstructions complètes de l'image Vortex coincées en parallèle**
+> (`ensure_up.sh` en relance une chaque heure quand l'image a disparu) et des tâches Vortex bloquées
+> depuis 3 h. Côté trading, 4 copies du script de surveillance s'étaient empilées (une depuis 3 h) :
+> coupées. Je n'ai pas touché à Vortex.
+>
+> **6. Pour rallumer** : `ssh vps-mt5 /root/OMNI_ARRET_20261008/REMETTRE_EN_MARCHE.sh` — rallume
+> services et crons **sans réarmer** l'exécution (`ZONE_LIVE` reste à 0 : le remettre à 1 est une
+> décision à part).
+>
+> **7. À décider par toi** : éteindre la machine VPS entière (coupe aussi tous les autres projets) ;
+> envoyer l'archive Git sur GitHub pour avoir une copie hors de ton PC (non fait).
+
+
 > **>>> 2026-08-19 (~01h40) : BUTÉE ×100 SUPPRIMÉE · ÉCHELLE JOURNALIÈRE AUTOMATIQUE INSTALLÉE ·
 > DEUX AUTRES PLAFONDS EN DUR CORRIGÉS.** *(602 tests verts · échelle testée montée ET descente)*
 >

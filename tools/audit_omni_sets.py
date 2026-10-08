@@ -19,6 +19,7 @@ CRITICAL = {
     "UseZoneFeed",
     "ZoneRiskPercentMax",
     "ZoneMaxDailyLossPct",
+    "ZoneMaxCommittedRiskPctV2",
     "ZoneMaxDrawdownPct",
     "ZoneMaxAggregateRiskPct",
     "ZoneIncludeAllAccountExposure",
