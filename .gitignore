@@ -43,3 +43,10 @@ __pycache__/
 .venv/
 venv/
 data/
+
+# ULTME
+ultme/config/.env
+*.db
+*.db-journal
+logs/
+data/*.db

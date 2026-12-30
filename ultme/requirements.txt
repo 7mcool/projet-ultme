@@ -1,0 +1,32 @@
+# ULTME — Dépendances Python
+# pip install -r requirements.txt
+
+# --- Données de marché ---
+yfinance>=0.2.40
+pandas>=2.0.0
+numpy>=1.26.0
+ta>=0.11.0                  # Indicateurs techniques (TA-Lib Python)
+
+# --- Données macro ---
+fredapi>=0.5.1               # FRED API (Federal Reserve)
+requests>=2.31.0
+
+# --- AI locale (Ollama) ---
+ollama>=0.3.0                # Client Python Ollama
+
+# --- Base de données ---
+# SQLite3 inclus dans Python standard — aucune dépendance
+
+# --- Notifications ---
+python-telegram-bot>=21.0.0
+
+# --- Utilitaires ---
+python-dotenv>=1.0.0         # Chargement .env
+schedule>=1.2.0              # Scheduler Python
+loguru>=0.7.0                # Logs structurés
+httpx>=0.27.0                # Client HTTP async (Exness API)
+cryptography>=42.0.0         # Signature HMAC pour Exness API
+
+# --- Dev / Tests ---
+pytest>=8.0.0
+pytest-asyncio>=0.23.0
