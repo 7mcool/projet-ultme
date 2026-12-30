@@ -18,7 +18,7 @@ MIN_RR = 3.0          # R:R minimum accepté
 SL_ATR_MULT = 1.5     # SL = 1.5 × ATR daily
 TP_ATR_MULT = 7.5     # TP = 7.5 × ATR daily → R:R = 5:1
 
-INSTRUMENTS = ["EURUSDm", "USDJPYm", "XAUUSDm"]
+INSTRUMENTS = ["EURUSD", "USDJPY", "XAUUSD"]
 
 
 @dataclass

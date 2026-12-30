@@ -37,28 +37,23 @@ def main(dry_run: bool = False, status_only: bool = False):
     from ultme.strategies.macro_swing.analyzer import scan_all, calc_lot_size
 
     print("\n" + "=" * 60)
-    print("  ULTME — Sovereign Macro Intelligence")
+    print("  ULTME - Sovereign Macro Intelligence")
     print(f"  {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {'[DRY RUN]' if dry_run else '[LIVE DEMO]'}")
     print("=" * 60 + "\n")
 
-    # 1. Connexion API
+    # 1. Connexion API — un seul appel snapshot pour tout extraire
     try:
         client = ExnessClient()
         logger.info("Connexion Exness API...")
-        acc = client.get_account()
-        logger.info(f"[OK] Compte connecte : {acc}")
+        snapshot = client.get_account()   # snapshot unique : balance + positions + orders
+        state    = snapshot.get("account_state", {})
+        balance  = float(state.get("balance") or state.get("equity") or 20.0)
+        positions_raw = snapshot.get("positions") or []
+        logger.info(f"[OK] Compte : balance=${balance:.2f}  leverage={state.get('leverage','?')}x")
     except Exception as e:
         logger.error(f"[ERR] Connexion API echouee : {e}")
-        logger.error("-> Lance d'abord : python -m ultme.core.executor.api_test")
+        logger.error("-> Verifie les creds dans .env et relance")
         return
-
-    # 2. Solde
-    try:
-        balance = client.get_balance()
-        logger.info(f"[$] Solde : ${balance:.2f}")
-    except Exception as e:
-        logger.warning(f"Balance non recuperee via API ({e}) -- utilisation balance estimee $20")
-        balance = 20.0
 
     if balance < 1.0:
         logger.error("Solde insuffisant pour trader ($1 minimum)")
@@ -66,18 +61,14 @@ def main(dry_run: bool = False, status_only: bool = False):
 
     record_trade_start(balance)
 
-    # 3. Status des positions ouvertes
-    try:
-        positions = client.get_positions()
-        if positions:
-            logger.info(f"[POS] {len(positions)} position(s) ouverte(s) :")
-            for p in positions:
-                logger.info(f"   {p}")
-        else:
-            logger.info("[POS] Aucune position ouverte")
-    except Exception as e:
-        logger.warning(f"Impossible de recuperer les positions : {e}")
-        positions = []
+    # 3. Status positions (depuis le snapshot deja charge, sans nouvel appel API)
+    positions = positions_raw
+    if positions:
+        logger.info(f"[POS] {len(positions)} position(s) ouverte(s) :")
+        for p in positions:
+            logger.info(f"   {p}")
+    else:
+        logger.info("[POS] Aucune position ouverte")
 
     if status_only:
         return
@@ -107,7 +98,7 @@ def main(dry_run: bool = False, status_only: bool = False):
         print(f"     Raison     : {s.reason}\n")
 
     if dry_run:
-        logger.info("DRY RUN — aucun ordre placé.")
+        logger.info("DRY RUN -- aucun ordre place.")
         return
 
     # 5. Placement des ordres (max 2 setups par session)
