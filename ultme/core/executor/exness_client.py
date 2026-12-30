@@ -29,8 +29,8 @@ class ExnessClient:
     ACCOUNT_ID = os.getenv("EXNESS_ACCOUNT_ID", "")
     ENV        = os.getenv("EXNESS_ENV", "demo")
 
-    # Préfixes de chemin à essayer (sera auto-détecté au premier appel)
-    _api_prefix: str = "/v1"
+    # Chemin confirmé par probe: /trading/v2/* retourne 429 (auth), /v1/* retourne 404
+    _api_prefix: str = "/trading/v2"
     _auth_style: str = "bearer"   # bearer | hmac | x-api-key
 
     def __init__(self):
@@ -266,7 +266,7 @@ if __name__ == "__main__":
 
     try:
         acc = client.get_account()
-        print(f"✅ Compte OK : {acc}")
+        print(f"[OK] Compte OK : {acc}")
     except APIError as e:
-        print(f"❌ Erreur {e.status} : {e.data}")
-        print("→ Colle cette erreur pour qu'on ajuste l'auth")
+        print(f"[ERR] Erreur {e.status} : {e.data}")
+        print("-> Colle cette erreur pour qu'on ajuste l'auth")

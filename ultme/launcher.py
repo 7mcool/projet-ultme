@@ -46,18 +46,18 @@ def main(dry_run: bool = False, status_only: bool = False):
         client = ExnessClient()
         logger.info("Connexion Exness API...")
         acc = client.get_account()
-        logger.info(f"✅ Compte connecté : {acc}")
+        logger.info(f"[OK] Compte connecte : {acc}")
     except Exception as e:
-        logger.error(f"❌ Connexion API échouée : {e}")
-        logger.error("→ Lance d'abord : python -m ultme.core.executor.api_test")
+        logger.error(f"[ERR] Connexion API echouee : {e}")
+        logger.error("-> Lance d'abord : python -m ultme.core.executor.api_test")
         return
 
     # 2. Solde
     try:
         balance = client.get_balance()
-        logger.info(f"💰 Solde : ${balance:.2f}")
+        logger.info(f"[$] Solde : ${balance:.2f}")
     except Exception as e:
-        logger.warning(f"Balance non récupérée via API ({e}) — utilisation balance estimée $20")
+        logger.warning(f"Balance non recuperee via API ({e}) -- utilisation balance estimee $20")
         balance = 20.0
 
     if balance < 1.0:
@@ -70,35 +70,36 @@ def main(dry_run: bool = False, status_only: bool = False):
     try:
         positions = client.get_positions()
         if positions:
-            logger.info(f"📊 {len(positions)} position(s) ouverte(s) :")
+            logger.info(f"[POS] {len(positions)} position(s) ouverte(s) :")
             for p in positions:
                 logger.info(f"   {p}")
         else:
-            logger.info("📊 Aucune position ouverte")
+            logger.info("[POS] Aucune position ouverte")
     except Exception as e:
-        logger.warning(f"Impossible de récupérer les positions : {e}")
+        logger.warning(f"Impossible de recuperer les positions : {e}")
         positions = []
 
     if status_only:
         return
 
     # 4. Analyse macro — scan tous les instruments
-    logger.info("\n🔍 Analyse macro (W1/D1) en cours...")
+    logger.info("Analyse macro (W1/D1) en cours...")
     setups = scan_all(balance)
 
     if not setups:
-        logger.info("⏸  Aucun setup valide détecté — marché sans tendance claire")
+        logger.info("[--] Aucun setup valide detecte -- marche sans tendance claire")
         return
 
-    logger.info(f"✅ {len(setups)} setup(s) détecté(s):\n")
+    logger.info(f"[OK] {len(setups)} setup(s) detecte(s):")
     for s in setups:
         lots = calc_lot_size(balance, s.risk_pct, s.entry, s.sl, s.symbol)
         risk_usd = balance * s.risk_pct
         tp_usd   = risk_usd * s.rr
 
-        print(f"  {'🟢' if s.direction == 'BUY' else '🔴'} {s.symbol}")
+        direction_mark = "[BUY]" if s.direction == "BUY" else "[SELL]"
+        print(f"  {direction_mark} {s.symbol}")
         print(f"     Direction  : {s.direction} ({s.conviction})")
-        print(f"     Entrée     : {s.entry}")
+        print(f"     Entree     : {s.entry}")
         print(f"     SL         : {s.sl}  (risque ~${risk_usd:.2f})")
         print(f"     TP         : {s.tp}  (gain cible ~${tp_usd:.2f})")
         print(f"     R:R        : 1:{s.rr}")
@@ -120,7 +121,7 @@ def main(dry_run: bool = False, status_only: bool = False):
             env=os.getenv("EXNESS_ENV", "demo"),
         )
         if not ok:
-            logger.warning(f"⛔ Setup {setup.symbol} bloqué : {reason}")
+            logger.warning(f"[BLOCK] Setup {setup.symbol} bloque : {reason}")
             continue
 
         lots = calc_lot_size(balance, setup.risk_pct, setup.entry, setup.sl, setup.symbol)
@@ -135,18 +136,18 @@ def main(dry_run: bool = False, status_only: bool = False):
                 comment=f"ULTME_MACRO_{setup.conviction}",
             )
             logger.success(
-                f"✅ ORDRE PLACÉ : {setup.direction} {setup.symbol} "
+                f"[TRADE] ORDRE PLACE : {setup.direction} {setup.symbol} "
                 f"{lots} lots @ {setup.entry} | SL={setup.sl} TP={setup.tp}"
             )
             logger.debug(f"API response : {result}")
             placed += 1
         except Exception as e:
-            logger.error(f"❌ Échec ordre {setup.symbol} : {e}")
+            logger.error(f"[ERR] Echec ordre {setup.symbol} : {e}")
 
     if placed == 0:
-        logger.info("Aucun ordre placé cette session.")
+        logger.info("Aucun ordre place cette session.")
     else:
-        logger.success(f"\n🚀 {placed} ordre(s) placé(s) sur compte démo.")
+        logger.success(f"[DONE] {placed} ordre(s) place(s) sur compte demo.")
 
     client.close()
 

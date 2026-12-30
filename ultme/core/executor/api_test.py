@@ -104,23 +104,23 @@ def main():
             for auth in auth_styles[:3]: # test 3 méthodes d'auth
                 r = try_request(base, path, auth)
                 results.append(r)
-                symbol = "✅" if r["status"] == 200 else ("⚠️ " if str(r["status"]).startswith("4") else "❌")
-                print(f"{symbol} {r['status']:>5}  {auth:<15}  {r['url']}")
+                mark = "OK " if r["status"] == 200 else (">>>" if str(r["status"]).startswith("4") else "ERR")
+                print(f"[{mark}] {r['status']:>5}  {auth:<15}  {r['url']}")
                 if r["status"] == 200:
-                    print(f"       → SUCCÈS! Body: {r['body'][:200]}")
+                    print(f"       -> SUCCES! Body: {r['body'][:200]}")
                 elif str(r["status"]) not in ("404", "ERR"):
-                    print(f"       → {r['body'][:150]}")
+                    print(f"       -> {r['body'][:150]}")
 
     print("\n" + "=" * 70)
     hits = [r for r in results if r["status"] == 200]
     if hits:
-        print(f"✅ TROUVÉ! {len(hits)} combinaison(s) qui marchent:")
+        print(f"TROUVE! {len(hits)} combinaison(s) qui marchent:")
         for h in hits:
             print(f"   Base     : {h['url'].rsplit('/', 1)[0]}")
             print(f"   Path     : {h['url'].rsplit('/', 1)[1]}")
             print(f"   Auth     : {h['auth']}")
     else:
-        print("Aucun 200 — vérifie les clés ou colle ici le premier message d'erreur non-404.")
+        print("Aucun 200 -- colle les erreurs non-404 ci-dessus pour ajuster l'auth.")
 
 
 if __name__ == "__main__":
