@@ -2,18 +2,17 @@
 ULTME Launcher — Point d'entrée principal.
 
 Usage :
-  python -m ultme.launcher             # Ordres marché en mode live (demo)
-  python -m ultme.launcher --limit     # Ordres limites (entrée sur retracement)
+  python -m ultme.launcher             # Ordres LIMITES par défaut (meilleur prix)
+  python -m ultme.launcher --market    # Forcer ordres marché (exécution immédiate)
   python -m ultme.launcher --dry-run   # Analyse sans placer d'ordres
-  python -m ultme.launcher --status    # Affiche les positions ouvertes
+  python -m ultme.launcher --status    # Affiche les positions + ordres en attente
 
-Le launcher :
-  1. Vérifie la connexion API Exness
-  2. Récupère le solde
-  3. Scanne tous les instruments (macro trend W1/D1)
-  4. Vérifie les garde-fous (risque par trade + risque portefeuille)
-  5. Place les ordres si conditions remplies
-  6. Logue tout dans SQLite + affiche dans le terminal
+Comportement par défaut :
+  - Toujours tenter une entrée limite (retracement 0.3×ATR)
+  - Si un ordre limite est déjà en attente pour l'instrument → skip
+  - Si une position est déjà ouverte pour l'instrument → skip
+  - Ordres limites laissés en attente indéfiniment (macro = semaines)
+  - Market uniquement si --market explicite
 """
 
 import sys
@@ -32,14 +31,14 @@ logger.add(sys.stderr, level="INFO", format="<green>{time:HH:mm:ss}</green> | <l
 logger.add("logs/ultme_{time:YYYY-MM-DD}.log", level="DEBUG", rotation="1 day")
 
 
-def main(dry_run: bool = False, status_only: bool = False, use_limit: bool = False):
+def main(dry_run: bool = False, status_only: bool = False, use_limit: bool = True):
     from ultme.core.executor.exness_client import ExnessClient, APIError
     from ultme.core.executor.guards import check_all, record_trade_start
     from ultme.strategies.macro_swing.analyzer import scan_all, calc_lot_size
 
     print("\n" + "=" * 60)
     print("  ULTME - Sovereign Macro Intelligence")
-    mode_label = "[DRY RUN]" if dry_run else ("[LIVE DEMO LIMIT]" if use_limit else "[LIVE DEMO MARKET]")
+    mode_label = "[DRY RUN]" if dry_run else ("[LIVE DEMO LIMIT]" if use_limit else "[LIVE DEMO MARKET FORCE]")
     print(f"  {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {mode_label}")
     print("=" * 60 + "\n")
 
@@ -51,6 +50,7 @@ def main(dry_run: bool = False, status_only: bool = False, use_limit: bool = Fal
         state    = snapshot.get("account_state", {})
         balance  = float(state.get("balance") or state.get("equity") or 20.0)
         positions_raw = snapshot.get("positions") or []
+        orders_raw    = snapshot.get("orders")    or []
         logger.info(f"[OK] Compte : balance=${balance:.2f}  leverage={state.get('leverage','?')}x")
     except Exception as e:
         logger.error(f"[ERR] Connexion API echouee : {e}")
@@ -63,16 +63,35 @@ def main(dry_run: bool = False, status_only: bool = False, use_limit: bool = Fal
 
     record_trade_start(balance)
 
-    # 3. Status positions (depuis le snapshot deja charge, sans nouvel appel API)
+    # 3. Status positions + ordres en attente
     positions = positions_raw
+
+    # Instruments déjà couverts (position ouverte OU ordre limite en attente)
+    instruments_open    = {p["instrument"] for p in positions if p.get("state") == "open"}
+    # Ordres d'entrée en attente (type != sltp = ordre limite/stop non encore exécuté)
+    pending_entry_orders = [
+        o for o in orders_raw
+        if o.get("order_type") not in ("sltp",) and o.get("state") in ("placed", "pending")
+    ]
+    instruments_pending = {o["instrument"] for o in pending_entry_orders}
+    instruments_covered = instruments_open | instruments_pending
+
     if positions:
-        logger.info(f"[POS] {len(positions)} position(s) ouverte(s) :")
-        for p in positions:
-            logger.info(f"   {p}")
+        logger.info(f"[POS] {len(positions)} position(s) ouverte(s) : {list(instruments_open)}")
     else:
         logger.info("[POS] Aucune position ouverte")
 
+    if pending_entry_orders:
+        logger.info(f"[WAIT] {len(pending_entry_orders)} ordre(s) limite(s) en attente : {list(instruments_pending)}")
+
     if status_only:
+        if positions:
+            for p in positions:
+                logger.info(f"   {p}")
+        # Affiche aussi les ordres avec SL/TP
+        for o in orders_raw:
+            if o.get("order_type") == "sltp":
+                logger.info(f"   SLTP {o['instrument']}: SL={o['stop_loss_price']} TP={o['take_profit_price']}")
         return
 
     # 4. Analyse macro — scan tous les instruments
@@ -119,6 +138,10 @@ def main(dry_run: bool = False, status_only: bool = False, use_limit: bool = Fal
     placed = 0
     portfolio_risk_usd = 0.0  # cumul des risques des trades deja places cette session
     for setup in setups:
+        # Skip si instrument déjà couvert (position ouverte ou ordre limite en attente)
+        if setup.symbol in instruments_covered:
+            logger.info(f"[SKIP] {setup.symbol} : deja couvert (position ou ordre en attente)")
+            continue
         lots = calc_lot_size(balance, setup.risk_pct, setup.entry, setup.sl, setup.symbol)
 
         # Risque reel en $ pour ce trade (peut etre > theoretical si capital petit)
@@ -184,5 +207,6 @@ def main(dry_run: bool = False, status_only: bool = False, use_limit: bool = Fal
 if __name__ == "__main__":
     dry_run     = "--dry-run" in sys.argv
     status_only = "--status"  in sys.argv
-    use_limit   = "--limit"   in sys.argv
+    # Par défaut : LIMIT. --market force l'exécution immédiate au prix du marché.
+    use_limit   = "--market" not in sys.argv
     main(dry_run=dry_run, status_only=status_only, use_limit=use_limit)

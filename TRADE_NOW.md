@@ -24,16 +24,21 @@ Mission :
    Si le .env est absent, dis-le moi — je vais le créer manuellement.
 3. pip install -r ultme/requirements.txt (silencieux)
 4. Lance : python -m ultme.launcher --dry-run
-   Montre-moi l'analyse (setups détectés, direction, SL, TP, R:R)
+   Montre-moi l'analyse (direction, entrée LIMITE, SL, TP, R:R par instrument)
+   Indique aussi quels instruments sont déjà couverts (position ouverte ou ordre en attente)
 5. Si des setups valides existent et que je confirme, lance :
    python -m ultme.launcher
+   (par défaut : ordres LIMITES — meilleur prix, en attente jusqu'à remplissage)
    et montre-moi le résultat.
 
 Contexte :
-- Stratégie macro W1/D1 — positions tenues des jours à semaines
+- Stratégie macro W1/D1 — positions tenues des semaines à mois
 - Paires : EURUSD, USDJPY, XAUUSD
-- Compte démo $20, risque max 3% par trade
-- SL et TP sont inclus automatiquement dans les ordres
+- Compte démo, risque max 3% par trade, R:R cible 1:5
+- Ordres LIMITES par défaut (0.3×ATR en faveur du trade)
+- SL et TP inclus automatiquement
+- 1 position par instrument max — skip si déjà couvert
+- Si tu veux exécution immédiate : python -m ultme.launcher --market
 ```
 
 ---
@@ -42,8 +47,9 @@ Contexte :
 
 1. **Analyse** (W1/D1) : détecte les tendances macro sur toutes les paires
 2. **Dry-run** : te montre les setups AVANT de placer quoi que ce soit
-3. **Confirmation** : tu dis "oui" → les ordres sont placés avec SL et TP automatiques
-4. **Fréquence recommandée** : 1 fois par semaine suffit (macro swing = semaines)
+3. **Confirmation** : tu dis "oui" → ordres limites placés avec SL/TP automatiques
+4. **Ordres en attente** : restent ouverts indéfiniment jusqu'à remplissage naturel
+5. **Fréquence recommandée** : 1 fois par semaine suffit (macro swing = semaines)
 
 ## Prérequis sur un nouveau PC
 
