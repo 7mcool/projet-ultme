@@ -82,7 +82,9 @@ def trend_analysis(symbol: str) -> dict:
     # --- Daily (momentum récent) ---
     d = get_candles(symbol, interval="1d", period="6mo")
     close_d   = float(d["Close"].iloc[-1]) if not d.empty else close_w
-    atr_d     = float(calc_atr(d, 14).iloc[-1]) if not d.empty else atr_w
+    atr_d_raw = float(calc_atr(d, 14).iloc[-1]) if not d.empty else atr_w
+    # Plafond : ATR journalier ne peut pas dépasser 2% du prix (protège contre gaps rollover futures)
+    atr_d     = min(atr_d_raw, close_d * 0.02)
     ma20d     = float(calc_ma(d, 20).iloc[-1]) if not d.empty else close_d
     above_ma20d = close_d > ma20d
 

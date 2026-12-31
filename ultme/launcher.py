@@ -2,15 +2,16 @@
 ULTME Launcher — Point d'entrée principal.
 
 Usage :
-  python -m ultme.launcher            # Lance en mode live (demo)
-  python -m ultme.launcher --dry-run  # Analyse sans placer d'ordres
-  python -m ultme.launcher --status   # Affiche les positions ouvertes
+  python -m ultme.launcher             # Ordres marché en mode live (demo)
+  python -m ultme.launcher --limit     # Ordres limites (entrée sur retracement)
+  python -m ultme.launcher --dry-run   # Analyse sans placer d'ordres
+  python -m ultme.launcher --status    # Affiche les positions ouvertes
 
 Le launcher :
   1. Vérifie la connexion API Exness
   2. Récupère le solde
   3. Scanne tous les instruments (macro trend W1/D1)
-  4. Vérifie les garde-fous
+  4. Vérifie les garde-fous (risque par trade + risque portefeuille)
   5. Place les ordres si conditions remplies
   6. Logue tout dans SQLite + affiche dans le terminal
 """
@@ -31,14 +32,15 @@ logger.add(sys.stderr, level="INFO", format="<green>{time:HH:mm:ss}</green> | <l
 logger.add("logs/ultme_{time:YYYY-MM-DD}.log", level="DEBUG", rotation="1 day")
 
 
-def main(dry_run: bool = False, status_only: bool = False):
+def main(dry_run: bool = False, status_only: bool = False, use_limit: bool = False):
     from ultme.core.executor.exness_client import ExnessClient, APIError
     from ultme.core.executor.guards import check_all, record_trade_start
     from ultme.strategies.macro_swing.analyzer import scan_all, calc_lot_size
 
     print("\n" + "=" * 60)
     print("  ULTME - Sovereign Macro Intelligence")
-    print(f"  {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {'[DRY RUN]' if dry_run else '[LIVE DEMO]'}")
+    mode_label = "[DRY RUN]" if dry_run else ("[LIVE DEMO LIMIT]" if use_limit else "[LIVE DEMO MARKET]")
+    print(f"  {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {mode_label}")
     print("=" * 60 + "\n")
 
     # 1. Connexion API — un seul appel snapshot pour tout extraire
@@ -74,8 +76,8 @@ def main(dry_run: bool = False, status_only: bool = False):
         return
 
     # 4. Analyse macro — scan tous les instruments
-    logger.info("Analyse macro (W1/D1) en cours...")
-    setups = scan_all(balance)
+    logger.info(f"Analyse macro (W1/D1) en cours... [{'LIMIT' if use_limit else 'MARKET'}]")
+    setups = scan_all(balance, use_limit=use_limit)
 
     if not setups:
         logger.info("[--] Aucun setup valide detecte -- marche sans tendance claire")
@@ -88,7 +90,7 @@ def main(dry_run: bool = False, status_only: bool = False):
         tp_usd   = risk_usd * s.rr
 
         direction_mark = "[BUY]" if s.direction == "BUY" else "[SELL]"
-        print(f"  {direction_mark} {s.symbol}")
+        print(f"  {direction_mark} {s.symbol} [{s.order_type}]")
         print(f"     Direction  : {s.direction} ({s.conviction})")
         print(f"     Entree     : {s.entry}")
         print(f"     SL         : {s.sl}  (risque ~${risk_usd:.2f})")
@@ -101,56 +103,73 @@ def main(dry_run: bool = False, status_only: bool = False):
         logger.info("DRY RUN -- aucun ordre place.")
         return
 
+    # Utilitaire : calcul risque reel en $ pour une position
+    def _actual_risk_usd(symbol, entry, sl, lots):
+        sl_dist = abs(entry - sl)
+        pv = {"EURUSD": 10.0, "USDJPY": 9.0, "XAUUSD": 100.0}.get(symbol, 10.0)
+        if "JPY" in symbol:
+            pips = sl_dist * 100
+        elif "XAU" in symbol:
+            pips = sl_dist * 10
+        else:
+            pips = sl_dist * 10000
+        return lots * pips * pv
+
     # 5. Placement des ordres
     placed = 0
+    portfolio_risk_usd = 0.0  # cumul des risques des trades deja places cette session
     for setup in setups:
-        # Garde-fous
+        lots = calc_lot_size(balance, setup.risk_pct, setup.entry, setup.sl, setup.symbol)
+
+        # Risque reel en $ pour ce trade (peut etre > theoretical si capital petit)
+        trade_risk_usd = _actual_risk_usd(setup.symbol, setup.entry, setup.sl, lots)
+        trade_risk_pct = trade_risk_usd / balance * 100
+
+        # Risque portefeuille total si on ajoute ce trade
+        total_portfolio_pct = (portfolio_risk_usd + trade_risk_usd) / balance * 100
+
         ok, reason = check_all(
             balance=balance,
             open_positions=len(positions) + placed,
-            risk_pct=setup.risk_pct * 100,
+            risk_pct=trade_risk_pct,
             env=os.getenv("EXNESS_ENV", "demo"),
+            portfolio_risk_pct=total_portfolio_pct,
         )
         if not ok:
             logger.warning(f"[BLOCK] Setup {setup.symbol} bloque : {reason}")
             continue
 
-        lots = calc_lot_size(balance, setup.risk_pct, setup.entry, setup.sl, setup.symbol)
-
-        # Securite : verifier que le risque reel (au min lot) ne depasse pas 25% du solde
-        sl_dist = abs(setup.entry - setup.sl)
-        pip_values = {"EURUSD": 10.0, "USDJPY": 9.0, "XAUUSD": 100.0}
-        pv = pip_values.get(setup.symbol, 10.0)
-        if "JPY" in setup.symbol:
-            pips = sl_dist * 100
-        elif "XAU" in setup.symbol:
-            pips = sl_dist * 10
-        else:
-            pips = sl_dist * 10000
-        actual_risk_usd = lots * pips * pv
-        actual_risk_pct = actual_risk_usd / balance
-        if actual_risk_pct > 0.25:
-            logger.warning(
-                f"[SKIP] {setup.symbol} : risque reel {actual_risk_pct*100:.0f}% "
-                f"({actual_risk_usd:.2f}$) depasse 25% du solde -- compte trop petit pour ce symbole"
-            )
-            continue
-
         try:
-            result = client.place_market_order(
-                symbol=setup.symbol,
-                side=setup.direction.lower(),
-                volume=lots,
-                sl=setup.sl,
-                tp=setup.tp,
-                comment=f"ULTME_MACRO_{setup.conviction}",
-            )
-            logger.success(
-                f"[TRADE] ORDRE PLACE : {setup.direction} {setup.symbol} "
-                f"{lots} lots @ {setup.entry} | SL={setup.sl} TP={setup.tp}"
-            )
+            if setup.order_type == "LIMIT":
+                result = client.place_limit_order(
+                    symbol=setup.symbol,
+                    side=setup.direction.lower(),
+                    volume=lots,
+                    price=setup.entry,
+                    sl=setup.sl,
+                    tp=setup.tp,
+                    comment=f"ULTME_MACRO_{setup.conviction}",
+                )
+                logger.success(
+                    f"[TRADE] ORDRE LIMITE : {setup.direction} {setup.symbol} "
+                    f"{lots} lots @ {setup.entry} | SL={setup.sl} TP={setup.tp}"
+                )
+            else:
+                result = client.place_market_order(
+                    symbol=setup.symbol,
+                    side=setup.direction.lower(),
+                    volume=lots,
+                    sl=setup.sl,
+                    tp=setup.tp,
+                    comment=f"ULTME_MACRO_{setup.conviction}",
+                )
+                logger.success(
+                    f"[TRADE] ORDRE MARCHE : {setup.direction} {setup.symbol} "
+                    f"{lots} lots @ {setup.entry} | SL={setup.sl} TP={setup.tp}"
+                )
             logger.debug(f"API response : {result}")
             placed += 1
+            portfolio_risk_usd += trade_risk_usd
         except Exception as e:
             logger.error(f"[ERR] Echec ordre {setup.symbol} : {e}")
 
@@ -165,4 +184,5 @@ def main(dry_run: bool = False, status_only: bool = False):
 if __name__ == "__main__":
     dry_run     = "--dry-run" in sys.argv
     status_only = "--status"  in sys.argv
-    main(dry_run=dry_run, status_only=status_only)
+    use_limit   = "--limit"   in sys.argv
+    main(dry_run=dry_run, status_only=status_only, use_limit=use_limit)

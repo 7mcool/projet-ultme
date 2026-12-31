@@ -17,6 +17,7 @@ CONVICTION_RISK = {
 MIN_RR = 3.0          # R:R minimum accepté
 SL_ATR_MULT = 1.5     # SL = 1.5 × ATR daily
 TP_ATR_MULT = 7.5     # TP = 7.5 × ATR daily → R:R = 5:1
+LIMIT_RETRACE = 0.3   # Entrée limite = 0.3 × ATR en faveur (retracement)
 
 INSTRUMENTS = ["EURUSD", "USDJPY", "XAUUSD"]
 
@@ -26,18 +27,21 @@ class Setup:
     symbol:      str
     direction:   str          # BUY | SELL
     conviction:  str          # HIGH | MEDIUM | LOW
-    entry:       float        # prix d'entrée (marché actuel)
+    entry:       float        # prix d'entrée (marché ou limite)
     sl:          float        # stop loss
     tp:          float        # take profit
     rr:          float        # R:R réel
     risk_pct:    float        # % du capital à risquer
     reason:      str
+    order_type:  str = "MARKET"   # MARKET | LIMIT
 
 
-def compute_setup(symbol: str, balance: float) -> Optional[Setup]:
+def compute_setup(symbol: str, balance: float, use_limit: bool = False) -> Optional[Setup]:
     """
     Calcule un setup complet pour un instrument.
-    Retourne None si pas de signal exploitable.
+
+    use_limit=True : ordre limite 0.3×ATR en faveur (meilleur prix, R:R amélioré).
+    use_limit=False : ordre marché (exécution immédiate, certaine).
     """
     analysis = trend_analysis(symbol)
 
@@ -46,11 +50,20 @@ def compute_setup(symbol: str, balance: float) -> Optional[Setup]:
 
     direction  = analysis["direction"]
     conviction = analysis["conviction"]
-    entry      = analysis["close"]
+    close      = analysis["close"]
     atr        = analysis["atr_daily"]
 
     if atr <= 0:
         return None
+
+    # Prix d'entrée : marché ou limite retracée
+    if use_limit:
+        retrace = atr * LIMIT_RETRACE
+        entry = close - retrace if direction == "BUY" else close + retrace
+        order_type = "LIMIT"
+    else:
+        entry = close
+        order_type = "MARKET"
 
     sl_dist = atr * SL_ATR_MULT
     tp_dist = atr * TP_ATR_MULT
@@ -69,16 +82,18 @@ def compute_setup(symbol: str, balance: float) -> Optional[Setup]:
 
     risk_pct = CONVICTION_RISK.get(conviction, 0.01)
 
+    decimals = 3 if "JPY" in symbol else (1 if "XAU" in symbol else 5)
     return Setup(
         symbol=symbol,
         direction=direction,
         conviction=conviction,
-        entry=round(entry, 5),
-        sl=round(sl, 5),
-        tp=round(tp, 5),
+        entry=round(entry, decimals),
+        sl=round(sl, decimals),
+        tp=round(tp, decimals),
         rr=round(rr, 2),
         risk_pct=risk_pct,
         reason=analysis["reason"],
+        order_type=order_type,
     )
 
 
@@ -128,11 +143,11 @@ def calc_lot_size(
     return lots
 
 
-def scan_all(balance: float) -> list[Setup]:
+def scan_all(balance: float, use_limit: bool = False) -> list[Setup]:
     """Scanne tous les instruments et retourne les setups valides."""
     setups = []
     for sym in INSTRUMENTS:
-        setup = compute_setup(sym, balance)
+        setup = compute_setup(sym, balance, use_limit=use_limit)
         if setup:
             setups.append(setup)
     # Trier par conviction (HIGH en premier)

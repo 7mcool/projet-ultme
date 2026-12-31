@@ -219,11 +219,28 @@ class ExnessClient:
     def close_position(self, position_id: str) -> dict:
         return self._delete(f"/v1/trading/accounts/{self.ACCT_ID}/positions/{position_id}")
 
-    def modify_position(self, position_id: str, sl: Optional[float] = None, tp: Optional[float] = None) -> dict:
+    def modify_sltp(self, order_id: str, sl: Optional[float] = None, tp: Optional[float] = None) -> dict:
+        """Modifie SL/TP via l'ordre sltp (PATCH /orders/{order_id})."""
         body = {}
         if sl is not None: body["stop_loss_price"]   = str(sl)
         if tp is not None: body["take_profit_price"] = str(tp)
-        return self._patch(f"/v1/trading/accounts/{self.ACCT_ID}/positions/{position_id}", body)
+        return self._patch(f"/v1/trading/accounts/{self.ACCT_ID}/orders/{order_id}", body)
+
+    def modify_position(self, position_id: str, sl: Optional[float] = None, tp: Optional[float] = None) -> dict:
+        """Modifie SL/TP d'une position en trouvant son ordre sltp dans le snapshot."""
+        snap = self.get_account()
+        orders = snap.get("orders") or []
+        sltp_order = next(
+            (o for o in orders if o.get("position_id") == str(position_id) and o.get("order_type") == "sltp"),
+            None
+        )
+        if sltp_order:
+            return self.modify_sltp(sltp_order["order_id"], sl=sl, tp=tp)
+        # Fallback : POST un nouvel ordre sltp
+        body: dict = {"position_id": str(position_id), "order_type": "sltp"}
+        if sl is not None: body["stop_loss_price"]   = str(sl)
+        if tp is not None: body["take_profit_price"] = str(tp)
+        return self._post(f"/v1/trading/accounts/{self.ACCT_ID}/orders", body)
 
     def place_market_order(
         self,

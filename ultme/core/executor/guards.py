@@ -13,8 +13,11 @@ DB_PATH = os.getenv("DB_PATH", "./data/ultme.db")
 
 MAX_DAILY_DD_PCT        = float(os.getenv("MAX_DAILY_DD_PCT",        "5.0"))
 MAX_CONSECUTIVE_LOSSES  = int(os.getenv("MAX_CONSECUTIVE_LOSSES",    "3"))
-MAX_SIMULTANEOUS_POS    = int(os.getenv("MAX_SIMULTANEOUS_POS",      "4"))
 MAX_RISK_PER_TRADE_PCT  = float(os.getenv("MAX_RISK_PER_TRADE_PCT",  "5.0"))
+# Risque portefeuille total (toutes positions ouvertes + nouveau trade)
+MAX_PORTFOLIO_RISK_PCT  = float(os.getenv("MAX_PORTFOLIO_RISK_PCT",  "15.0"))
+# Garde de securite absolu (nb positions) — seulement limite extreme
+MAX_SIMULTANEOUS_POS    = int(os.getenv("MAX_SIMULTANEOUS_POS",      "10"))
 ALLOW_REAL_TRADING      = os.getenv("ALLOW_REAL_TRADING", "false").lower() == "true"
 
 
@@ -40,10 +43,14 @@ def check_all(
     open_positions: int,
     risk_pct: float,
     env: str = "demo",
+    portfolio_risk_pct: float = 0.0,
 ) -> tuple[bool, str]:
     """
     Vérifie tous les garde-fous avant de placer un ordre.
     Retourne (ok: bool, raison: str).
+
+    portfolio_risk_pct : risque total portefeuille cumulé (positions existantes + ce trade),
+                         exprimé en % du capital. 0 = pas de tracking.
     """
 
     if env == "real" and not ALLOW_REAL_TRADING:
@@ -52,8 +59,14 @@ def check_all(
     if risk_pct > MAX_RISK_PER_TRADE_PCT:
         return False, f"Risque {risk_pct}% > max {MAX_RISK_PER_TRADE_PCT}%"
 
+    if portfolio_risk_pct > 0 and portfolio_risk_pct > MAX_PORTFOLIO_RISK_PCT:
+        return False, (
+            f"Risque portefeuille {portfolio_risk_pct:.1f}% > max {MAX_PORTFOLIO_RISK_PCT}% "
+            f"-- attendre cloture d'une position ou augmentation du capital"
+        )
+
     if open_positions >= MAX_SIMULTANEOUS_POS:
-        return False, f"Max positions simultanées atteint ({MAX_SIMULTANEOUS_POS})"
+        return False, f"Plafond absolu atteint ({MAX_SIMULTANEOUS_POS} positions)"
 
     today = str(date.today())
     conn  = _db()
