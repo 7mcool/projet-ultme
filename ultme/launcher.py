@@ -101,9 +101,9 @@ def main(dry_run: bool = False, status_only: bool = False):
         logger.info("DRY RUN -- aucun ordre place.")
         return
 
-    # 5. Placement des ordres (max 2 setups par session)
+    # 5. Placement des ordres
     placed = 0
-    for setup in setups[:2]:
+    for setup in setups:
         # Garde-fous
         ok, reason = check_all(
             balance=balance,
@@ -116,6 +116,25 @@ def main(dry_run: bool = False, status_only: bool = False):
             continue
 
         lots = calc_lot_size(balance, setup.risk_pct, setup.entry, setup.sl, setup.symbol)
+
+        # Securite : verifier que le risque reel (au min lot) ne depasse pas 25% du solde
+        sl_dist = abs(setup.entry - setup.sl)
+        pip_values = {"EURUSD": 10.0, "USDJPY": 9.0, "XAUUSD": 100.0}
+        pv = pip_values.get(setup.symbol, 10.0)
+        if "JPY" in setup.symbol:
+            pips = sl_dist * 100
+        elif "XAU" in setup.symbol:
+            pips = sl_dist * 10
+        else:
+            pips = sl_dist * 10000
+        actual_risk_usd = lots * pips * pv
+        actual_risk_pct = actual_risk_usd / balance
+        if actual_risk_pct > 0.25:
+            logger.warning(
+                f"[SKIP] {setup.symbol} : risque reel {actual_risk_pct*100:.0f}% "
+                f"({actual_risk_usd:.2f}$) depasse 25% du solde -- compte trop petit pour ce symbole"
+            )
+            continue
 
         try:
             result = client.place_market_order(

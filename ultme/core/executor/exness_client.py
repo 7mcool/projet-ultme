@@ -221,8 +221,8 @@ class ExnessClient:
 
     def modify_position(self, position_id: str, sl: Optional[float] = None, tp: Optional[float] = None) -> dict:
         body = {}
-        if sl is not None: body["stop_loss"]   = str(sl)
-        if tp is not None: body["take_profit"] = str(tp)
+        if sl is not None: body["stop_loss_price"]   = str(sl)
+        if tp is not None: body["take_profit_price"] = str(tp)
         return self._patch(f"/v1/trading/accounts/{self.ACCT_ID}/positions/{position_id}", body)
 
     def place_market_order(
@@ -241,8 +241,8 @@ class ExnessClient:
             "volume":     str(volume),
             "comment":    comment,
         }
-        if sl is not None: body["stop_loss"]   = str(sl)
-        if tp is not None: body["take_profit"] = str(tp)
+        if sl is not None: body["stop_loss_price"]   = str(sl)
+        if tp is not None: body["take_profit_price"] = str(tp)
         logger.info(f"MARKET {side.upper()} {symbol} vol={volume} sl={sl} tp={tp}")
         result = self._post(f"/v1/trading/accounts/{self.ACCT_ID}/positions", body)
         # Le résultat est 202 avec operation_id — on le retourne directement
@@ -266,8 +266,8 @@ class ExnessClient:
             "type":       "LIMIT",
             "comment":    comment,
         }
-        if sl is not None: body["stop_loss"]   = str(sl)
-        if tp is not None: body["take_profit"] = str(tp)
+        if sl is not None: body["stop_loss_price"]   = str(sl)
+        if tp is not None: body["take_profit_price"] = str(tp)
         logger.info(f"LIMIT {side.upper()} {symbol} @ {price} vol={volume}")
         return self._post(f"/v1/trading/accounts/{self.ACCT_ID}/orders", body)
 
