@@ -13,9 +13,9 @@ DB_PATH = os.getenv("DB_PATH", "./data/ultme.db")
 
 MAX_DAILY_DD_PCT        = float(os.getenv("MAX_DAILY_DD_PCT",        "5.0"))
 MAX_CONSECUTIVE_LOSSES  = int(os.getenv("MAX_CONSECUTIVE_LOSSES",    "3"))
-MAX_RISK_PER_TRADE_PCT  = float(os.getenv("MAX_RISK_PER_TRADE_PCT",  "5.0"))
+MAX_RISK_PER_TRADE_PCT  = float(os.getenv("MAX_RISK_PER_TRADE_PCT",  "60.0"))
 # Risque portefeuille total (toutes positions ouvertes + nouveau trade)
-MAX_PORTFOLIO_RISK_PCT  = float(os.getenv("MAX_PORTFOLIO_RISK_PCT",  "15.0"))
+MAX_PORTFOLIO_RISK_PCT  = float(os.getenv("MAX_PORTFOLIO_RISK_PCT",  "120.0"))
 # Garde de securite absolu (nb positions) — seulement limite extreme
 MAX_SIMULTANEOUS_POS    = int(os.getenv("MAX_SIMULTANEOUS_POS",      "10"))
 ALLOW_REAL_TRADING      = os.getenv("ALLOW_REAL_TRADING", "false").lower() == "true"

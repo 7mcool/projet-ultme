@@ -102,27 +102,7 @@ def main(dry_run: bool = False, status_only: bool = False, force_market: bool = 
         logger.info("[--] Aucun setup valide detecte -- marche sans tendance claire")
         return
 
-    logger.info(f"[OK] {len(setups)} setup(s) detecte(s):")
-    for s in setups:
-        lots = calc_lot_size(balance, s.risk_pct, s.entry, s.sl, s.symbol)
-        risk_usd = balance * s.risk_pct
-        tp_usd   = risk_usd * s.rr
-
-        direction_mark = "[BUY]" if s.direction == "BUY" else "[SELL]"
-        print(f"  {direction_mark} {s.symbol} [{s.order_type}]")
-        print(f"     Direction  : {s.direction} ({s.conviction})")
-        print(f"     Entree     : {s.entry}")
-        print(f"     SL         : {s.sl}  (risque ~${risk_usd:.2f})")
-        print(f"     TP         : {s.tp}  (gain cible ~${tp_usd:.2f})")
-        print(f"     R:R        : 1:{s.rr}")
-        print(f"     Lots       : {lots}")
-        print(f"     Raison     : {s.reason}\n")
-
-    if dry_run:
-        logger.info("DRY RUN -- aucun ordre place.")
-        return
-
-    # Utilitaire : calcul risque reel en $ pour une position
+    # Utilitaire risque réel (défini ici pour être disponible dans l'affichage ET le placement)
     def _actual_risk_usd(symbol, entry, sl, lots):
         sl_dist = abs(entry - sl)
         pv = {"EURUSD": 10.0, "USDJPY": 9.0, "XAUUSD": 100.0}.get(symbol, 10.0)
@@ -133,6 +113,33 @@ def main(dry_run: bool = False, status_only: bool = False, force_market: bool = 
         else:
             pips = sl_dist * 10000
         return lots * pips * pv
+
+    logger.info(f"[OK] {len(setups)} setup(s) detecte(s):")
+    for s in setups:
+        lots     = calc_lot_size(balance, s.risk_pct, s.entry, s.sl, s.symbol)
+        actual_r = _actual_risk_usd(s.symbol, s.entry, s.sl, lots)
+        pv       = {"EURUSD": 10.0, "USDJPY": 9.0, "XAUUSD": 100.0}.get(s.symbol, 10.0)
+        if "JPY" in s.symbol:
+            tp_pips = abs(s.entry - s.tp) * 100
+        elif "XAU" in s.symbol:
+            tp_pips = abs(s.entry - s.tp) * 10
+        else:
+            tp_pips = abs(s.entry - s.tp) * 10000
+        actual_tp = lots * tp_pips * pv
+
+        direction_mark = "[BUY]" if s.direction == "BUY" else "[SELL]"
+        print(f"  {direction_mark} {s.symbol} [{s.order_type}]")
+        print(f"     Direction  : {s.direction} ({s.conviction})")
+        print(f"     Entree     : {s.entry}")
+        print(f"     SL         : {s.sl}  (risque REEL ~${actual_r:.2f} = {actual_r/balance*100:.0f}% capital)")
+        print(f"     TP         : {s.tp}  (gain cible ~${actual_tp:.2f})")
+        print(f"     R:R        : 1:{s.rr}")
+        print(f"     Lots       : {lots}")
+        print(f"     Raison     : {s.reason}\n")
+
+    if dry_run:
+        logger.info("DRY RUN -- aucun ordre place.")
+        return
 
     # 5. Placement des ordres
     placed = 0
