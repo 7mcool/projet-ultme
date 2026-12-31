@@ -2,17 +2,17 @@
 ULTME Launcher — Point d'entrée principal.
 
 Usage :
-  python -m ultme.launcher             # Ordres LIMITES par défaut (meilleur prix)
-  python -m ultme.launcher --market    # Forcer ordres marché (exécution immédiate)
+  python -m ultme.launcher             # Auto : MARKET si prix déjà au niveau, sinon LIMIT
+  python -m ultme.launcher --market    # Forcer MARKET sur tous les setups
   python -m ultme.launcher --dry-run   # Analyse sans placer d'ordres
-  python -m ultme.launcher --status    # Affiche les positions + ordres en attente
+  python -m ultme.launcher --status    # Affiche positions + ordres en attente + SL/TP
 
-Comportement par défaut :
-  - Toujours tenter une entrée limite (retracement 0.3×ATR)
-  - Si un ordre limite est déjà en attente pour l'instrument → skip
-  - Si une position est déjà ouverte pour l'instrument → skip
-  - Ordres limites laissés en attente indéfiniment (macro = semaines)
-  - Market uniquement si --market explicite
+Comportement par défaut (auto) :
+  - Calcule l'entrée idéale = close_weekly ± 0.3×ATR
+  - Si le prix daily actuel est DÉJÀ à ce niveau → MARKET (exécution immédiate)
+  - Sinon → LIMIT (en attente indéfiniment jusqu'à remplissage naturel)
+  - Skip si instrument déjà couvert (position ouverte ou ordre en attente)
+  - 1 position par instrument max
 """
 
 import sys
@@ -31,14 +31,14 @@ logger.add(sys.stderr, level="INFO", format="<green>{time:HH:mm:ss}</green> | <l
 logger.add("logs/ultme_{time:YYYY-MM-DD}.log", level="DEBUG", rotation="1 day")
 
 
-def main(dry_run: bool = False, status_only: bool = False, use_limit: bool = True):
+def main(dry_run: bool = False, status_only: bool = False, force_market: bool = False):
     from ultme.core.executor.exness_client import ExnessClient, APIError
     from ultme.core.executor.guards import check_all, record_trade_start
     from ultme.strategies.macro_swing.analyzer import scan_all, calc_lot_size
 
     print("\n" + "=" * 60)
     print("  ULTME - Sovereign Macro Intelligence")
-    mode_label = "[DRY RUN]" if dry_run else ("[LIVE DEMO LIMIT]" if use_limit else "[LIVE DEMO MARKET FORCE]")
+    mode_label = "[DRY RUN]" if dry_run else ("[LIVE DEMO MARKET FORCE]" if force_market else "[LIVE DEMO AUTO]")
     print(f"  {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {mode_label}")
     print("=" * 60 + "\n")
 
@@ -95,8 +95,8 @@ def main(dry_run: bool = False, status_only: bool = False, use_limit: bool = Tru
         return
 
     # 4. Analyse macro — scan tous les instruments
-    logger.info(f"Analyse macro (W1/D1) en cours... [{'LIMIT' if use_limit else 'MARKET'}]")
-    setups = scan_all(balance, use_limit=use_limit)
+    logger.info(f"Analyse macro (W1/D1) en cours... [{'MARKET FORCE' if force_market else 'AUTO'}]")
+    setups = scan_all(balance, force_market=force_market)
 
     if not setups:
         logger.info("[--] Aucun setup valide detecte -- marche sans tendance claire")
@@ -205,8 +205,7 @@ def main(dry_run: bool = False, status_only: bool = False, use_limit: bool = Tru
 
 
 if __name__ == "__main__":
-    dry_run     = "--dry-run" in sys.argv
-    status_only = "--status"  in sys.argv
-    # Par défaut : LIMIT. --market force l'exécution immédiate au prix du marché.
-    use_limit   = "--market" not in sys.argv
-    main(dry_run=dry_run, status_only=status_only, use_limit=use_limit)
+    dry_run      = "--dry-run" in sys.argv
+    status_only  = "--status"  in sys.argv
+    force_market = "--market"  in sys.argv
+    main(dry_run=dry_run, status_only=status_only, force_market=force_market)

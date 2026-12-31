@@ -36,34 +36,51 @@ class Setup:
     order_type:  str = "MARKET"   # MARKET | LIMIT
 
 
-def compute_setup(symbol: str, balance: float, use_limit: bool = False) -> Optional[Setup]:
+def compute_setup(symbol: str, balance: float, force_market: bool = False) -> Optional[Setup]:
     """
     Calcule un setup complet pour un instrument.
 
-    use_limit=True : ordre limite 0.3×ATR en faveur (meilleur prix, R:R amélioré).
-    use_limit=False : ordre marché (exécution immédiate, certaine).
+    Décision automatique MARKET vs LIMIT :
+    - Prix limite idéal = close_weekly ± 0.3×ATR (légère retracement en faveur)
+    - Si le prix daily actuel est DÉJÀ à ce niveau ou mieux → MARKET (exécution immédiate)
+    - Sinon → LIMIT en attente jusqu'au remplissage naturel
+
+    force_market=True : forcer MARKET quoi qu'il arrive (--market flag).
     """
     analysis = trend_analysis(symbol)
 
     if analysis["direction"] == "FLAT":
         return None
 
-    direction  = analysis["direction"]
-    conviction = analysis["conviction"]
-    close      = analysis["close"]
-    atr        = analysis["atr_daily"]
+    direction    = analysis["direction"]
+    conviction   = analysis["conviction"]
+    close_w      = analysis["close"]         # close hebdomadaire (référence)
+    close_d      = analysis["close_daily"]   # close daily (prix actuel)
+    atr          = analysis["atr_daily"]
 
     if atr <= 0:
         return None
 
-    # Prix d'entrée : marché ou limite retracée
-    if use_limit:
-        retrace = atr * LIMIT_RETRACE
-        entry = close - retrace if direction == "BUY" else close + retrace
-        order_type = "LIMIT"
+    # Prix d'entrée idéal (légère retracement = meilleur prix que le marché actuel)
+    retrace = atr * LIMIT_RETRACE
+    if direction == "BUY":
+        ideal_entry = close_w - retrace   # acheter légèrement plus bas
     else:
-        entry = close
+        ideal_entry = close_w + retrace   # vendre légèrement plus haut
+
+    # Décision : si le prix daily est déjà au niveau idéal ou mieux → MARKET
+    if force_market:
         order_type = "MARKET"
+        entry = close_d
+    elif direction == "BUY" and close_d <= ideal_entry:
+        order_type = "MARKET"   # prix déjà bas → acheter maintenant
+        entry = close_d
+    elif direction == "SELL" and close_d >= ideal_entry:
+        order_type = "MARKET"   # prix déjà haut → vendre maintenant
+        entry = close_d
+    else:
+        order_type = "LIMIT"
+        entry = ideal_entry
 
     sl_dist = atr * SL_ATR_MULT
     tp_dist = atr * TP_ATR_MULT
@@ -143,11 +160,11 @@ def calc_lot_size(
     return lots
 
 
-def scan_all(balance: float, use_limit: bool = False) -> list[Setup]:
+def scan_all(balance: float, force_market: bool = False) -> list[Setup]:
     """Scanne tous les instruments et retourne les setups valides."""
     setups = []
     for sym in INSTRUMENTS:
-        setup = compute_setup(sym, balance, use_limit=use_limit)
+        setup = compute_setup(sym, balance, force_market=force_market)
         if setup:
             setups.append(setup)
     # Trier par conviction (HIGH en premier)

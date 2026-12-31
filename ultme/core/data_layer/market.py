@@ -103,14 +103,15 @@ def trend_analysis(symbol: str) -> dict:
         conviction = "LOW"
 
     result = {
-        "symbol":      symbol,
-        "direction":   direction,
-        "conviction":  conviction,
-        "close":       close_w,
-        "atr_weekly":  round(atr_w, 5),
-        "atr_daily":   round(atr_d, 5),
-        "ma20_weekly": round(ma20w, 5),
-        "pct_4w":      round(pct_change_4w, 2),
+        "symbol":        symbol,
+        "direction":     direction,
+        "conviction":    conviction,
+        "close":         close_w,       # référence hebdomadaire (biais macro)
+        "close_daily":   close_d,       # prix daily = plus récent (décision market vs limit)
+        "atr_weekly":    round(atr_w, 5),
+        "atr_daily":     round(atr_d, 5),
+        "ma20_weekly":   round(ma20w, 5),
+        "pct_4w":        round(pct_change_4w, 2),
         "reason": (
             f"Prix {'au-dessus' if above_ma20 else 'en-dessous'} MA20W, "
             f"{'au-dessus' if above_ma50 else 'en-dessous'} MA50W, "
