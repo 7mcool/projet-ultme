@@ -128,17 +128,23 @@ def manage_position(
 
     # ── Pyramide aux niveaux R configurables (seulement si compte sécurisé) ─
     # max_pyramid=2 → niveaux 1R, 2R  /  max_pyramid=4 → + 3R, 4R (mode session agressif)
-    for level in range(1, max_pyramid + 1):
-        if r >= float(level) and level not in pos.pyramid_done and pos.secured:
-            try:
-                lots_added = _add_pyramid_unit(client, pos, balance, open_pos_count)
-                if lots_added:
-                    pos.pyramid_done.append(level)
-                    logger.info(f"[PYRAMID] {pos.symbol} +{level}R : {lots_added} lots ajoutés")
-                    if notify:
-                        notify(f"🔺 PYRAMIDE {pos.symbol}\n+{lots_added} lots à +{level}R | SL=BE précédent")
-            except Exception as e:
-                logger.warning(f"Pyramide +{level}R {pos.symbol} : {e}")
+    # Une seule pyramide par tick pour éviter de sauter plusieurs niveaux d'un coup
+    # et laisser check_all voir le vrai nombre de positions ouvertes.
+    pending_levels = [
+        lvl for lvl in range(1, max_pyramid + 1)
+        if r >= float(lvl) and lvl not in pos.pyramid_done and pos.secured
+    ]
+    if pending_levels:
+        level = pending_levels[0]   # un seul niveau par tick
+        try:
+            lots_added = _add_pyramid_unit(client, pos, balance, open_pos_count)
+            if lots_added:
+                pos.pyramid_done.append(level)
+                logger.info(f"[PYRAMID] {pos.symbol} +{level}R : {lots_added} lots ajoutés")
+                if notify:
+                    notify(f"🔺 PYRAMIDE {pos.symbol}\n+{lots_added} lots à +{level}R | SL=BE précédent")
+        except Exception as e:
+            logger.warning(f"Pyramide +{level}R {pos.symbol} : {e}")
 
     return pos
 
@@ -148,6 +154,7 @@ def _add_pyramid_unit(client, pos: ManagedPosition, balance: float, open_pos_cou
     Ouvre un nouveau trade dans le même sens — SL au breakeven.
     Retourne le volume ajouté, ou 0.0 si bloqué.
     """
+    import os
     from ultme.strategies.macro_swing.analyzer import calc_lot_size
     from ultme.core.executor.guards import check_all
 
@@ -165,7 +172,9 @@ def _add_pyramid_unit(client, pos: ManagedPosition, balance: float, open_pos_cou
     risk_usd = lots * (sl_dist * mult) * pv
     risk_pct = risk_usd / balance * 100 if balance > 0 else 999
 
-    ok, reason = check_all(balance, open_pos_count, risk_pct)
+    # Passe l'env réel pour que le guard ALLOW_REAL_TRADING soit vérifié
+    env = os.getenv("EXNESS_ENV", "demo")
+    ok, reason = check_all(balance, open_pos_count, risk_pct, env=env)
     if not ok:
         logger.warning(f"[PYRAMID] {pos.symbol} bloqué par garde : {reason}")
         return 0.0

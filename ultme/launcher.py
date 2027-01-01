@@ -312,6 +312,11 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
             positions = snap.get("positions") or []
             orders    = snap.get("orders") or []
 
+            # Garantit que les guards journaliers (DD, pertes consécutives) sont initialisés
+            # même si main() a été sauté (démarrage hors session).
+            from ultme.core.executor.guards import record_trade_start
+            record_trade_start(balance)
+
             open_ids = set()
             for p in positions:
                 if p.get("state") != "open":
@@ -340,10 +345,12 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
                 if current_price == 0:
                     continue
 
+                # Pyramide bloquée hors session : partial close et SL moves restent actifs
+                pyramid_this_tick = max_pyramid_levels if in_session else 0
                 tracked[pid] = manage_position(
                     client, tracked[pid], current_price, balance,
                     open_pos_count=len(open_ids),
-                    max_pyramid=max_pyramid_levels,
+                    max_pyramid=pyramid_this_tick,
                     notify=_notify,
                 )
 
