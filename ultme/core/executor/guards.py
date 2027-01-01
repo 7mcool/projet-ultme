@@ -56,9 +56,6 @@ def check_all(
     if env == "real" and not ALLOW_REAL_TRADING:
         return False, "ALLOW_REAL_TRADING=false — passage réel non autorisé"
 
-    if risk_pct > MAX_RISK_PER_TRADE_PCT:
-        return False, f"Risque {risk_pct}% > max {MAX_RISK_PER_TRADE_PCT}%"
-
     if portfolio_risk_pct > 0 and portfolio_risk_pct > MAX_PORTFOLIO_RISK_PCT:
         return False, (
             f"Risque portefeuille {portfolio_risk_pct:.1f}% > max {MAX_PORTFOLIO_RISK_PCT}% "

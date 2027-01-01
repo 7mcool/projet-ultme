@@ -109,7 +109,7 @@ def main(dry_run: bool = False, status_only: bool = False, force_market: bool = 
         if "JPY" in symbol:
             pips = sl_dist * 100
         elif "XAU" in symbol:
-            pips = sl_dist * 10
+            pips = sl_dist        # XAUUSD: 1 point = 1 pip (oz price)
         else:
             pips = sl_dist * 10000
         return lots * pips * pv
@@ -122,7 +122,7 @@ def main(dry_run: bool = False, status_only: bool = False, force_market: bool = 
         if "JPY" in s.symbol:
             tp_pips = abs(s.entry - s.tp) * 100
         elif "XAU" in s.symbol:
-            tp_pips = abs(s.entry - s.tp) * 10
+            tp_pips = abs(s.entry - s.tp)
         else:
             tp_pips = abs(s.entry - s.tp) * 10000
         actual_tp = lots * tp_pips * pv
