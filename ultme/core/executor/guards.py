@@ -51,16 +51,31 @@ def check_all(
 
     portfolio_risk_pct : risque total portefeuille cumulé (positions existantes + ce trade),
                          exprimé en % du capital. 0 = pas de tracking.
+
+    Les checks de risque en % (par trade et portefeuille) ne s'appliquent qu'en réel :
+    sur un compte démo $20, le minimum de 0.01 lot dépasse systématiquement les seuils —
+    ce serait bloquer toute expérimentation. Le seul guard non contournable est
+    ALLOW_REAL_TRADING pour le compte réel.
     """
 
     if env == "real" and not ALLOW_REAL_TRADING:
         return False, "ALLOW_REAL_TRADING=false — passage réel non autorisé"
 
-    if portfolio_risk_pct > 0 and portfolio_risk_pct > MAX_PORTFOLIO_RISK_PCT:
-        return False, (
-            f"Risque portefeuille {portfolio_risk_pct:.1f}% > max {MAX_PORTFOLIO_RISK_PCT}% "
-            f"-- attendre cloture d'une position ou augmentation du capital"
-        )
+    # Guards de risque en % : uniquement pour le compte réel
+    if env == "real":
+        if risk_pct > MAX_RISK_PER_TRADE_PCT:
+            return False, (
+                f"Risque trade {risk_pct:.1f}% > max {MAX_RISK_PER_TRADE_PCT}% par trade"
+            )
+        if portfolio_risk_pct > 0 and portfolio_risk_pct > MAX_PORTFOLIO_RISK_PCT:
+            return False, (
+                f"Risque portefeuille {portfolio_risk_pct:.1f}% > max {MAX_PORTFOLIO_RISK_PCT}% "
+                f"-- attendre cloture d'une position ou augmentation du capital"
+            )
+    else:
+        # Demo : log informatif seulement, jamais bloquant
+        if risk_pct > MAX_RISK_PER_TRADE_PCT:
+            logger.warning(f"[DEMO] Risque trade {risk_pct:.1f}% dépasse seuil réel ({MAX_RISK_PER_TRADE_PCT}%) — OK en démo")
 
     if open_positions >= MAX_SIMULTANEOUS_POS:
         return False, f"Plafond absolu atteint ({MAX_SIMULTANEOUS_POS} positions)"
