@@ -371,7 +371,7 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
         except Exception as e:
             logger.error(f"[MONITOR] Erreur boucle : {e}")
             if tg:
-                tg.session_error(str(e))
+                tg.session_error(f"Erreur monitoring ({type(e).__name__}) — voir logs locaux")
 
 
 if __name__ == "__main__":
