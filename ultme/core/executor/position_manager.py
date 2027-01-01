@@ -69,6 +69,7 @@ def manage_position(
     open_pos_count: int = 1,
     max_pyramid: int = 2,
     notify: Callable[[str], None] | None = None,
+    existing_portfolio_risk_usd: float = 0.0,
 ) -> ManagedPosition:
     """
     Vérifie et applique la gestion pour une position.
@@ -137,7 +138,10 @@ def manage_position(
     if pending_levels:
         level = pending_levels[0]   # un seul niveau par tick
         try:
-            lots_added = _add_pyramid_unit(client, pos, balance, open_pos_count)
+            lots_added = _add_pyramid_unit(
+                client, pos, balance, open_pos_count,
+                existing_portfolio_risk_usd=existing_portfolio_risk_usd,
+            )
             if lots_added:
                 pos.pyramid_done.append(level)
                 logger.info(f"[PYRAMID] {pos.symbol} +{level}R : {lots_added} lots ajoutés")
@@ -149,10 +153,17 @@ def manage_position(
     return pos
 
 
-def _add_pyramid_unit(client, pos: ManagedPosition, balance: float, open_pos_count: int) -> float:
+def _add_pyramid_unit(
+    client,
+    pos: ManagedPosition,
+    balance: float,
+    open_pos_count: int,
+    existing_portfolio_risk_usd: float = 0.0,
+) -> float:
     """
     Ouvre un nouveau trade dans le même sens — SL au breakeven.
     Retourne le volume ajouté, ou 0.0 si bloqué.
+    existing_portfolio_risk_usd : risque total $ de toutes les positions ouvertes avant cet ordre.
     """
     import os
     from ultme.strategies.macro_swing.analyzer import calc_lot_size
@@ -165,21 +176,21 @@ def _add_pyramid_unit(client, pos: ManagedPosition, balance: float, open_pos_cou
     lots   = calc_lot_size(balance, 0.01, pos.entry, pos.sl_initial, pos.symbol)
     new_sl = round(pos.entry, _prec(pos.symbol))
 
-    # Distance SL en R pour le garde (si SL = entrée, risque théorique ~0 — utilise SL initial)
-    sl_dist = abs(pos.entry - new_sl) or abs(pos.entry - pos.sl_initial)
+    # Risque de cette pyramide seule (SL=BE → distance quasi nulle → utilise SL initial)
+    sl_dist  = abs(pos.entry - new_sl) or abs(pos.entry - pos.sl_initial)
     pv       = PIP_VALUES.get(pos.symbol, 10.0)
     mult     = PIP_MULT.get(pos.symbol, 10000)
     risk_usd = lots * (sl_dist * mult) * pv
     risk_pct = risk_usd / balance * 100 if balance > 0 else 999
 
-    # Passe l'env réel et le risque cumulatif au garde portefeuille.
-    # risk_pct est le risque de cette pyramide seule ; on le passe aussi comme
-    # portfolio_risk_pct minimum — le guard bloquera si même cette unité dépasse le cap.
+    # Risque portefeuille total projeté = toutes les positions ouvertes + cette pyramide
+    total_portfolio_risk_pct = (existing_portfolio_risk_usd + risk_usd) / balance * 100 if balance > 0 else 999
+
     env = os.getenv("EXNESS_ENV", "demo")
     ok, reason = check_all(
         balance, open_pos_count, risk_pct,
         env=env,
-        portfolio_risk_pct=risk_pct,  # borne basse conservatrice
+        portfolio_risk_pct=total_portfolio_risk_pct,
     )
     if not ok:
         logger.warning(f"[PYRAMID] {pos.symbol} bloqué par garde : {reason}")

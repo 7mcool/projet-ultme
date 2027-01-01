@@ -330,6 +330,24 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
             from ultme.core.executor.guards import record_trade_start
             record_trade_start(balance)
 
+            # Calcule le risque portefeuille total AVANT la boucle pour le passer aux guards.
+            # Pour chaque position ouverte : lots × |entry − SL| × pip_mult × pip_value
+            _PV   = {"EURUSD": 10.0, "USDJPY": 9.0, "XAUUSD": 100.0}
+            _MULT = {"EURUSD": 10000, "USDJPY": 100, "XAUUSD": 1}
+            portfolio_risk_usd = 0.0
+            for _p in positions:
+                if _p.get("state") != "open":
+                    continue
+                _pid  = str(_p["position_id"])
+                _sltp = next((o for o in orders if o.get("position_id") == _pid and o.get("order_type") == "sltp"), None)
+                if not _sltp or not _sltp.get("stop_loss_price"):
+                    continue
+                _sym   = _p.get("instrument", "")
+                _entry = float(_p.get("open_price", 0))
+                _sl    = float(_sltp["stop_loss_price"])
+                _lots  = float(_p.get("volume", 0.01))
+                portfolio_risk_usd += _lots * (abs(_entry - _sl) * _MULT.get(_sym, 10000)) * _PV.get(_sym, 10.0)
+
             open_ids = set()
             for p in positions:
                 if p.get("state") != "open":
@@ -338,7 +356,7 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
                 symbol = p.get("instrument", "")
                 open_ids.add(pid)
 
-                sltp = next((o for o in orders if o.get("position_id") == pid and o.get("order_type") == "sltp"), None)
+                sltp     = next((o for o in orders if o.get("position_id") == pid and o.get("order_type") == "sltp"), None)
                 sl_price = float(sltp["stop_loss_price"])  if sltp and sltp.get("stop_loss_price")  else 0.0
                 tp_price = float(sltp["take_profit_price"]) if sltp and sltp.get("take_profit_price") else 0.0
 
@@ -358,13 +376,14 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
                 if current_price == 0:
                     continue
 
-                # Pyramide bloquée hors session : partial close et SL moves restent actifs
+                # Pyramide bloquée hors session ; partial close et SL moves restent actifs
                 pyramid_this_tick = max_pyramid_levels if in_session else 0
                 tracked[pid] = manage_position(
                     client, tracked[pid], current_price, balance,
                     open_pos_count=len(open_ids),
                     max_pyramid=pyramid_this_tick,
                     notify=_notify,
+                    existing_portfolio_risk_usd=portfolio_risk_usd,
                 )
 
             # Nettoie les positions fermées
