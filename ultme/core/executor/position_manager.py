@@ -172,9 +172,15 @@ def _add_pyramid_unit(client, pos: ManagedPosition, balance: float, open_pos_cou
     risk_usd = lots * (sl_dist * mult) * pv
     risk_pct = risk_usd / balance * 100 if balance > 0 else 999
 
-    # Passe l'env réel pour que le guard ALLOW_REAL_TRADING soit vérifié
+    # Passe l'env réel et le risque cumulatif au garde portefeuille.
+    # risk_pct est le risque de cette pyramide seule ; on le passe aussi comme
+    # portfolio_risk_pct minimum — le guard bloquera si même cette unité dépasse le cap.
     env = os.getenv("EXNESS_ENV", "demo")
-    ok, reason = check_all(balance, open_pos_count, risk_pct, env=env)
+    ok, reason = check_all(
+        balance, open_pos_count, risk_pct,
+        env=env,
+        portfolio_risk_pct=risk_pct,  # borne basse conservatrice
+    )
     if not ok:
         logger.warning(f"[PYRAMID] {pos.symbol} bloqué par garde : {reason}")
         return 0.0

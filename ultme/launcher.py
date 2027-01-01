@@ -308,12 +308,25 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
 
             client = ExnessClient()
             snap   = client.get_account()
-            balance = float(snap.get("account_state", {}).get("balance", 20))
+
+            # Valide le solde avant tout — un snapshot invalide ne doit pas
+            # initialiser les guards avec une valeur par défaut (20$) qui fausserait
+            # le calcul de DD journalier.
+            raw_balance = snap.get("account_state", {}).get("balance")
+            try:
+                balance = float(raw_balance)
+                if balance <= 0:
+                    raise ValueError("balance <= 0")
+            except (TypeError, ValueError):
+                logger.warning(f"[MONITOR] Solde invalide ({raw_balance!r}) — tick ignoré")
+                client.close()
+                continue
+
             positions = snap.get("positions") or []
             orders    = snap.get("orders") or []
 
             # Garantit que les guards journaliers (DD, pertes consécutives) sont initialisés
-            # même si main() a été sauté (démarrage hors session).
+            # même si main() a été sauté (démarrage hors session). Seulement si solde validé.
             from ultme.core.executor.guards import record_trade_start
             record_trade_start(balance)
 
