@@ -66,6 +66,7 @@ def manage_position(
     pos: ManagedPosition,
     current_price: float,
     balance: float,
+    open_pos_count: int = 1,
 ) -> ManagedPosition:
     """
     Vérifie et applique la gestion pour une position.
@@ -74,53 +75,62 @@ def manage_position(
     r = pos.price_to_r(current_price)
     logger.debug(f"{pos.symbol} {pos.direction} : {r:.2f}R flottant")
 
-    # ── +1R : ferme 50 %, SL → breakeven ─────────────────────────────────
+    # ── +1R : ferme 50 %, puis SL → breakeven ────────────────────────────
     if r >= 1.0 and not pos.partial_1r:
         vol_close = _calc_close_vol(pos.lots_current, PARTIAL_1R)
         try:
             _partial_close(client, pos.position_id, pos.lots_current, vol_close)
-            pos.lots_current  = round(pos.lots_current - vol_close, 2)
-            pos.partial_1r    = True
-            pos.secured       = True
-            # SL → entrée (breakeven)
+            pos.lots_current = round(pos.lots_current - vol_close, 2)
+            pos.partial_1r   = True          # partial close réussi
+        except Exception as e:
+            logger.warning(f"Partial close +1R {pos.symbol} : {e}")
+
+    # Tente de sécuriser le SL si partial close fait mais SL pas encore bougé
+    if pos.partial_1r and not pos.secured:
+        try:
             client.modify_position(pos.position_id, sl=round(pos.entry, _prec(pos.symbol)))
+            pos.secured = True               # SL confirmé → compte sécurisé
             logger.info(
-                f"[+1R] {pos.symbol} : fermé {vol_close} lots | "
+                f"[+1R] {pos.symbol} : {PARTIAL_1R*100:.0f}% fermé | "
                 f"SL → breakeven {pos.entry:.{_prec(pos.symbol)}f} | "
                 f"reste {pos.lots_current} lots | COMPTE SÉCURISÉ"
             )
         except Exception as e:
-            logger.warning(f"Partial close +1R {pos.symbol} : {e}")
+            logger.warning(f"SL breakeven {pos.symbol} : {e} — retry prochain tick")
 
     # ── +2R : ferme 25 % de plus, SL → +0.5R ────────────────────────────
-    elif r >= 2.0 and not pos.partial_2r and pos.partial_1r:
+    elif r >= 2.0 and not pos.partial_2r and pos.secured:
         vol_close = _calc_close_vol(pos.lots_current, PARTIAL_2R)
         try:
             _partial_close(client, pos.position_id, pos.lots_current, vol_close)
             pos.lots_current = round(pos.lots_current - vol_close, 2)
             pos.partial_2r   = True
-            # SL → +0.5R
-            half_r = pos.risk_pts * 0.5
-            new_sl = (pos.entry + half_r) if pos.direction == "BUY" else (pos.entry - half_r)
-            client.modify_position(pos.position_id, sl=round(new_sl, _prec(pos.symbol)))
-            logger.info(
-                f"[+2R] {pos.symbol} : fermé {vol_close} lots | "
-                f"SL → +0.5R {new_sl:.{_prec(pos.symbol)}f} | reste {pos.lots_current} lots"
-            )
         except Exception as e:
             logger.warning(f"Partial close +2R {pos.symbol} : {e}")
 
-    # ── Pyramide à +1R (si pas encore fait à ce niveau) ──────────────────
-    if r >= 1.0 and 1 not in pos.pyramid_done and pos.lots_current > 0:
+    if pos.partial_2r and pos.secured:
+        half_r = pos.risk_pts * 0.5
+        new_sl = (pos.entry + half_r) if pos.direction == "BUY" else (pos.entry - half_r)
         try:
-            _add_pyramid_unit(client, pos, balance)
+            client.modify_position(pos.position_id, sl=round(new_sl, _prec(pos.symbol)))
+            logger.info(
+                f"[+2R] {pos.symbol} : fermé {PARTIAL_2R*100:.0f}% de plus | "
+                f"SL → +0.5R {new_sl:.{_prec(pos.symbol)}f} | reste {pos.lots_current} lots"
+            )
+        except Exception as e:
+            logger.warning(f"SL +0.5R {pos.symbol} : {e} — retry prochain tick")
+
+    # ── Pyramide à +1R / +2R (seulement si compte sécurisé) ─────────────
+    if r >= 1.0 and 1 not in pos.pyramid_done and pos.secured:
+        try:
+            _add_pyramid_unit(client, pos, balance, open_pos_count)
             pos.pyramid_done.append(1)
         except Exception as e:
             logger.warning(f"Pyramide +1R {pos.symbol} : {e}")
 
-    if r >= 2.0 and 2 not in pos.pyramid_done and pos.lots_current > 0:
+    if r >= 2.0 and 2 not in pos.pyramid_done and pos.secured:
         try:
-            _add_pyramid_unit(client, pos, balance)
+            _add_pyramid_unit(client, pos, balance, open_pos_count)
             pos.pyramid_done.append(2)
         except Exception as e:
             logger.warning(f"Pyramide +2R {pos.symbol} : {e}")
@@ -128,12 +138,30 @@ def manage_position(
     return pos
 
 
-def _add_pyramid_unit(client, pos: ManagedPosition, balance: float):
+def _add_pyramid_unit(client, pos: ManagedPosition, balance: float, open_pos_count: int):
     """Ouvre un nouveau trade dans le même sens — SL au breakeven."""
     from ultme.strategies.macro_swing.analyzer import calc_lot_size
-    # Lots basés sur le capital actuel, risque conservateur (1%)
-    lots = calc_lot_size(balance, 0.01, pos.entry, pos.sl_initial, pos.symbol)
-    new_sl = round(pos.entry, _prec(pos.symbol))  # SL au breakeven de l'entrée initiale
+    from ultme.core.executor.guards import check_all
+
+    if not pos.secured:
+        logger.warning(f"[PYRAMID] {pos.symbol} : pyramide refusée — compte pas encore sécurisé")
+        return
+
+    lots   = calc_lot_size(balance, 0.01, pos.entry, pos.sl_initial, pos.symbol)
+    new_sl = round(pos.entry, _prec(pos.symbol))
+
+    # Distance SL en R pour le garde
+    sl_dist = abs(pos.entry - new_sl) or abs(pos.entry - pos.sl_initial)
+    pv      = PIP_VALUES.get(pos.symbol, 10.0)
+    mult    = PIP_MULT.get(pos.symbol, 10000)
+    risk_usd = lots * (sl_dist * mult) * pv
+    risk_pct = risk_usd / balance * 100 if balance > 0 else 999
+
+    ok, reason = check_all(balance, open_pos_count, risk_pct)
+    if not ok:
+        logger.warning(f"[PYRAMID] {pos.symbol} bloqué par garde : {reason}")
+        return
+
     side = pos.direction.lower()
     client.place_market_order(
         symbol=pos.symbol,

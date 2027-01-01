@@ -219,8 +219,9 @@ def session_monitor(interval_sec: int = 300):
     - Puis surveille les positions : partial close, SL move, pyramide
     """
     import time
+    from ultme.core.executor.exness_client import ExnessClient, APIError
     from ultme.core.executor.position_manager import ManagedPosition, manage_position
-    from ultme.core.data_layer.calendar import fetch_events, print_today
+    from ultme.core.data_layer.calendar import print_today, next_event_minutes
 
     print("\n" + "="*60)
     print("  ULTME SESSION MODE — monitoring actif")
@@ -277,7 +278,10 @@ def session_monitor(interval_sec: int = 300):
                 if current_price == 0:
                     continue
 
-                tracked[pid] = manage_position(client, tracked[pid], current_price, balance)
+                tracked[pid] = manage_position(
+                    client, tracked[pid], current_price, balance,
+                    open_pos_count=len(open_ids),
+                )
 
             # Nettoie les positions fermées
             for pid in list(tracked.keys()):
@@ -287,7 +291,6 @@ def session_monitor(interval_sec: int = 300):
 
             # Annonce imminente ?
             for sym in {t.symbol for t in tracked.values()}:
-                from ultme.core.data_layer.calendar import next_event_minutes
                 mins = next_event_minutes(sym, min_impact="High")
                 if mins is not None and 0 <= mins <= 30:
                     logger.warning(f"[CALENDAR] Annonce HAUTE impact {sym} dans {mins} min !")
