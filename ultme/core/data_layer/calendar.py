@@ -3,7 +3,12 @@ Calendrier économique — ForexFactory XML feed.
 Retourne les annonces haute/medium impact du jour avec heure UTC.
 """
 
-import xml.etree.ElementTree as ET
+try:
+    import defusedxml.ElementTree as ET
+    from defusedxml.common import DefusedXmlException
+except ImportError:
+    import xml.etree.ElementTree as ET  # fallback si defusedxml absent
+    DefusedXmlException = Exception
 from datetime import datetime, timezone, date
 from typing import Optional
 import httpx
@@ -32,7 +37,7 @@ def fetch_events(instrument: Optional[str] = None, min_impact: str = "Medium") -
         Liste de dicts : {title, currency, impact, datetime_utc, forecast, previous}
     """
     try:
-        r = httpx.get(FF_URL, timeout=10, follow_redirects=True)
+        r = httpx.get(FF_URL, timeout=10, follow_redirects=False)
         r.raise_for_status()
     except Exception as e:
         logger.warning(f"Calendrier indisponible : {e}")
@@ -40,7 +45,7 @@ def fetch_events(instrument: Optional[str] = None, min_impact: str = "Medium") -
 
     try:
         root = ET.fromstring(r.content)
-    except ET.ParseError as e:
+    except (ET.ParseError, DefusedXmlException) as e:
         logger.warning(f"Calendrier XML invalide : {e}")
         return []
 
