@@ -205,10 +205,10 @@ def _add_pyramid_unit(
     pv       = PIP_VALUES.get(pos.symbol, 10.0)
     mult     = PIP_MULT.get(pos.symbol, 10000)
     risk_usd = lots * (sl_dist * mult) * pv
-    risk_pct = risk_usd / balance * 100 if balance > 0 else 999
+    risk_pct = risk_usd / balance * 100 if balance > 0 else float("inf")
 
     # Risque portefeuille total projeté = toutes les positions ouvertes + cette pyramide
-    total_portfolio_risk_pct = (existing_portfolio_risk_usd + risk_usd) / balance * 100 if balance > 0 else 999
+    total_portfolio_risk_pct = (existing_portfolio_risk_usd + risk_usd) / balance * 100 if balance > 0 else float("inf")
 
     env = os.getenv("EXNESS_ENV", "demo")
     ok, reason = check_all(

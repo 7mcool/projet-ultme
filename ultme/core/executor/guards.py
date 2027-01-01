@@ -3,6 +3,7 @@ Circuit-breakers de compte — non contournables.
 Chaque garde vérifie avant chaque ordre.
 """
 
+import math
 import os
 import sqlite3
 from datetime import date, datetime
@@ -60,6 +61,12 @@ def check_all(
 
     if env == "real" and not ALLOW_REAL_TRADING:
         return False, "ALLOW_REAL_TRADING=false — passage réel non autorisé"
+
+    # Guard non-fini : s'applique toujours (démo et réel).
+    # portfolio_risk_usd = inf est positionné par session_monitor quand une position
+    # ouverte n'a pas de SL valide — doit bloquer même en démo.
+    if not math.isfinite(risk_pct) or not math.isfinite(portfolio_risk_pct):
+        return False, "risque non calculable (inf/nan) — ordre bloqué"
 
     # Guards de risque en % : uniquement pour le compte réel
     if env == "real":
