@@ -388,25 +388,12 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
                     continue
 
                 # Pyramide bloquée hors session et après la première tentative du tick.
-                # On compte les TENTATIVES (pas les confirmations) : si le réseau
-                # coupe pendant place_market_order, l'état de l'ordre est inconnu.
-                # Une seule tentative par tick garantit qu'on ne sur-expose pas.
+                # pyramids_placed_this_tick est incrémenté POST-appel : les levels sont
+                # marqués dans pyramid_done AVANT place_market_order (dans manage_position),
+                # donc len(pyramid_done) augmente dès la tentative — pas seulement en succès.
                 can_pyramid = in_session and pyramids_placed_this_tick == 0
                 pyramid_this_tick = max_pyramid_levels if can_pyramid else 0
-
-                # Détecte si manage_position va TENTER une pyramide (secured + r >= 1.0)
-                will_attempt = (
-                    pyramid_this_tick > 0
-                    and tracked[pid].secured
-                    and tracked[pid].price_to_r(current_price) >= 1.0
-                    and any(
-                        lvl not in tracked[pid].pyramid_done
-                        for lvl in range(1, pyramid_this_tick + 1)
-                        if tracked[pid].price_to_r(current_price) >= float(lvl)
-                    )
-                )
-                if will_attempt:
-                    pyramids_placed_this_tick += 1  # compte avant l'appel
+                prev_pyramid_count = len(tracked[pid].pyramid_done)
 
                 tracked[pid] = manage_position(
                     client, tracked[pid], current_price, balance,
@@ -415,6 +402,18 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
                     notify=_notify,
                     existing_portfolio_risk_usd=portfolio_risk_usd,
                 )
+
+                # Si pyramid_done a grandi → une tentative a eu lieu (succès ou état inconnu)
+                if len(tracked[pid].pyramid_done) > prev_pyramid_count:
+                    pyramids_placed_this_tick += 1
+                    # Ajoute le risque estimé de la pyramide à portfolio_risk_usd
+                    # pour que les positions suivantes dans cette boucle voient le vrai risque.
+                    _sym = tracked[pid].symbol
+                    _sl_dist_pyr = abs(current_price - tracked[pid].entry)
+                    if _sl_dist_pyr > 0:
+                        _risk_added = (0.01 * (_sl_dist_pyr * _MULT.get(_sym, 10000))
+                                       * _PV.get(_sym, 10.0))
+                        portfolio_risk_usd += _risk_added
 
             # Nettoie les positions fermées
             for pid in list(tracked.keys()):
