@@ -387,10 +387,26 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
                 if current_price == 0:
                     continue
 
-                # Pyramide bloquée hors session et après la première pyramide du tick
+                # Pyramide bloquée hors session et après la première tentative du tick.
+                # On compte les TENTATIVES (pas les confirmations) : si le réseau
+                # coupe pendant place_market_order, l'état de l'ordre est inconnu.
+                # Une seule tentative par tick garantit qu'on ne sur-expose pas.
                 can_pyramid = in_session and pyramids_placed_this_tick == 0
                 pyramid_this_tick = max_pyramid_levels if can_pyramid else 0
-                prev_pyramid_count = len(tracked[pid].pyramid_done)
+
+                # Détecte si manage_position va TENTER une pyramide (secured + r >= 1.0)
+                will_attempt = (
+                    pyramid_this_tick > 0
+                    and tracked[pid].secured
+                    and tracked[pid].price_to_r(current_price) >= 1.0
+                    and any(
+                        lvl not in tracked[pid].pyramid_done
+                        for lvl in range(1, pyramid_this_tick + 1)
+                        if tracked[pid].price_to_r(current_price) >= float(lvl)
+                    )
+                )
+                if will_attempt:
+                    pyramids_placed_this_tick += 1  # compte avant l'appel
 
                 tracked[pid] = manage_position(
                     client, tracked[pid], current_price, balance,
@@ -399,10 +415,6 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
                     notify=_notify,
                     existing_portfolio_risk_usd=portfolio_risk_usd,
                 )
-
-                # Si une pyramide a été placée, incrémenter le compteur global
-                if len(tracked[pid].pyramid_done) > prev_pyramid_count:
-                    pyramids_placed_this_tick += 1
 
             # Nettoie les positions fermées
             for pid in list(tracked.keys()):

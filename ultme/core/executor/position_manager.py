@@ -129,26 +129,32 @@ def manage_position(
 
     # ── Pyramide aux niveaux R configurables (seulement si compte sécurisé) ─
     # max_pyramid=2 → niveaux 1R, 2R  /  max_pyramid=4 → + 3R, 4R (mode session agressif)
-    # Une seule pyramide par tick pour éviter de sauter plusieurs niveaux d'un coup
-    # et laisser check_all voir le vrai nombre de positions ouvertes.
+    # Une seule pyramide par tick pour éviter de sauter plusieurs niveaux d'un coup.
     pending_levels = [
         lvl for lvl in range(1, max_pyramid + 1)
         if r >= float(lvl) and lvl not in pos.pyramid_done and pos.secured
     ]
     if pending_levels:
-        level = pending_levels[0]   # un seul niveau par tick
+        level = pending_levels[0]
+        # Marque le niveau AVANT l'appel : si place_market_order lève une exception
+        # réseau (état inconnu), on ne retente pas ce niveau au tick suivant.
+        pos.pyramid_done.append(level)
         try:
             lots_added = _add_pyramid_unit(
                 client, pos, balance, open_pos_count,
                 existing_portfolio_risk_usd=existing_portfolio_risk_usd,
+                current_price=current_price,
             )
             if lots_added:
-                pos.pyramid_done.append(level)
                 logger.info(f"[PYRAMID] {pos.symbol} +{level}R : {lots_added} lots ajoutés")
                 if notify:
                     notify(f"🔺 PYRAMIDE {pos.symbol}\n+{lots_added} lots à +{level}R | SL=BE précédent")
+            else:
+                # Guard a bloqué — retire le niveau pour permettre un retry si conditions changent
+                pos.pyramid_done.remove(level)
         except Exception as e:
-            logger.warning(f"Pyramide +{level}R {pos.symbol} : {e}")
+            # Ordre envoyé dans un état inconnu — niveau reste marqué (pas de double-entrée)
+            logger.warning(f"Pyramide +{level}R {pos.symbol} : {e} — niveau marqué, pas de retry")
 
     return pos
 
@@ -159,6 +165,7 @@ def _add_pyramid_unit(
     balance: float,
     open_pos_count: int,
     existing_portfolio_risk_usd: float = 0.0,
+    current_price: float = 0.0,
 ) -> float:
     """
     Ouvre un nouveau trade dans le même sens — SL au breakeven.
@@ -176,15 +183,24 @@ def _add_pyramid_unit(
     lots   = calc_lot_size(balance, 0.01, pos.entry, pos.sl_initial, pos.symbol)
     new_sl = round(pos.entry, _prec(pos.symbol))
 
-    # Utilise toujours le SL initial pour estimer le risque de la pyramide.
-    # new_sl ≈ entry (breakeven), donc abs(entry - new_sl) ≈ 0 — non utilisable.
-    # Refuse si sl_initial est absent ou invalide.
+    # Le SL de la pyramide = pos.entry (breakeven de la position originale).
+    # La pyramide ENTRE à current_price (prix courant au moment du signal).
+    # Distance réelle = abs(current_price - pos.entry).
+    # Si current_price n'est pas fourni ou est invalide, on refuse (fail-closed).
     if not pos.sl_initial or pos.sl_initial <= 0:
-        logger.warning(f"[PYRAMID] {pos.symbol} : SL initial invalide ({pos.sl_initial}) — refusé")
+        logger.warning(f"[PYRAMID] {pos.symbol} : SL initial invalide — refusé")
         return 0.0
-    sl_dist  = abs(pos.entry - pos.sl_initial)
+    entry_price = current_price if current_price > 0 else pos.entry
+    sl_dist = abs(entry_price - new_sl)
     if sl_dist <= 0:
-        logger.warning(f"[PYRAMID] {pos.symbol} : SL initial == entry — refusé")
+        logger.warning(f"[PYRAMID] {pos.symbol} : pyramide SL == entry price — refusé")
+        return 0.0
+    # Vérifie que le SL est bien du bon côté du prix d'entrée de la pyramide
+    if pos.direction == "BUY" and new_sl >= entry_price:
+        logger.warning(f"[PYRAMID] {pos.symbol} BUY : SL {new_sl} >= entry {entry_price} — refusé")
+        return 0.0
+    if pos.direction == "SELL" and new_sl <= entry_price:
+        logger.warning(f"[PYRAMID] {pos.symbol} SELL : SL {new_sl} <= entry {entry_price} — refusé")
         return 0.0
     pv       = PIP_VALUES.get(pos.symbol, 10.0)
     mult     = PIP_MULT.get(pos.symbol, 10000)
