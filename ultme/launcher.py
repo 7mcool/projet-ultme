@@ -6,7 +6,8 @@ Usage :
   python -m ultme.launcher --market    # Forcer MARKET sur tous les setups
   python -m ultme.launcher --dry-run   # Analyse sans placer d'ordres
   python -m ultme.launcher --status    # Affiche positions + ordres en attente + SL/TP
-  python -m ultme.launcher --session   # Session complète : place + monitor 5min + pyramide + partial close
+  python -m ultme.launcher --session   # Session : place + monitor 5min + pyramide + partial close
+  python -m ultme.launcher --agressif  # Mode news : pyramide jusqu'à +4R (mercredi London/NY)
 
 Comportement par défaut (auto) :
   - Calcule l'entrée idéale = close_weekly ± 0.3×ATR
@@ -24,6 +25,14 @@ from loguru import logger
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# Notifications et logging (silencieux si non configuré)
+try:
+    from ultme.core.notifications import telegram as tg
+    from ultme.core.data_layer.trade_log import log_open as _log_open
+except ImportError:
+    tg = None
+    _log_open = None
 
 # Configure les logs
 os.makedirs("logs", exist_ok=True)
@@ -201,6 +210,25 @@ def main(dry_run: bool = False, status_only: bool = False, force_market: bool = 
             logger.debug(f"API response : {result}")
             placed += 1
             portfolio_risk_usd += trade_risk_usd
+
+            # Logging SQLite + Telegram
+            try:
+                rr = setup.rr if hasattr(setup, "rr") else 0
+                if _log_open:
+                    _log_open(
+                        setup.symbol, setup.direction, setup.entry,
+                        setup.sl, setup.tp, lots,
+                        order_type=setup.order_type,
+                        conviction=str(setup.conviction),
+                    )
+                if tg:
+                    tg.trade_opened(
+                        setup.symbol, setup.direction, lots,
+                        setup.entry, setup.sl, setup.tp, rr,
+                    )
+            except Exception:
+                pass
+
         except Exception as e:
             logger.error(f"[ERR] Echec ordre {setup.symbol} : {e}")
 
@@ -212,19 +240,27 @@ def main(dry_run: bool = False, status_only: bool = False, force_market: bool = 
     client.close()
 
 
-def session_monitor(interval_sec: int = 300):
+def session_monitor(interval_sec: int = 300, aggressive: bool = False):
     """
     Mode --session : boucle toutes les 5 min.
+    - Vérifie la gate horaire (London/NY overlap 12h-18h Paris)
     - Lance main() une fois pour placer les entrées initiales
-    - Puis surveille les positions : partial close, SL move, pyramide
+    - Surveille les positions : partial close, SL move, pyramide
+    - aggressive=True → pyramide jusqu'à +4R (mode news mercredi)
     """
     import time
     from ultme.core.executor.exness_client import ExnessClient, APIError
     from ultme.core.executor.position_manager import ManagedPosition, manage_position
     from ultme.core.data_layer.calendar import print_today, next_event_minutes
+    from ultme.core.executor.session_gate import (
+        is_session_active, is_trading_day, session_status_str, minutes_until_session
+    )
+
+    max_pyramid_levels = 4 if aggressive else 2
+    mode_label = "AGRESSIF (news +4R)" if aggressive else "STANDARD (2R)"
 
     print("\n" + "="*60)
-    print("  ULTME SESSION MODE — monitoring actif")
+    print(f"  ULTME SESSION MODE — {mode_label}")
     print("="*60)
 
     # Affiche le calendrier du jour
@@ -232,15 +268,44 @@ def session_monitor(interval_sec: int = 300):
     print_today()
     print()
 
-    # Lance l'analyse initiale et place les entrées
-    main(dry_run=False, status_only=False, force_market=False)
+    # Gate horaire : avertir si hors session
+    gate_status = session_status_str()
+    print(f"  Fenêtre de session : {gate_status}")
+    if not is_session_active():
+        mins = minutes_until_session()
+        print(f"  [GATE] Hors session — monitoring passif. Session dans {mins} min.")
+        if tg:
+            tg.send(f"⏳ ULTME démarré — session dans {mins} min\nMode : {mode_label}")
+    else:
+        print("  [GATE] Session ACTIVE — trading autorisé")
+        if tg:
+            tg.session_start(20.0)  # balance lue au premier tick
+
+    # Lance l'analyse initiale et place les entrées (seulement si session active)
+    if is_session_active() and is_trading_day():
+        main(dry_run=False, status_only=False, force_market=False)
+    else:
+        logger.info("[GATE] Analyse initiale reportée — attente de la fenêtre de session")
 
     # Registre des positions gérées (position_id → ManagedPosition)
     tracked: dict[str, ManagedPosition] = {}
+    last_session_state = is_session_active()
+
+    def _notify(msg: str):
+        if tg:
+            tg.send(msg)
 
     while True:
         time.sleep(interval_sec)
         try:
+            # Gate horaire : si on vient d'entrer en session, lancer l'analyse
+            in_session = is_session_active() and is_trading_day()
+            if in_session and not last_session_state:
+                logger.info("[GATE] Session ouverte — lancement de l'analyse")
+                _notify("🔔 ULTME — fenêtre de session ouverte\nAnalyse en cours...")
+                main(dry_run=False, status_only=False, force_market=False)
+            last_session_state = in_session
+
             client = ExnessClient()
             snap   = client.get_account()
             balance = float(snap.get("account_state", {}).get("balance", 20))
@@ -255,12 +320,10 @@ def session_monitor(interval_sec: int = 300):
                 symbol = p.get("instrument", "")
                 open_ids.add(pid)
 
-                # Trouve l'ordre sltp pour SL/TP actuels
                 sltp = next((o for o in orders if o.get("position_id") == pid and o.get("order_type") == "sltp"), None)
                 sl_price = float(sltp["stop_loss_price"])  if sltp and sltp.get("stop_loss_price")  else 0.0
                 tp_price = float(sltp["take_profit_price"]) if sltp and sltp.get("take_profit_price") else 0.0
 
-                # Enregistre si nouvelle position
                 if pid not in tracked:
                     side  = p.get("side", "BUY").upper()
                     entry = float(p.get("open_price", 0))
@@ -273,7 +336,6 @@ def session_monitor(interval_sec: int = 300):
                     )
                     logger.info(f"[MONITOR] Nouveau suivi : {symbol} {side} {lots} lots @ {entry}")
 
-                # Prix courant (bid approximé depuis position)
                 current_price = float(p.get("current_price") or p.get("price") or p.get("open_price", 0))
                 if current_price == 0:
                     continue
@@ -281,6 +343,8 @@ def session_monitor(interval_sec: int = 300):
                 tracked[pid] = manage_position(
                     client, tracked[pid], current_price, balance,
                     open_pos_count=len(open_ids),
+                    max_pyramid=max_pyramid_levels,
+                    notify=_notify,
                 )
 
             # Nettoie les positions fermées
@@ -294,23 +358,30 @@ def session_monitor(interval_sec: int = 300):
                 mins = next_event_minutes(sym, min_impact="High")
                 if mins is not None and 0 <= mins <= 30:
                     logger.warning(f"[CALENDAR] Annonce HAUTE impact {sym} dans {mins} min !")
+                    if tg:
+                        tg.news_alert(sym, "HIGH impact", mins)
 
             client.close()
 
         except KeyboardInterrupt:
             print("\n[SESSION] Arrêt manuel.")
+            if tg:
+                tg.send("🛑 ULTME arrêté manuellement")
             break
         except Exception as e:
             logger.error(f"[MONITOR] Erreur boucle : {e}")
+            if tg:
+                tg.session_error(str(e))
 
 
 if __name__ == "__main__":
-    dry_run      = "--dry-run" in sys.argv
-    status_only  = "--status"  in sys.argv
-    force_market = "--market"  in sys.argv
-    session_mode = "--session" in sys.argv
+    dry_run      = "--dry-run"  in sys.argv
+    status_only  = "--status"   in sys.argv
+    force_market = "--market"   in sys.argv
+    session_mode = "--session"  in sys.argv
+    aggressive   = "--agressif" in sys.argv
 
-    if session_mode:
-        session_monitor()
+    if session_mode or aggressive:
+        session_monitor(aggressive=aggressive)
     else:
         main(dry_run=dry_run, status_only=status_only, force_market=force_market)
