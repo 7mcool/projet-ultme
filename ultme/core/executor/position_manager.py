@@ -176,8 +176,16 @@ def _add_pyramid_unit(
     lots   = calc_lot_size(balance, 0.01, pos.entry, pos.sl_initial, pos.symbol)
     new_sl = round(pos.entry, _prec(pos.symbol))
 
-    # Risque de cette pyramide seule (SL=BE → distance quasi nulle → utilise SL initial)
-    sl_dist  = abs(pos.entry - new_sl) or abs(pos.entry - pos.sl_initial)
+    # Utilise toujours le SL initial pour estimer le risque de la pyramide.
+    # new_sl ≈ entry (breakeven), donc abs(entry - new_sl) ≈ 0 — non utilisable.
+    # Refuse si sl_initial est absent ou invalide.
+    if not pos.sl_initial or pos.sl_initial <= 0:
+        logger.warning(f"[PYRAMID] {pos.symbol} : SL initial invalide ({pos.sl_initial}) — refusé")
+        return 0.0
+    sl_dist  = abs(pos.entry - pos.sl_initial)
+    if sl_dist <= 0:
+        logger.warning(f"[PYRAMID] {pos.symbol} : SL initial == entry — refusé")
+        return 0.0
     pv       = PIP_VALUES.get(pos.symbol, 10.0)
     mult     = PIP_MULT.get(pos.symbol, 10000)
     risk_usd = lots * (sl_dist * mult) * pv

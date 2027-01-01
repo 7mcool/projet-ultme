@@ -330,23 +330,34 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
             from ultme.core.executor.guards import record_trade_start
             record_trade_start(balance)
 
-            # Calcule le risque portefeuille total AVANT la boucle pour le passer aux guards.
-            # Pour chaque position ouverte : lots × |entry − SL| × pip_mult × pip_value
+            # Calcule le risque portefeuille total AVANT la boucle.
+            # Fail-closed : si une position ouverte manque de SL valide, on considère
+            # le risque inconnu → portfolio_risk_usd = inf → toutes les pyramides bloquées ce tick.
             _PV   = {"EURUSD": 10.0, "USDJPY": 9.0, "XAUUSD": 100.0}
             _MULT = {"EURUSD": 10000, "USDJPY": 100, "XAUUSD": 1}
             portfolio_risk_usd = 0.0
+            _portfolio_risk_computable = True
             for _p in positions:
                 if _p.get("state") != "open":
                     continue
-                _pid  = str(_p["position_id"])
-                _sltp = next((o for o in orders if o.get("position_id") == _pid and o.get("order_type") == "sltp"), None)
-                if not _sltp or not _sltp.get("stop_loss_price"):
-                    continue
-                _sym   = _p.get("instrument", "")
-                _entry = float(_p.get("open_price", 0))
-                _sl    = float(_sltp["stop_loss_price"])
-                _lots  = float(_p.get("volume", 0.01))
-                portfolio_risk_usd += _lots * (abs(_entry - _sl) * _MULT.get(_sym, 10000)) * _PV.get(_sym, 10.0)
+                _pid   = str(_p["position_id"])
+                _entry = _p.get("open_price")
+                _lots  = _p.get("volume")
+                _sltp  = next((o for o in orders if o.get("position_id") == _pid and o.get("order_type") == "sltp"), None)
+                _sl_px = _sltp.get("stop_loss_price") if _sltp else None
+                if not _sl_px or not _entry or not _lots:
+                    logger.warning(f"[MONITOR] Position {_pid} sans SL/entry/volume — pyramide bloquée ce tick")
+                    _portfolio_risk_computable = False
+                    break
+                _sym = _p.get("instrument", "")
+                portfolio_risk_usd += float(_lots) * (abs(float(_entry) - float(_sl_px)) * _MULT.get(_sym, 10000)) * _PV.get(_sym, 10.0)
+
+            if not _portfolio_risk_computable:
+                portfolio_risk_usd = float("inf")   # bloque check_all pour toutes les pyramides
+
+            # Un seul ordre de pyramide par tick GLOBAL pour éviter que portfolio_risk_usd
+            # devienne périmé si deux positions pyramident dans le même tick.
+            pyramids_placed_this_tick = 0
 
             open_ids = set()
             for p in positions:
@@ -376,8 +387,11 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
                 if current_price == 0:
                     continue
 
-                # Pyramide bloquée hors session ; partial close et SL moves restent actifs
-                pyramid_this_tick = max_pyramid_levels if in_session else 0
+                # Pyramide bloquée hors session et après la première pyramide du tick
+                can_pyramid = in_session and pyramids_placed_this_tick == 0
+                pyramid_this_tick = max_pyramid_levels if can_pyramid else 0
+                prev_pyramid_count = len(tracked[pid].pyramid_done)
+
                 tracked[pid] = manage_position(
                     client, tracked[pid], current_price, balance,
                     open_pos_count=len(open_ids),
@@ -385,6 +399,10 @@ def session_monitor(interval_sec: int = 300, aggressive: bool = False):
                     notify=_notify,
                     existing_portfolio_risk_usd=portfolio_risk_usd,
                 )
+
+                # Si une pyramide a été placée, incrémenter le compteur global
+                if len(tracked[pid].pyramid_done) > prev_pyramid_count:
+                    pyramids_placed_this_tick += 1
 
             # Nettoie les positions fermées
             for pid in list(tracked.keys()):
