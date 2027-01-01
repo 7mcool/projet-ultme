@@ -162,6 +162,16 @@ class ExnessClient:
         logger.debug(f"DELETE {ap_path} -> {r.status_code}")
         return self._parse_or_raise(r)
 
+    def _delete_with_body(self, ap_path: str, body: dict) -> dict:
+        """DELETE avec corps JSON — utilisé pour partial close (volume partiel)."""
+        base       = self._ap()
+        body_bytes = json.dumps(body, separators=(",", ":")).encode()
+        idem       = f"ULTME-{uuid.uuid4().hex[:20]}"
+        hdrs       = self._sign("DELETE", ap_path, body_bytes, idem)
+        r = self._client.request("DELETE", base + ap_path, headers=hdrs, content=body_bytes)
+        logger.debug(f"DELETE+body {ap_path} -> {r.status_code}")
+        return self._parse_or_raise(r)
+
     def _patch(self, ap_path: str, body: dict) -> dict:
         base  = self._ap()
         body_bytes = json.dumps(body, separators=(",", ":")).encode()

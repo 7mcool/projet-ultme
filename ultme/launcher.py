@@ -6,6 +6,7 @@ Usage :
   python -m ultme.launcher --market    # Forcer MARKET sur tous les setups
   python -m ultme.launcher --dry-run   # Analyse sans placer d'ordres
   python -m ultme.launcher --status    # Affiche positions + ordres en attente + SL/TP
+  python -m ultme.launcher --session   # Session complète : place + monitor 5min + pyramide + partial close
 
 Comportement par défaut (auto) :
   - Calcule l'entrée idéale = close_weekly ± 0.3×ATR
@@ -211,8 +212,102 @@ def main(dry_run: bool = False, status_only: bool = False, force_market: bool = 
     client.close()
 
 
+def session_monitor(interval_sec: int = 300):
+    """
+    Mode --session : boucle toutes les 5 min.
+    - Lance main() une fois pour placer les entrées initiales
+    - Puis surveille les positions : partial close, SL move, pyramide
+    """
+    import time
+    from ultme.core.executor.position_manager import ManagedPosition, manage_position
+    from ultme.core.data_layer.calendar import fetch_events, print_today
+
+    print("\n" + "="*60)
+    print("  ULTME SESSION MODE — monitoring actif")
+    print("="*60)
+
+    # Affiche le calendrier du jour
+    print("\n  Annonces économiques aujourd'hui :")
+    print_today()
+    print()
+
+    # Lance l'analyse initiale et place les entrées
+    main(dry_run=False, status_only=False, force_market=False)
+
+    # Registre des positions gérées (position_id → ManagedPosition)
+    tracked: dict[str, ManagedPosition] = {}
+
+    while True:
+        time.sleep(interval_sec)
+        try:
+            client = ExnessClient()
+            snap   = client.get_account()
+            balance = float(snap.get("account_state", {}).get("balance", 20))
+            positions = snap.get("positions") or []
+            orders    = snap.get("orders") or []
+
+            open_ids = set()
+            for p in positions:
+                if p.get("state") != "open":
+                    continue
+                pid    = str(p["position_id"])
+                symbol = p.get("instrument", "")
+                open_ids.add(pid)
+
+                # Trouve l'ordre sltp pour SL/TP actuels
+                sltp = next((o for o in orders if o.get("position_id") == pid and o.get("order_type") == "sltp"), None)
+                sl_price = float(sltp["stop_loss_price"])  if sltp and sltp.get("stop_loss_price")  else 0.0
+                tp_price = float(sltp["take_profit_price"]) if sltp and sltp.get("take_profit_price") else 0.0
+
+                # Enregistre si nouvelle position
+                if pid not in tracked:
+                    side  = p.get("side", "BUY").upper()
+                    entry = float(p.get("open_price", 0))
+                    lots  = float(p.get("volume", 0.01))
+                    tracked[pid] = ManagedPosition(
+                        position_id=pid, symbol=symbol,
+                        direction=side, entry=entry,
+                        sl_initial=sl_price, tp=tp_price,
+                        lots_initial=lots,
+                    )
+                    logger.info(f"[MONITOR] Nouveau suivi : {symbol} {side} {lots} lots @ {entry}")
+
+                # Prix courant (bid approximé depuis position)
+                current_price = float(p.get("current_price") or p.get("price") or p.get("open_price", 0))
+                if current_price == 0:
+                    continue
+
+                tracked[pid] = manage_position(client, tracked[pid], current_price, balance)
+
+            # Nettoie les positions fermées
+            for pid in list(tracked.keys()):
+                if pid not in open_ids:
+                    logger.info(f"[MONITOR] Position {pid} fermée — retirée du suivi")
+                    del tracked[pid]
+
+            # Annonce imminente ?
+            for sym in {t.symbol for t in tracked.values()}:
+                from ultme.core.data_layer.calendar import next_event_minutes
+                mins = next_event_minutes(sym, min_impact="High")
+                if mins is not None and 0 <= mins <= 30:
+                    logger.warning(f"[CALENDAR] Annonce HAUTE impact {sym} dans {mins} min !")
+
+            client.close()
+
+        except KeyboardInterrupt:
+            print("\n[SESSION] Arrêt manuel.")
+            break
+        except Exception as e:
+            logger.error(f"[MONITOR] Erreur boucle : {e}")
+
+
 if __name__ == "__main__":
     dry_run      = "--dry-run" in sys.argv
     status_only  = "--status"  in sys.argv
     force_market = "--market"  in sys.argv
-    main(dry_run=dry_run, status_only=status_only, force_market=force_market)
+    session_mode = "--session" in sys.argv
+
+    if session_mode:
+        session_monitor()
+    else:
+        main(dry_run=dry_run, status_only=status_only, force_market=force_market)
